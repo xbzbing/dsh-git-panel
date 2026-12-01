@@ -12,12 +12,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './_tmp-ceiling.mjs'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, existsSync, chmodSync, mkdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG, runFlowAction } from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
 import { gitRunner, runGit } from './_git-fixture.mjs'
+import { linkOrSkip } from './_fs-helpers.mjs'
 
 const SID = 'flow-session'
 
@@ -1168,6 +1169,281 @@ test('flow-finish does not resume from a lightweight tag', async () => {
     assert.equal(refused.ok, false)
     assert.equal(refused.error.code, 'tag-exists')
     assert.ok(branchExists(dir, 'release/3.1.0'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ── flow-start with `worktree`: the branch lands in the pool ────────────────
+
+test('flow-start with worktree builds the branch under .agents/worktrees and leaves this checkout alone', async () => {
+  const dir = await freshRepo('gp-flow-wt-')
+  try {
+    const mainHead = out(dir, ['rev-parse', 'HEAD'])
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+
+    // The checkout the panel sits in never moves: same branch, same commit.
+    assert.equal(out(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main')
+    assert.equal(out(dir, ['rev-parse', 'HEAD']), mainHead)
+    assert.equal(clean(dir), true, 'the pool keeps itself out of the status')
+    assert.ok(branchExists(dir, 'develop'), 'the first feature start still creates develop')
+
+    // The branch name is the directory, verbatim — dsh's own worktree service
+    // resolves `feature/login` to the same path.
+    const checkout = join(dir, '.agents', 'worktrees', 'feature', 'login')
+    assert.ok(existsSync(join(checkout, '.git')), `expected a checkout at ${checkout}`)
+    assert.equal(out(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/login')
+    assert.equal(out(checkout, ['rev-parse', 'HEAD']), mainHead, 'the worktree starts at the chosen base')
+    assert.equal(out(checkout, ['rev-parse', 'develop']), mainHead, 'develop is visible from the new checkout')
+    assert.equal(out(checkout, ['status', '--porcelain']), '', 'the new checkout is clean')
+    assert.equal(out(dir, ['status', '--porcelain']), '', 'no `.agents/` line appears in the root status')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a worktree start that cannot publish rolls the checkout, branch and develop back', async () => {
+  const dir = await freshRepo('gp-flow-wt-push-')
+  const remote = mkdtempSync(join(tmpdir(), 'gp-flow-wt-push-bare-'))
+  try {
+    await runGit(remote, ['init', '-q', '--bare'])
+    await runGit(dir, ['remote', 'add', 'origin', remote])
+    // The publish is refused by the server while `ls-remote` still answers and
+    // reports no branch: the safe case where the local rollback cannot leave an
+    // orphan remote ref behind. No `develop` exists yet, so this start creates
+    // one and has to take that back too.
+    const hook = join(remote, 'hooks', 'pre-receive')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n')
+    chmodSync(hook, 0o755)
+    const mainHead = out(dir, ['rev-parse', 'HEAD'])
+
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/pushed', base: 'main', pushRemote: 'origin', worktree: true,
+    })
+    assert.equal(started.ok, false, JSON.stringify(started))
+    assert.notEqual(started.error.code, 'flow-partial', 'the remote answered, so nothing is left half-published')
+    assert.equal(branchExists(dir, 'feature/pushed'), false, 'the branch this start created is gone')
+    assert.equal(branchExists(dir, 'develop'), false, 'the develop this start created is gone')
+    assert.equal(existsSync(join(dir, '.agents', 'worktrees', 'feature', 'pushed')), false, 'the checkout is removed')
+    assert.equal(out(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main')
+    assert.equal(out(dir, ['rev-parse', 'HEAD']), mainHead)
+    assert.equal(clean(dir), true, 'the repository is exactly as it was')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(remote, { recursive: true, force: true })
+  }
+})
+
+test('flow-finish refuses before writing when another checkout holds a branch it must switch to', async () => {
+  const dir = await freshRepo('gp-flow-wt-conflict-')
+  try {
+    await withDevelop(dir)
+    const developHead = out(dir, ['rev-parse', 'develop'])
+    // A second checkout of this repository sits on `develop`, the branch a
+    // feature finish lands on. The pool carries the self-ignoring file a flow
+    // worktree start writes, so the holder checkout is not untracked dirt.
+    const pool = join(dir, '.agents', 'worktrees')
+    mkdirSync(pool, { recursive: true })
+    writeFileSync(join(pool, '.gitignore'), '*\n')
+    const holder = join(pool, 'develop-holder')
+    await runGit(dir, ['worktree', 'add', '-q', holder, 'develop'])
+
+    const started = await run(dir, { kind: 'flow-start', flow: 'feature', branch: 'feature/x', base: 'develop' })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    writeFileSync(join(dir, 'a.txt'), 'two\n')
+    await runGit(dir, ['add', 'a.txt'])
+    await runGit(dir, ['commit', '-qm', 'change'])
+
+    const finished = await run(dir, {
+      kind: 'flow-finish', flow: 'feature', branch: 'feature/x', target: 'develop',
+      strategy: 'merge', message: 'finish x', deleteBranch: true,
+    })
+    assert.equal(finished.ok, false, JSON.stringify(finished))
+    assert.equal(finished.error.code, 'flow-checkout-conflict')
+    assert.match(finished.error.message, /develop/, 'the refusal names the branch')
+    assert.match(finished.error.message, /\.agents\/worktrees\/develop-holder/, 'the refusal names the checkout holding it')
+
+    // Nothing was written: the landing branch did not move and the flow branch
+    // is still checked out here, exactly as before the attempt.
+    assert.equal(out(dir, ['rev-parse', 'develop']), developHead, 'the landing branch did not move')
+    assert.equal(out(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/x')
+    assert.ok(branchExists(dir, 'feature/x'))
+    assert.equal(clean(dir), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a flow finished from its own worktree integrates there and leaves the main checkout alone', async () => {
+  const dir = await freshRepo('gp-flow-wt-finish-')
+  try {
+    await withDevelop(dir)
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'develop', worktree: true,
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    const checkout = join(dir, '.agents', 'worktrees', 'feature', 'login')
+
+    writeFileSync(join(checkout, 'b.txt'), 'two\n')
+    await runGit(checkout, ['add', 'b.txt'])
+    await runGit(checkout, ['commit', '-qm', 'work in the worktree'])
+    const featureTip = out(checkout, ['rev-parse', 'HEAD'])
+    const developBefore = out(dir, ['rev-parse', 'develop'])
+
+    const finished = await run(checkout, {
+      kind: 'flow-finish', flow: 'feature', branch: 'feature/login', target: 'develop',
+      strategy: 'merge', message: 'finish login', deleteBranch: true,
+    })
+    assert.equal(finished.ok, true, JSON.stringify(finished))
+    assert.notEqual(out(dir, ['rev-parse', 'develop']), developBefore, 'the landing branch moved')
+    assert.equal(out(dir, ['merge-base', '--is-ancestor', featureTip, 'develop']), '', 'develop contains the feature work')
+    assert.equal(branchExists(dir, 'feature/login'), false, 'the finished branch is deleted')
+    assert.equal(out(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', 'the main checkout never moved')
+    assert.equal(out(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']), 'develop', 'the worktree ends on the landing branch')
+    assert.equal(clean(dir), true)
+    assert.equal(clean(checkout), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a worktree start whose destination already exists leaves no branch behind', async () => {
+  const dir = await freshRepo('gp-flow-wt-taken-')
+  try {
+    // `git worktree add -b` creates the branch before it validates the
+    // destination, so the refusal must not leave that branch for the retry.
+    const taken = join(dir, '.agents', 'worktrees', 'feature', 'login')
+    mkdirSync(taken, { recursive: true })
+    writeFileSync(join(taken, 'keep.txt'), 'mine\n')
+
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(started.ok, false, JSON.stringify(started))
+    assert.equal(branchExists(dir, 'feature/login'), false, 'the branch git created is taken back')
+    assert.equal(readFileSync(join(taken, 'keep.txt'), 'utf8'), 'mine\n', 'the user\'s directory is untouched')
+
+    // The retry therefore reaches git instead of failing on a branch nobody made.
+    rmSync(taken, { recursive: true, force: true })
+    const retried = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(retried.ok, true, JSON.stringify(retried))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a start does not give an existing pool the self-ignoring file', async () => {
+  const dir = await freshRepo('gp-flow-wt-pool-')
+  try {
+    // A pool the user (or dsh) already had is left exactly as it is: writing
+    // `*` there would hide untracked files that were visible before.
+    const pool = join(dir, '.agents', 'worktrees')
+    mkdirSync(join(pool, 'someone-elses'), { recursive: true })
+    writeFileSync(join(pool, 'someone-elses', 'notes.txt'), 'visible\n')
+
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    assert.equal(existsSync(join(pool, '.gitignore')), false, 'an existing pool is never given the file')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a symlinked worktree pool is refused instead of writing outside the checkout', async (t) => {
+  const dir = await freshRepo('gp-flow-wt-link-')
+  const outside = mkdtempSync(join(tmpdir(), 'gp-flow-wt-outside-'))
+  try {
+    if (!linkOrSkip(t, outside, join(dir, '.agents'), 'dir')) return
+
+    const started = await run(dir, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(started.ok, false, JSON.stringify(started))
+    assert.equal(started.error.code, 'invalid-path')
+    assert.equal(branchExists(dir, 'feature/login'), false, 'no branch is left behind')
+    assert.equal(existsSync(join(outside, 'worktrees')), false, 'nothing is written outside the checkout')
+    assert.equal(existsSync(join(outside, '.gitignore')), false, 'no self-ignoring file outside either')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
+test('a worktree start works inside a submodule checkout', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-flow-wt-submodule-'))
+  const inner = join(base, 'inner')
+  const superproject = join(base, 'super')
+  try {
+    mkdirSync(inner)
+    await runGit(inner, ['init', '-q'])
+    await runGit(inner, ['config', 'user.email', 't@t.co'])
+    await runGit(inner, ['config', 'user.name', 'Tester'])
+    writeFileSync(join(inner, 'a.txt'), 'one\n')
+    await runGit(inner, ['add', 'a.txt'])
+    await runGit(inner, ['commit', '-qm', 'init'])
+    // The fixture's branch is named explicitly: `git init` follows
+    // `init.defaultBranch`, which is `master` on a stock git and `main` here.
+    await runGit(inner, ['branch', '-m', 'main'])
+
+    mkdirSync(superproject)
+    await runGit(superproject, ['init', '-q'])
+    await runGit(superproject, ['config', 'user.email', 't@t.co'])
+    await runGit(superproject, ['config', 'user.name', 'Tester'])
+    await runGit(superproject, ['commit', '-q', '--allow-empty', '-m', 'init'])
+    await runGit(superproject, ['branch', '-m', 'main'])
+    await runGit(superproject, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub'])
+    const checkout = join(superproject, 'sub')
+
+    const started = await run(checkout, {
+      kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true,
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    // The submodule's common dir lives under the superproject, so the pool is
+    // resolved from that git dir rather than from its parent.
+    const pool = join(checkout, '.agents', 'worktrees')
+    assert.ok(existsSync(join(pool, 'feature', 'login', '.git')), 'the checkout lands inside the submodule')
+    assert.equal(out(join(pool, 'feature', 'login'), ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/login')
+    assert.equal(out(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', 'the submodule checkout never moved')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a stale worktree record still blocks the finish and asks for prune', async () => {
+  const dir = await freshRepo('gp-flow-wt-stale-')
+  try {
+    await withDevelop(dir)
+    const pool = join(dir, '.agents', 'worktrees')
+    mkdirSync(pool, { recursive: true })
+    writeFileSync(join(pool, '.gitignore'), '*\n')
+    const holder = join(pool, 'develop-holder')
+    await runGit(dir, ['worktree', 'add', '-q', holder, 'develop'])
+    // Deleting the directory without `git worktree remove` leaves a record git
+    // still refuses to check the branch out from.
+    rmSync(holder, { recursive: true, force: true })
+
+    const started = await run(dir, { kind: 'flow-start', flow: 'feature', branch: 'feature/x', base: 'develop' })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    writeFileSync(join(dir, 'a.txt'), 'two\n')
+    await runGit(dir, ['add', 'a.txt'])
+    await runGit(dir, ['commit', '-qm', 'change'])
+
+    const finished = await run(dir, {
+      kind: 'flow-finish', flow: 'feature', branch: 'feature/x', target: 'develop',
+      strategy: 'merge', message: 'finish x', deleteBranch: true,
+    })
+    assert.equal(finished.ok, false, JSON.stringify(finished))
+    assert.equal(finished.error.code, 'flow-checkout-conflict')
+    assert.match(finished.error.message, /develop/)
+    assert.match(finished.error.message, /git worktree prune/, 'the refusal names the way out')
+    assert.equal(out(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/x', 'nothing was switched')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

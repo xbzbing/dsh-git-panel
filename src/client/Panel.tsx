@@ -427,6 +427,11 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     const startedRepo = repo
     const result = await repoRemote.run({ sessionId, action })
     if (result.ok) {
+      // A flow start that created a linked worktree added a checkout to the
+      // repository, and the host already dropped its certification cache: the
+      // list is what stands between that row and the switcher. Re-read it now
+      // instead of waiting for a directory change that may never come.
+      if (action.kind === 'flow-start' && action.worktree === true) refetchRepos()
       const controller = controllerFor(sessionId)
       if (controller.getRepo() !== startedRepo) {
         void controller.refresh()
