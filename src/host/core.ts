@@ -2,7 +2,7 @@
  * Workspace resolution + snapshot orchestration (framework-neutral).
  */
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import type { GitRunner } from './git.js'
+import type { GitRunResult, GitRunner } from './git.js'
 import type { AgentDefaultModelFace, LlmFace, SessionModelSelection } from './llm-face.js'
 import { commitFromFields, parseStatus, sumNumstat } from './parser.js'
 import { parseRemote } from './remote.js'
@@ -1131,6 +1131,18 @@ async function probeRemoteBranchAtHead(
   return parts.length === 2 && parts[0] === '0' && parts[1] === '0'
 }
 
+/** Which checkout `root` is, from git's git-dir vs. common-dir answer. A
+ * linked worktree keeps its git dir under the common dir; a primary checkout
+ * and a submodule both point at the same place. No answer (git too old,
+ * unborn repository, failed probe) leaves the field absent, which readers take
+ * as `main` — the naming a host without the field has always produced. */
+function checkoutRoleOf(root: string, res: { run: GitRunResult } | { failure: unknown }): 'main' | 'linked' | undefined {
+  if (!('run' in res) || res.run.exitCode !== 0 || res.run.cancelled || res.run.timedOut) return undefined
+  const [gitDir = '', commonDir = ''] = res.run.stdout.split('\n').map((line) => line.trim())
+  if (gitDir === '' || commonDir === '') return undefined
+  return samePath(resolve(root, gitDir), resolve(root, commonDir)) ? 'main' : 'linked'
+}
+
 /** Produce a full snapshot for a session. */
 export async function snapshotForSession(
   deps: SnapshotDeps,
@@ -1163,9 +1175,13 @@ export async function snapshotForSession(
   }
   const root = workspace.root
 
-  const [branchRes, headRes, statusRes, aheadBehindRes, lastCommitRes, worktreeNumRes, stagedNumRes, remoteRes] = await Promise.all([
+  const [branchRes, headRes, gitDirsRes, statusRes, aheadBehindRes, lastCommitRes, worktreeNumRes, stagedNumRes, remoteRes] = await Promise.all([
     runCommand(deps.run, ['git', 'symbolic-ref', '--quiet', '--short', 'HEAD'], root, 'branch', deps.signal),
     runCommand(deps.run, ['git', 'rev-parse', '--short', 'HEAD'], root, 'head', deps.signal),
+    // A linked worktree's git dir sits under the repository's common dir
+    // (`<main>/.git/worktrees/<id>`); in a primary checkout — and in a
+    // submodule, whose git dir also *is* its common dir — the two agree.
+    runCommand(deps.run, ['git', 'rev-parse', '--git-dir', '--git-common-dir'], root, 'git-dirs', deps.signal),
     runCommand(deps.run, ['git', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], root, 'status', deps.signal),
     runCommand(deps.run, ['git', 'rev-list', '--count', '--left-right', '@{upstream}...HEAD'], root, 'aheadBehind', deps.signal),
     runCommand(deps.run, ['git', 'log', '-1', '--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI'], root, 'lastCommit', deps.signal),
@@ -1179,6 +1195,7 @@ export async function snapshotForSession(
   const branch = 'run' in branchRes && branchRes.run.exitCode === 0 ? branchRes.run.stdout.trim() || null : null
   const unborn = 'run' in headRes && headRes.run.exitCode !== 0
   const head = 'run' in headRes && headRes.run.exitCode === 0 ? headRes.run.stdout.trim() || null : null
+  const checkoutRole = checkoutRoleOf(root, gitDirsRes)
 
   let allChanges: GitChange[] = []
   let statusLossy = false
@@ -1303,6 +1320,7 @@ export async function snapshotForSession(
   const snapshot: GitSnapshot = {
     root,
     branch,
+    ...(checkoutRole !== undefined ? { checkoutRole } : {}),
     head,
     unborn,
     dirty: allChanges.length > 0,

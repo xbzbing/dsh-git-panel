@@ -161,6 +161,7 @@ export const es: Record<GitKey, string> = {
   'repos.workspaceEnableFailed': 'No se pudo activar: el ajuste no se escribió. Reinténtalo o actívalo en los ajustes del plugin',
   'pill.unavailable': 'Git no disponible',
   'pill.detached': 'HEAD desasociado',
+  'pill.worktree': 'worktree',
   'pill.synced': 'Todo confirmado',
   'pill.dirty': 'Cambios sin confirmar',
   'pill.opensSidebar': 'Haga clic para abrir el panel Git en la barra lateral derecha',

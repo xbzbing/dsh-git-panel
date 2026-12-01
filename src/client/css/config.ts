@@ -24,6 +24,9 @@ export const CSS = `
  * flex gap — an extra margin here would double it. The gap is a tight single
  * interval, not a full character, so the two labels read as one marker. */
 .gp-pill__git{display:inline-flex;align-items:center;flex:0 1 auto;min-width:6ch}
+/* A worktree's parentheses hold the fixed kind word, not a branch: shrinking
+ * them would cut it (wor...), so the name takes the whole overflow instead. */
+.gp-pill__git--fixed{flex:none}
 .gp-pill--synced .gp-pill__git{color:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__git{color:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill--synced .gp-pill__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}

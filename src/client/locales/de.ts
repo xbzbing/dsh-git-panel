@@ -161,6 +161,7 @@ export const de: Record<GitKey, string> = {
   'repos.workspaceEnableFailed': 'Aktivierung fehlgeschlagen: die Einstellung wurde nicht geschrieben. Erneut versuchen oder in den Plugin-Einstellungen aktivieren',
   'pill.unavailable': 'Git nicht verfügbar',
   'pill.detached': 'Losgelöster HEAD',
+  'pill.worktree': 'worktree',
   'pill.synced': 'Alles committet',
   'pill.dirty': 'Nicht committete Änderungen',
   'pill.opensSidebar': 'Klicken, um das Git-Panel in der rechten Seitenleiste zu öffnen',

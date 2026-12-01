@@ -163,6 +163,7 @@ export const zh = {
   // pill
   'pill.unavailable': 'Git 不可用',
   'pill.detached': '游离 HEAD',
+  'pill.worktree': 'worktree',
   'pill.synced': '本地已同步',
   'pill.dirty': '有待提交的变更',
   'pill.opensSidebar': '点击在右侧边栏打开 Git 面板',

@@ -161,6 +161,7 @@ export const ru: Record<GitKey, string> = {
   'repos.workspaceEnableFailed': 'Не удалось включить: настройка не записана. Повторите или включите её в настройках плагина',
   'pill.unavailable': 'Git недоступен',
   'pill.detached': 'отсоединённый HEAD',
+  'pill.worktree': 'worktree',
   'pill.synced': 'Всё зафиксировано',
   'pill.dirty': 'Есть незафиксированные изменения',
   'pill.opensSidebar': 'Нажмите, чтобы открыть панель Git на правой боковой панели',

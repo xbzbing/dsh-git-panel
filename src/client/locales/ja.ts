@@ -161,6 +161,7 @@ export const ja: Record<GitKey, string> = {
   'repos.workspaceEnableFailed': '有効化に失敗しました: 設定が書き込まれていません。再試行するか、プラグイン設定で有効にしてください',
   'pill.unavailable': 'Git を利用できません',
   'pill.detached': 'デタッチ HEAD',
+  'pill.worktree': 'worktree',
   'pill.synced': 'すべてコミット済み',
   'pill.dirty': '未コミットの変更があります',
   'pill.opensSidebar': 'クリックして右サイドバーで Git パネルを開く',
