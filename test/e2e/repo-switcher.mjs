@@ -835,6 +835,33 @@ async function mount(repos, action, options = {}) {
       // The sheet stays open with the rows on screen for the hover probe.
       return { observed, calls }
     }
+    if (action === 'live-branch') {
+      // The list is a scan; a branch checkout answers with a snapshot, not a
+      // new list. The checked row is named by its HEAD, so the row, its chip
+      // and the collapsed head all have to follow the live sample — without
+      // the panel re-scanning the workspace for a name it already has.
+      if (activeTabLabel() !== 'tab.overview') {
+        clickTab('tab.overview')
+        await wait(300)
+      }
+      observed.collapsedBefore = headInfo()
+      await expandRepos()
+      observed.rowsBefore = listRows()
+      const mark = calls.length
+      window.__gpSnapshot({ branch: 'feat/next' })
+      const started = Date.now()
+      while (!listRows().some((row) => row.name === 'feat/next') && Date.now() - started < 6000) {
+        await wait(50)
+      }
+      observed.rowsAfter = listRows()
+      const head = visibleList()?.querySelector('.gp-repolist__head') ?? null
+      if (head === null) throw new Error('no repository list head to collapse')
+      head.click()
+      await wait(250)
+      observed.collapsedAfter = headInfo()
+      observed.rescans = calls.slice(mark).filter((call) => call.kind === 'repo-list').length
+      return { observed, calls }
+    }
     if (action === 'reject') {
       // The pick names a checkout the host can no longer resolve: the sample
       // comes back as invalid-repo, and the panel has to return to the cwd
@@ -1953,6 +1980,38 @@ const failures = []
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
   } catch (error) {
     console.error('worktree observation: ' + JSON.stringify({ observed: out.observed, calls: out.calls, errors }))
+    failures.push(error)
+  }
+}
+
+// 7b. A branch checkout inside the current checkout changes HEAD without a new
+// repository scan: the action's reply carries the snapshot only. The checked
+// row is named by its branch, so that live sample must name the row, the chip
+// and the collapsed head — a row still labelled by the scan's old branch while
+// the chip beside it prints the new one is the bug this pins.
+{
+  const OWN_WORKTREE = { path: '', root: 'wt/sidebar', name: 'sidebar', kind: 'workspace', role: 'linked', branch: 'feat/sidebar' }
+  const { out, errors } = await mount([OWN_WORKTREE, NESTED_REPO], 'live-branch', {
+    scene: 'S7b',
+    snapshot: { root: 'wt/sidebar', branch: 'feat/sidebar' },
+    // The poll delivers the patched sample the way the action's reply would.
+    pollMs: 60,
+  })
+  try {
+    assert.equal(out.error, undefined, 'the panel mounted')
+    const seen = out.observed
+    assert.equal(seen.collapsedBefore.selected, 'feat/sidebar', 'the collapsed head names the branch in use')
+    assert.deepEqual(seen.rowsBefore.map((row) => row.name), ['feat/sidebar', 'site'], 'the checked row is named by its branch')
+    assert.equal(seen.rowsBefore[0].branch, '', 'and the chip has nothing to add')
+    assert.deepEqual(seen.rowsAfter.map((row) => row.name), ['feat/next', 'site'], 'a landed checkout renames the row from the live sample, not from the stale scan')
+    assert.deepEqual(seen.rowsAfter.map((row) => row.branch), ['', ''], 'the label states the branch, so no chip contradicts it')
+    assert.equal(seen.rowsAfter[0].active, true, 'the row stays the checked one')
+    assert.equal(seen.collapsedAfter.expanded, false, 'the head is collapsed again for the read')
+    assert.equal(seen.collapsedAfter.selected, 'feat/next', 'the collapsed head names the same branch as the row')
+    assert.equal(seen.rescans, 0, 'renaming the row needs no repository scan')
+    assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
+  } catch (error) {
+    console.error('live branch observation: ' + JSON.stringify({ observed: out.observed, calls: out.calls, errors }))
     failures.push(error)
   }
 }

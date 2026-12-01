@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoPickRepo, repoChoices, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
+import { autoPickRepo, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
 
 /** A scan entry; only the fields the list reads. */
 function entry(path, name, kind) {
@@ -101,6 +101,44 @@ test('a worktree with no branch keeps its directory, and the main checkout its r
   assert.equal(repoLabel({ ...base, role: 'linked', branch: '' }), 'a', 'an empty branch claims nothing')
   assert.equal(repoLabel({ ...base, role: 'main', branch: 'main' }), 'a', 'the main checkout is the repository, not a branch of it')
   assert.equal(repoLabel({ ...base, role: 'linked', branch: 'feat/a', label: 'Sidebar' }), 'Sidebar', "the workspace file's name still wins")
+})
+
+test('a live branch renames the checkout it was sampled in, and only that one', () => {
+  const choices = repoChoices([
+    { path: '', root: '/r/.agents/worktrees/feat/a', name: 'a', kind: 'workspace', role: 'linked', branch: 'feat/a' },
+    { path: 'wts/b', root: '/r/.agents/worktrees/feat/b', name: 'b', kind: 'nested', role: 'linked', branch: 'feat/b' },
+    { path: 'site', root: '/r/site', name: 'site', kind: 'nested', role: 'repo' },
+  ])
+  const live = repoChoicesWithBranch(choices, '/r/.agents/worktrees/feat/a', 'feat/next')
+  // The three places that name the checked row read the same field: the row
+  // label, the chip's dedupe and the collapsed head's label.
+  assert.equal(live[0].branch, 'feat/next', 'the checked row takes the live HEAD')
+  assert.equal(repoRowName(live[0]), 'feat/next')
+  assert.equal(repoLabel(live[0]), 'feat/next', 'the collapsed head reads the same label')
+  assert.equal(repoBranchChip(repoLabel(live[0]), live[0].branch), null, 'and the chip has nothing stale to add')
+  assert.equal(live[1], choices[1], 'another checkout keeps the branch its scan reported')
+  assert.equal(live[2], choices[2], 'a repository nobody sampled is untouched')
+  // Roots, not request tags, identify a checkout: the matched row is the one
+  // whose absolute root the sample was taken in.
+  const other = repoChoicesWithBranch(choices, '/r/.agents/worktrees/feat/b', 'feat/moved')
+  assert.equal(other[0], choices[0], 'the first checkout keeps its scan value')
+  assert.equal(other[1].branch, 'feat/moved')
+})
+
+test('a live detached HEAD drops the branch name; no sample changes nothing', () => {
+  const own = repoChoices([{
+    path: '', name: 'sidebar', kind: 'workspace', role: 'linked', branch: 'feat/sidebar', root: '/r/wt',
+  }])[0]
+  const detached = repoChoicesWithBranch([own], '/r/wt', null)
+  assert.equal(detached[0].branch, null, 'detached is a state, not an absence')
+  assert.equal(repoRowName(detached[0]), 'sidebar', 'with no branch the directory names the row')
+  assert.equal(repoBranchChip(repoLabel(detached[0]), detached[0].branch), null, 'a detached HEAD never prints a branch name where the row renders it')
+  // A switch in flight has no live sample; an older host reports no branch:
+  // neither may rewrite a row.
+  const rows = [own]
+  assert.equal(repoChoicesWithBranch(rows, null, 'feat/next'), rows, 'no live sample returns the list as-is')
+  assert.equal(repoChoicesWithBranch(rows, '/r/wt', undefined), rows, 'an unreported branch claims nothing')
+  assert.equal(repoChoicesWithBranch(rows, '', 'feat/next'), rows, 'an unknown checkout root is no anchor')
 })
 
 test('the branch chip claims only a branch the label does not already state', () => {

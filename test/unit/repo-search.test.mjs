@@ -12,7 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { repoChoices, repoSearchTokens, repoSearchMatch, filterRepoChoices, repoSearchHighlight, repoSearchDetail } from '../../lib/testkit.mjs'
+import { repoChoices, repoChoicesWithBranch, repoSearchTokens, repoSearchMatch, filterRepoChoices, repoSearchHighlight, repoSearchDetail } from '../../lib/testkit.mjs'
 
 /** A scan entry; only the fields the search reads. */
 function entry(path, name, kind) {
@@ -66,6 +66,17 @@ test('a linked worktree answers to the branch its row is named for', () => {
   assert.equal(repoSearchMatch(wt, repoSearchTokens('fix-icode-review')), true)
   // A term the label already shows needs no root fragment behind it.
   assert.equal(repoSearchDetail(wt, repoSearchTokens('icode-review')), '.agents/worktrees/fix-icode-review')
+})
+
+test('a query follows the live branch the checked worktree is named for', () => {
+  const own = repoChoices([{
+    path: '', name: 'sidebar', kind: 'workspace', role: 'linked',
+    branch: 'feat/old', root: '/r/wts/sidebar',
+  }])[0]
+  const renamed = repoChoicesWithBranch([own], '/r/wts/sidebar', 'feat/next')[0]
+  assert.equal(repoSearchMatch(renamed, repoSearchTokens('feat/next')), true, 'the row is findable by the branch it now prints')
+  assert.equal(repoSearchMatch(renamed, repoSearchTokens('feat/old')), false, 'and not by the branch the stale scan named')
+  assert.equal(repoSearchDetail(renamed, repoSearchTokens('feat/next')), '', 'the label already shows the match')
 })
 
 test('the absolute root is searchable', () => {
