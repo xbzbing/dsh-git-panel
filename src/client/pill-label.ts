@@ -6,7 +6,11 @@
  * (`.agents/worktrees/<branch>`), so repeating both prints the same string
  * twice; the marker names the checkout kind instead: `<branch> (worktree)`.
  * The role comes from the host snapshot (`checkoutRole`); a host that predates
- * the field omits it, and the primary form is what those hosts shipped.
+ * the field omits it, and the primary form is what those hosts shipped. The
+ * repository list's rows apply the same naming rule (`repoRowName` in
+ * `repo-list.ts`: a linked row is named by its branch), which is a display rule
+ * over its own model — this function only names the one checkout a snapshot is
+ * about, so neither derives from the other at runtime.
  */
 import { baseName } from './path-name.js'
 

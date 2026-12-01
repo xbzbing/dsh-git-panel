@@ -17,8 +17,11 @@ export const CSS = `
  * worktree branch is the common case, and the marker must never paint past its
  * own 280px cap. A non-shrinking repo span let the name keep its full text
  * width while the branch group shrank to zero, so the pill read repo-name ().
- * The branch group keeps 6ch (parens plus a 4ch branch floor) so that a long
- * repo name can never collapse it to a bare pair of parentheses. */
+ * The branch group keeps a floor (two parens plus the branch, capped at 6ch)
+ * so that a long repo name can never collapse it to a bare pair of parentheses.
+ * The cap is a ceiling, not a fixed width: the renderer sets the exact floor
+ * from the text length (see GitPill), because a blanket 6ch would reserve
+ * whitespace inside "(dev )" for every branch shorter than four characters. */
 .gp-pill__repo{color:var(--dsw-alias-state-business-primary,#5ac8fa);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* Spacing between the repo name and the branch group comes from the pill's own
  * flex gap — an extra margin here would double it. The gap is a tight single
@@ -31,7 +34,7 @@ export const CSS = `
 .gp-pill--dirty .gp-pill__git{color:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill--synced .gp-pill__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
-.gp-pill__branch{color:inherit;min-width:4ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-pill__branch{color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-pill--plain{cursor:default;font-weight:500}
 .gp-pill--plain .gp-pill__repo{color:var(--dsw-alias-label-secondary)}
 .gp-pill--degraded{color:var(--dsw-alias-label-tertiary);cursor:default;font-weight:500}
