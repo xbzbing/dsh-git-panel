@@ -838,8 +838,9 @@ async function mount(repos, action, options = {}) {
     if (action === 'live-branch') {
       // The list is a scan; a branch checkout answers with a snapshot, not a
       // new list. The checked row is named by its HEAD, so the row, its chip
-      // and the collapsed head all have to follow the live sample — without
-      // the panel re-scanning the workspace for a name it already has.
+      // and the collapsed head all have to follow the snapshot the action
+      // returned — through `onAction`'s accept, without the panel re-scanning
+      // the workspace for a name it already has.
       if (activeTabLabel() !== 'tab.overview') {
         clickTab('tab.overview')
         await wait(300)
@@ -848,12 +849,24 @@ async function mount(repos, action, options = {}) {
       await expandRepos()
       observed.rowsBefore = listRows()
       const mark = calls.length
-      window.__gpSnapshot({ branch: 'feat/next' })
+      // A real checkout from the branch tree: `run` → `onAction` →
+      // `controller.accept(result.snapshot)`, the production path the poll in
+      // the older scenario bypassed.
+      const switchRow = [...document.querySelectorAll('.gp-panel .gp-branch-row')]
+        .find((row) => (row.getAttribute('title') || '') === 'feature')
+      if (switchRow === undefined) throw new Error('no local feature branch row')
+      const switchBtn = switchRow.querySelector('.gp-branch-row__switch')
+      if (switchBtn === null) throw new Error('the feature row offers no switch control')
+      // A clean work tree switches straight away: the dialog is only for the
+      // dirty case, so this click is already the action the panel has to feed
+      // to its controller.
+      switchBtn.click()
       const started = Date.now()
-      while (!listRows().some((row) => row.name === 'feat/next') && Date.now() - started < 6000) {
+      while (!listRows().some((row) => row.name === 'feature') && Date.now() - started < 6000) {
         await wait(50)
       }
       observed.rowsAfter = listRows()
+      observed.checkoutActions = fixture.actions.filter((a) => a.kind === 'branch-checkout').map((a) => a.name)
       const head = visibleList()?.querySelector('.gp-repolist__head') ?? null
       if (head === null) throw new Error('no repository list head to collapse')
       head.click()
@@ -1986,16 +1999,14 @@ const failures = []
 
 // 7b. A branch checkout inside the current checkout changes HEAD without a new
 // repository scan: the action's reply carries the snapshot only. The checked
-// row is named by its branch, so that live sample must name the row, the chip
-// and the collapsed head — a row still labelled by the scan's old branch while
-// the chip beside it prints the new one is the bug this pins.
+// row is named by its branch, so the action's own snapshot must name the row,
+// the chip and the collapsed head — a row still labelled by the scan's old
+// branch while the chip beside it prints the new one is the bug this pins.
 {
   const OWN_WORKTREE = { path: '', root: 'wt/sidebar', name: 'sidebar', kind: 'workspace', role: 'linked', branch: 'feat/sidebar' }
   const { out, errors } = await mount([OWN_WORKTREE, NESTED_REPO], 'live-branch', {
     scene: 'S7b',
     snapshot: { root: 'wt/sidebar', branch: 'feat/sidebar' },
-    // The poll delivers the patched sample the way the action's reply would.
-    pollMs: 60,
   })
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
@@ -2003,11 +2014,12 @@ const failures = []
     assert.equal(seen.collapsedBefore.selected, 'feat/sidebar', 'the collapsed head names the branch in use')
     assert.deepEqual(seen.rowsBefore.map((row) => row.name), ['feat/sidebar', 'site'], 'the checked row is named by its branch')
     assert.equal(seen.rowsBefore[0].branch, '', 'and the chip has nothing to add')
-    assert.deepEqual(seen.rowsAfter.map((row) => row.name), ['feat/next', 'site'], 'a landed checkout renames the row from the live sample, not from the stale scan')
+    assert.deepEqual(seen.checkoutActions, ['feature'], 'the switch went through the panel action path: ' + JSON.stringify(seen.checkoutActions))
+    assert.deepEqual(seen.rowsAfter.map((row) => row.name), ['feature', 'site'], 'the action\'s snapshot renames the row, not the stale scan')
     assert.deepEqual(seen.rowsAfter.map((row) => row.branch), ['', ''], 'the label states the branch, so no chip contradicts it')
     assert.equal(seen.rowsAfter[0].active, true, 'the row stays the checked one')
     assert.equal(seen.collapsedAfter.expanded, false, 'the head is collapsed again for the read')
-    assert.equal(seen.collapsedAfter.selected, 'feat/next', 'the collapsed head names the same branch as the row')
+    assert.equal(seen.collapsedAfter.selected, 'feature', 'the collapsed head names the same branch as the row')
     assert.equal(seen.rescans, 0, 'renaming the row needs no repository scan')
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
   } catch (error) {
