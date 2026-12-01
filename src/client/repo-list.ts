@@ -65,6 +65,40 @@ export function repoChoices(repos: readonly GitRepoEntry[]): readonly RepoChoice
 }
 
 /**
+ * The live HEAD of one checkout, written onto the rows that describe it.
+ *
+ * The rows come from a scan; every write that lands later (`branch-checkout`,
+ * `commit-checkout`, a flow step) returns a fresh snapshot and no new list. The
+ * snapshot is the live answer for the checkout it was taken in — and only for
+ * that one — while a row's `branch` is what the scan saw. The row label, the
+ * collapsed head and the search haystack read that field (the chip dedupes
+ * against the label), so the checked row would otherwise keep naming the branch
+ * the session left.
+ *
+ * Rows are matched by absolute `root` — the checkout the snapshot was taken
+ * in. `path` is only the request tag the host takes and cannot identify a
+ * checkout on its own ('' is the cwd, other tags are relative selectors). A
+ * null `root` means no live sample — a switch still in flight, or a panel
+ * without one — and leaves the list alone. A detached HEAD is a real value
+ * (`branch: null`) and is written like any other; an unreported branch
+ * (`undefined`) says nothing and also leaves the list alone.
+ */
+export function repoChoicesWithBranch(
+  choices: readonly RepoChoice[],
+  root: string | null,
+  branch: string | null | undefined,
+): readonly RepoChoice[] {
+  if (root === null || root === '' || branch === undefined) return choices
+  let changed = false
+  const rows = choices.map((choice) => {
+    if (choice.root !== root || choice.branch === branch) return choice
+    changed = true
+    return { ...choice, branch }
+  })
+  return changed ? rows : choices
+}
+
+/**
  * The row a files-only panel opens on its own: the first selectable
  * sub-repository. Only a ready list is evidence — rows of a scan still in
  * flight may name a checkout that has just left the work tree, and the session
@@ -136,14 +170,15 @@ export function repoRowName(choice: RepoChoice): string {
  * path only adds noise.
  */
 export function repoLabel(choice: RepoChoice): string {
-  // A workspace file can name a root (`folders[].name`); that name is the one
-  // the user sees in their editor, so it wins over the basename/path pair.
-  if (choice.label !== undefined) return choice.label
   // A linked worktree is its branch and already gets its path on the detail
   // line; putting the path into the label too would print
   // "feat/x (.agents/worktrees/feat/x)" in a column narrow enough that the
-  // name alone is all that fits.
+  // name alone is all that fits. `repoRowName` also lets a workspace-file name
+  // win over the branch.
   if (choice.kind === 'worktree' || choice.role === 'linked') return repoRowName(choice)
+  // A workspace file can name a root (`folders[].name`); that name is the one
+  // the user sees in their editor, so it wins over the basename/path pair.
+  if (choice.label !== undefined) return choice.label
   // The cwd's own checkout carries an empty path — the repository is the
   // workspace, so there is nothing to disambiguate.
   if (choice.path === '' || choice.name === choice.path) return choice.name
@@ -272,8 +307,9 @@ export function filesRootRows(projectRoot: string, choices: readonly RepoChoice[
       selector: c.path,
       kind: 'repo',
       root: c.root,
-      // The switcher leads with `folders[].name` when the workspace file sets
-      // one; two menus must not show two different names for the same root.
+      // The same leading word as the switcher: a linked worktree's branch, else
+      // the workspace file's display name, else the basename. Two menus must
+      // not show two different names for the same root.
       name: repoRowName(c),
       path: repoDetail(c),
       ...(c.disabled !== undefined ? { disabled: c.disabled } : {}),

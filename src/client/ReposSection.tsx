@@ -9,8 +9,9 @@
  * branch chip and the change count at the right) and one for the badges and
  * the path. The block also states the current checkout's absolute path
  * outright, click-to-copy; each row hovers to a tip that stacks what the row
- * elides — disabled reason, branch, absolute root — one line each. The block
- * boots collapsed; its head line names the checkout in use.
+ * elides — why it cannot be chosen, the branch its label does not already
+ * state, and the absolute root — one line each. The block boots collapsed; its
+ * head line names the checkout in use.
  *
  * One rule governs what a row prints: **state on a row may only come from data
  * that row itself was sampled with.** The one snapshot the panel holds belongs
