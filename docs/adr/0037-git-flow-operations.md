@@ -58,16 +58,17 @@ finish 的本地前置条件在第一次写之前判定：flow / 分支前缀一
 
 start 此前只有 `git checkout -b` 一种落点，会把面板与会话所在的检出整个换掉。`flow-start` 现在可带 `worktree`：由 `capabilities.flowWorktree` 门控、client 默认不勾选——老 host 会把这个字段当不存在、反而切走当前检出，恰好是选项承诺的反面，所以不能只加字段。
 
-- **路径**：**主检出**（common git dir 的父目录，再用 `.git` 探针确认它确实是 checkout）下的 `.agents/worktrees/<分支名原样>`，与 dsh worktree 服务同一目录规则（`feature/foo` → `.agents/worktrees/feature/foo`，`enter_worktree` 按同名即可进入）。与 dsh 唯一的分歧是池锚定主检出而非当前 `--show-toplevel`：面板的仓库列表是仓库级的，从 linked worktree 发起时新兄弟检出也要平铺在同一池里。分支名按 `/` 切段拼接，段名为空 / `.` / `..` 即 `invalid-name`（其余非法字符已由 `isSafeBranchName` 拒绝），创建后 `realpath` 复核仍在池内，越界则移除并报 `invalid-path`；路径已存在不另造错误码，由 `git worktree add` 报带路径的原话。
+- **路径**：**主检出**下的 `.agents/worktrees/<分支名原样>`，与 dsh worktree 服务同一目录规则（`feature/foo` → `.agents/worktrees/feature/foo`，`enter_worktree` 按同名即可进入）。池的位置由 host 解析：正常仓库取 common git dir 的父目录并用 `.git` 探针确认；子模块的 common dir 在父仓库里（`<super>/.git/modules/<name>`），父目录没有 `.git`，改为在该 git dir 里问 `rev-parse --show-toplevel`（它解析 `core.worktree`，因此子模块自己的 linked worktree 也指向子模块主检出）；裸仓库没有工作树，直接拒绝。与 dsh 唯一的分歧是池锚定主检出而非当前 `--show-toplevel`：面板的仓库列表是仓库级的，从 linked worktree 发起时新兄弟检出也要平铺在同一池里。目录名假定 dsh worktree 服务用的是默认 `directory`；若用户改过那个设置，面板仍写 `.agents/worktrees`，`enter_worktree` 按名字就找不到这个检出——这一前提在使用指南里写明。
+- **路径安全**：分支名按 `/` 切段拼接，段名为空 / `.` / `..` 即 `invalid-name`（其余非法字符已由 `isSafeBranchName` 拒绝）；池本身是一条新出口，因此在下笔之前先对**已存在的最深祖先**做 realpath 包含检查（`.agents` 或 `.agents/worktrees` 是符号链接时会指到仓库外），创建后再对落点复核一次仍在主检出内，越界即 `worktree remove` 后报 `invalid-path`。路径已存在不另造错误码，由 `git worktree add` 报带路径的原话。
 - **状态**：当前检出的 HEAD、index 与未提交改动完全不动；push 与首次创建 `develop` 的语义、失败回滚的触发时机都不变。
-- **池自忽略**：池缺失时写 `<pool>/.gitignore` = `*`（`wx`，缺失才写、绝不覆盖，与 dsh「只由创建者写」的保证等价），否则 `.agents/` 会作为未跟踪树进入变更页、还可能被误 discard；已存在但没有该文件的池保持原样。
-- **回滚**：worktree start 的 HEAD 从未移动，回滚即撤销本次创建——`worktree remove --force` → 按创建时捕获的 OID 复核后删分支 → 删本次创建的 `develop`。触发时机与既往一致（`worktree add` 失败、push 失败且 `ls-remote` 证明远端没有该分支），远端结果未知仍报 `flow-partial` 不回滚；`worktree add` 失败留下的目录只在本次请求前确认不存在时才删除。创建 / 删除后清空 ADR-0035 的认证缓存，新行第一次点击即可选中。
-- **finish 先证明再切换**：finish 的序列要依次切到 flow 分支、落点分支（release / hotfix 还有 `develop` 回合并，resume 的链式 release 也要检出），另一个检出占着其中之一时 git 只会在那一步才拒绝——release / hotfix 此时主分支已经移动，只能报 `flow-partial`。因此在第一次 checkout 之前读 `git worktree list`，对「本检出之外、目录仍存在、且持有需要切换的分支」的记录一次证明（按策略与是否 resume 精确取用），命中即 `flow-checkout-conflict`，message 形如 `develop (.agents/worktrees/develop-holder)`；git 读不到记录时不拦截，失败仍由 git 决定，且同样发生在任何 ref 移动之前。
+- **池自忽略**：只在**本次创建了池**时写 `<pool>/.gitignore` = `*`（`wx`，绝不覆盖），否则 `.agents/` 会作为未跟踪树进入变更页、还可能被误 discard；已存在但没有该文件的池保持原样（与 dsh「只由创建者写」一致）。
+- **回滚**：worktree start 的 HEAD 从未移动，回滚即撤销本次创建。`git worktree add -b` 先建分支再校验落点，落点已存在时命令失败但分支会留下，所以 `worktree add` 失败与 `invalid-path` 两条路径都要删掉本次创建的分支（OID 必须仍等于传给命令的 base，避免删掉并发创建的同名分支）；目录只在本次请求前确认不存在且现在为空时才删，内容可能属于别的进程，一律不碰。成功后的 push 失败仍按既有语义回滚检出、分支与本次创建的 `develop`，远端结果未知则报 `flow-partial` 不回滚。创建 / 删除后清空 ADR-0035 的认证缓存，新行第一次点击即可选中。
+- **finish 先证明再切换**：finish 的序列要依次切到 flow 分支、落点分支（release / hotfix 还有 `develop` 回合并，resume 的链式 release 也要检出），另一个检出占着其中之一时 git 只会在那一步才拒绝——release / hotfix 此时主分支已经移动，只能报 `flow-partial`。因此在第一次 checkout 之前读 `git worktree list`，对「本检出之外、持有需要切换的分支」的记录一次证明（按策略与是否 resume 精确取用）。**记录是否 prunable 不影响判定**：目录被删掉但记录还在时，git 仍然拒绝检出该分支，恰好是本预检最该拦下的状态；这种命中在 message 里提示 `git worktree prune`。命中即 `flow-checkout-conflict`，message 形如 `develop (.agents/worktrees/develop-holder)`；git 读不到记录时不拦截，失败仍由 git 决定，且同样发生在任何 ref 移动之前。
 
 ## Consequences
 
 - 正面：Git Flow 的入口、菜单与对话框现在真的执行；成功后面板复用 `onAction` 的快照刷新，无需额外 RPC 或轮询。失败在写之前拒绝，冲突回滚到发起 checkout。
-- 正面：带 `worktree` 的 start 完全不打扰当前检出（HEAD、index、未提交改动都不动），新检出立刻进入仓库切换器，`enter_worktree` 按同一目录名即可进入；finish 的跨检出冲突从「中途失败 + `flow-partial`」变成「写入前点名占用者」的 `flow-checkout-conflict`，代价只是一次只读的 `git worktree list`。
+- 正面：带 `worktree` 的 start 完全不打扰当前检出（HEAD、index、未提交改动都不动），成功后 client 主动重取一次 `repo-list`，新检出立刻进入仓库切换器（host 已清认证缓存），`enter_worktree` 按同一目录名即可进入；finish 的跨检出冲突从「中途失败 + `flow-partial`」变成「写入前点名占用者」的 `flow-checkout-conflict`，代价只是一次只读的 `git worktree list`。
 - 正面：`flow` 能力位让新旧 host / client 可以混跑：旧 host 不显示入口，新 host 对未知 action 不会收到请求。
 - 代价：finish 要求干净工作区（比 `branch-merge` 严格）。这是有意的：多步序列里只要出现未提交变更，回滚就无法精确到“发起时的样子”。
 - 代价：release / hotfix 的部分失败会留下“target 已前进、后续步骤未完成”的状态。host 现在支持验证 tag 和 develop 状态后续作 merge / squash finish，并在远端 push 结果未知时保留现场，但整个序列仍不是远端原子事务。

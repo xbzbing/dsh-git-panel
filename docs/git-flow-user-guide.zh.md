@@ -117,7 +117,7 @@ Hotfix 应从当前生产主线开始，完成后会同时进入主线和 develo
 3. 当前检出保持原分支与未提交改动；新检出会立刻出现在仓库切换器里，会话进入后（`enter_worktree`）面板按跟随设置自动切换过去。
 4. 是否推送、首次创建 `develop`、失败回滚等行为与不勾选时完全一致。
 
-池目录首次创建时会带上自忽略的 `.gitignore`（内容为 `*`），因此 `.agents/` 不会出现在变更列表里；若仓库已有 `.agents/worktrees` 但缺这个文件，面板不会替你补写。若另一个检出正占着 finish 要切换的分支（落点分支或 `develop`），完成会在写入前以 `flow-checkout-conflict` 拒绝，并指出占用它的检出。
+池目录首次创建时会带上自忽略的 `.gitignore`（内容为 `*`），因此 `.agents/` 不会出现在变更列表里；若仓库已有 `.agents/worktrees` 但缺这个文件，面板不会替你补写。目录名固定为 `.agents/worktrees`（dsh worktree 服务的默认 `directory`）：如果你把那个设置改成了别的目录，面板仍写这里，`enter_worktree` 按名字就找不到它。若另一个检出正占着 finish 要切换的分支（flow 分支本身、落点分支或 `develop`），完成会在写入前以 `flow-checkout-conflict` 拒绝，并指出占用它的检出——因此从 worktree 开始的分支，请在那个检出里完成（面板会跟随会话切换过去）。目录被删掉但 worktree 记录还在时，git 仍拒绝检出该分支，提示里会让你先 `git worktree prune`。
 
 ## 整合开发分支
 

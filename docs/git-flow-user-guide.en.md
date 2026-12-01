@@ -117,7 +117,7 @@ The start form offers **Create in a worktree** (shown only when the host declare
 3. The current checkout keeps its branch and its uncommitted changes; the new checkout appears in the repository switcher at once, and the panel follows the session into it (`enter_worktree`) according to the follow setting.
 4. Publishing, the first-run `develop` creation and the failure rollback behave exactly as they do without the option.
 
-The pool directory gets a self-ignoring `.gitignore` (contents `*`) when it is first created, so `.agents/` never shows up in the changes list; an existing pool without that file is left as it is. If another checkout holds a branch a finish must switch to (the landing branch or `develop`), the finish refuses with `flow-checkout-conflict` before writing anything and names the checkout holding it.
+The pool directory gets a self-ignoring `.gitignore` (contents `*`) when it is first created, so `.agents/` never shows up in the changes list; an existing pool without that file is left as it is. The directory is fixed to `.agents/worktrees` (the default `directory` of dsh's worktree service): if that setting was changed, the panel still writes here and `enter_worktree` will not find it by name. If another checkout holds a branch a finish must switch to (the flow branch itself, the landing branch or `develop`), the finish refuses with `flow-checkout-conflict` before writing anything and names the checkout holding it — so finish a worktree-started branch from that checkout (the panel follows the session there). When a directory was deleted but its worktree record remains, git still refuses to check the branch out; the message points at `git worktree prune` first.
 
 ## Integrate develop into a feature
 
