@@ -50,8 +50,11 @@ try {
   await page.evaluate(async ({ snap }) => {
     const { connection } = window.createGitPanelMock(snap)
     const registered = {}
-    const value = { showInputPill: true, placement: 'all', codeWorkspace: 'off' }
-    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { showInputPill: {}, placement: {} } }, value }] }, status: 'ready' }
+    // A current host's mirror: the appearance is a four-state value, not the
+    // pre-#165 boolean. Seeding it with `plain` (not the capsule default) makes
+    // the selection below prove the mirror is read, not merely defaulted.
+    const value = { markerStyle: 'plain', placement: 'all', codeWorkspace: 'off' }
+    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, placement: {} } }, value }] }, status: 'ready' }
     const configForms = {
       describe: () => ({ getSnapshot: () => settings, subscribe: () => () => {}, ensure: async () => {} }),
       get: () => ({
@@ -200,6 +203,35 @@ try {
   await page.waitForTimeout(120)
   const flowWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'flowEnabled').at(-1)?.[1] ?? null)
   assert.equal(flowWrite, false, 'switching it off writes flowEnabled: false')
+
+  // The marker appearance (issue #165) is one row with four states, not the
+  // old on/off switch: the current value is pressed, and picking another writes
+  // the four-state field rather than a boolean.
+  const markerBoot = await page.evaluate(() => {
+    const title = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    if (!field) return null
+    return {
+      buttons: [...field.querySelectorAll('.gp-seg__btn')].map((el) => el.textContent),
+      pressed: [...field.querySelectorAll('.gp-seg__btn')]
+        .filter((el) => el.getAttribute('aria-pressed') === 'true')
+        .map((el) => el.textContent),
+      hint: (field.querySelector('.gp-cfg__hint')?.textContent ?? '').trim(),
+    }
+  })
+  assert.deepEqual(markerBoot, {
+    buttons: ['cfg.markerOff', 'cfg.markerPill', 'cfg.markerColor', 'cfg.markerPlain'],
+    pressed: ['cfg.markerPlain'],
+    hint: 'cfg.hint',
+  }, 'the marker appearance offers four states and selects the mirrored value')
+  await page.evaluate(() => {
+    const title = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const buttons = [...(title?.closest('.gp-cfg__field')?.querySelectorAll('.gp-seg__btn') ?? [])]
+    buttons.find((el) => el.textContent === 'cfg.markerColor')?.click()
+  })
+  await page.waitForTimeout(120)
+  const markerWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'markerStyle').at(-1)?.[1] ?? null)
+  assert.equal(markerWrite, 'color', 'picking colour text writes markerStyle: color')
 
   // The session-follow switch (ADR-0041) lives in the repositories section: on
   // by default, its own key and hint, and it writes its own config field.

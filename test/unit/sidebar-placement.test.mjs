@@ -55,6 +55,7 @@ test('the other placements are unaffected by the sidebar being absent', () => {
 
 test('the namespace is found by any of our own fields', () => {
   const ns = (fields) => [{ ns: 'dbGitPanel', schema: { dict: fields } }]
+  assert.equal(findNamespace(ns({ markerStyle: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ showInputPill: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ placement: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ showInputPill: {}, placement: {} })), 'dbGitPanel')
@@ -63,10 +64,13 @@ test('the namespace is found by any of our own fields', () => {
 })
 
 test('the namespace is found when the schema is not in dict form', () => {
-  // The serialized path may only match the unique field name. Our own schema
-  // always declares `showInputPill`, so it is the reliable marker there.
-  const rows = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { showInputPill: {}, placement: {} } } }]
+  // The serialized path may only match a unique field name. Our own schema
+  // always declares `markerStyle`, so it is the reliable marker there; the
+  // pre-#165 name stays listed for a host that still declares it.
+  const rows = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { markerStyle: {}, placement: {} } } }]
   assert.equal(findNamespace(rows), 'dbGitPanel')
+  const legacy = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { showInputPill: {}, placement: {} } } }]
+  assert.equal(findNamespace(legacy), 'dbGitPanel')
 })
 
 test('a foreign schema that merely mentions placement is not mistaken for ours', () => {
