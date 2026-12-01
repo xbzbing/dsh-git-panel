@@ -618,7 +618,7 @@ export const zh = {
   'error.hasUpstream': '当前分支已有上游分支，请刷新后再试',
   'error.upstreamMissing': '远端同名分支已不存在，请刷新后再试',
   'error.flowUpstreamMissing': '远端上游分支已不存在；请取消勾选「删除远端分支」后再完成，或先把分支推回远端',
-  'error.flowCheckoutConflict': '{reason} 已在另一个工作树中检出，无法在此切换',
+  'error.flowCheckoutConflict': '{reason} 已被另一个工作树占用，无法在此切换',
   'error.noUpstream': '当前分支没有上游分支，无法同步',
   'error.operationInProgress': '仓库正处于合并、变基或拣选中，请先完成或中止该操作',
   'error.notEditable': '该文件不支持编辑',

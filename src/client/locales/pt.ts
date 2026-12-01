@@ -595,7 +595,7 @@ export const pt: Record<GitKey, string> = {
   'error.hasUpstream': 'O branch atual já tem um upstream; atualize e tente novamente',
   'error.upstreamMissing': 'O branch remoto de mesmo nome não existe mais; atualize e tente novamente',
   'error.flowUpstreamMissing': 'O branch remoto de upstream não existe mais; desmarque “Excluir o branch remoto” e conclua novamente, ou envie o branch de volta ao remoto',
-  'error.flowCheckoutConflict': '{reason} está checked out em outro worktree, então não pode ser alternado para cá',
+  'error.flowCheckoutConflict': '{reason} está ocupado por outro worktree, então não pode ser alternado para cá',
   'error.noUpstream': 'A rama atual não tem um upstream com que sincronizar',
   'error.operationInProgress': 'Já existe um merge, rebase ou cherry-pick em curso; termine ou cancele-o primeiro',
   'error.notEditable': 'Este arquivo não pode ser editado',

@@ -594,7 +594,7 @@ export const ja: Record<GitKey, string> = {
   'error.hasUpstream': '現在のブランチには既にアップストリームがあります。更新してから再試行してください',
   'error.upstreamMissing': 'リモートの同名ブランチは既に存在しません。更新してから再試行してください',
   'error.flowUpstreamMissing': 'リモートの上流ブランチが既に存在しません。「リモートブランチを削除」のチェックを外して再実行するか、ブランチをリモートへプッシュし直してください',
-  'error.flowCheckoutConflict': '{reason} は別のワークツリーでチェックアウトされているため、ここでは切り替えできません',
+  'error.flowCheckoutConflict': '{reason} は別のワークツリーに占有されているため、ここでは切り替えできません',
   'error.noUpstream': '現在のブランチには同期できるアップストリームがありません',
   'error.operationInProgress': 'マージ、リベース、チェリーピックのいずれかが進行中です。先に完了または中止してください',
   'error.notEditable': 'このファイルは編集できません',

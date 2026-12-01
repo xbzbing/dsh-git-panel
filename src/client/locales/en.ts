@@ -594,7 +594,7 @@ export const en: Record<GitKey, string> = {
   'error.hasUpstream': 'This branch already has an upstream; refresh and try again',
   'error.upstreamMissing': 'The same-named remote branch no longer exists; refresh and try again',
   'error.flowUpstreamMissing': 'The remote upstream branch no longer exists; uncheck “Delete the remote branch” and finish again, or push the branch back to the remote',
-  'error.flowCheckoutConflict': '{reason} is checked out in another worktree, so it cannot be switched to here',
+  'error.flowCheckoutConflict': '{reason} is held by another worktree, so it cannot be switched to here',
   'error.noUpstream': 'The current branch has no upstream to sync with',
   'error.operationInProgress': 'A merge, rebase or cherry-pick is already in progress; finish or abort it first',
   'error.notEditable': 'This file cannot be edited',

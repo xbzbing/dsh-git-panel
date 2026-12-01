@@ -595,7 +595,7 @@ export const es: Record<GitKey, string> = {
   'error.hasUpstream': 'La rama actual ya tiene un upstream; actualice e inténtelo de nuevo',
   'error.upstreamMissing': 'La rama remota con el mismo nombre ya no existe; actualice e inténtelo de nuevo',
   'error.flowUpstreamMissing': 'La rama remota de seguimiento ya no existe; desmarca «Eliminar la rama remota» y vuelve a finalizar, o sube la rama de nuevo al remoto',
-  'error.flowCheckoutConflict': '{reason} está comprobado en otro worktree, así que no se puede cambiar a aquí',
+  'error.flowCheckoutConflict': '{reason} está ocupado por otro worktree, así que no se puede cambiar a aquí',
   'error.noUpstream': 'La rama actual no tiene un upstream con el que sincronizar',
   'error.operationInProgress': 'Ya hay una fusión, rebase o cherry-pick en curso; termínalo o anúlalo primero',
   'error.notEditable': 'Este archivo no se puede editar',

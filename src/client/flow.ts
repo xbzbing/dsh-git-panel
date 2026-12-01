@@ -13,7 +13,7 @@
  */
 
 import type { FlowKind, FlowStrategy, GitAction } from './types.js'
-import { FLOW_KINDS } from './types.js'
+import { FLOW_KINDS, FLOW_WORKTREE_POOL } from './types.js'
 
 /** The three short-lived flows. `bugfix/` and `support/` are deliberately out:
  * the convention leaves them optional, and the editor menu this follows does
@@ -70,17 +70,21 @@ export function defaultTagName(branch: string): string {
 
 /** The worktree pool a `worktree` start uses, relative to the repository's
  * primary checkout: the directory dsh's own worktree service configures, so a
- * flow branch created here is one `enter_worktree` away. */
-export const FLOW_WORKTREE_POOL = '.agents/worktrees'
+ * flow branch created here is one `enter_worktree` away. Re-exported from the
+ * wire module, which owns it for both halves. */
+export { FLOW_WORKTREE_POOL }
 
 /**
  * The checkout directory a `worktree` start creates, shown in the dialog: the
  * branch name as a relative path under the pool, resolved the way dsh's
  * worktree service resolves a name (`feature/foo` →
- * `.agents/worktrees/feature/foo`). Presentation only — the host builds the
- * same path from the wire branch and re-validates it as a path.
+ * `.agents/worktrees/feature/foo`). Null when the name cannot become a path
+ * (an empty, `.` or `..` segment), so the dialog never promises a directory
+ * the host would refuse; the host still re-validates everything it receives.
  */
-export function flowWorktreePath(branch: string): string {
+export function flowWorktreePath(branch: string): string | null {
+  const segments = branch.split('/')
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return null
   return `${FLOW_WORKTREE_POOL}/${branch}`
 }
 

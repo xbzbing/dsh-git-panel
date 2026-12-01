@@ -346,6 +346,15 @@ export const FLOW_KINDS: readonly FlowKind[] = ['feature', 'hotfix', 'release']
 /** How a finished flow is integrated into its target branch. */
 export type FlowStrategy = 'merge' | 'squash' | 'rebase'
 
+/**
+ * Where a `flow-start` with `worktree` puts the checkout, relative to the
+ * repository's primary work tree: the directory dsh's own worktree service
+ * configures by default, so a flow branch created here is one `enter_worktree`
+ * away and the dialog can name the directory before it exists. Both halves read
+ * this constant; the host still re-validates the branch as a relative path.
+ */
+export const FLOW_WORKTREE_POOL = '.agents/worktrees'
+
 export type GitAction =
   | { readonly kind: 'stage'; readonly paths: readonly string[] }
   | { readonly kind: 'stage-all' }

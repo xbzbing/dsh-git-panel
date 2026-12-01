@@ -23,6 +23,7 @@ import { gitCommonDir, mapWorkspaceFailure, readWorktreeInfos, resolveWorkspace,
 import { classifyActionFailure, splitRemoteTrackingRef } from './actions.js'
 import { isSafeBranchName, isSafeRemoteName } from './validate.js'
 import { isWithin, samePath } from './repos.js'
+import { FLOW_WORKTREE_POOL } from './types.js'
 import type { FlowKind, FlowStrategy, GitAction, GitActionRequest, GitActionResult, GitErrorCode } from './types.js'
 
 /** The three actions this module runs. */
@@ -36,14 +37,6 @@ const FLOW_PREFIX: Record<FlowKind, string> = {
   hotfix: 'hotfix/',
   release: 'release/',
 }
-
-/**
- * The worktree pool, relative to the repository's primary checkout: the same
- * directory dsh's own worktree service configures (`directory`, default
- * `.agents/worktrees`), so a branch created here is one `enter_worktree` away
- * and lands beside the checkouts that service already lists.
- */
-const WORKTREE_POOL = '.agents/worktrees'
 
 /** Flow actions mutate checkout state and refs across several commands. A
  * process-local repository lock prevents two panel requests from interleaving
@@ -306,23 +299,38 @@ async function rollbackStartedBranch(
 }
 
 /**
- * The primary work tree of the repository `root` belongs to: the parent of the
- * common git dir, which holds `.git` itself (a linked worktree's `.git` file
- * points into `<primary>/.git/worktrees/`). The pool therefore always sits
- * beside the main checkout, whatever checkout the dialog was opened from.
- * The `.git` probe keeps bare repositories out: the panel never resolves one,
- * and a bare repo's parent is an unrelated directory.
+ * The primary work tree of the repository `root` belongs to.
+ *
+ * A normal repository keeps `.git` beside the common dir's parent, and that
+ * directory is the primary checkout whatever linked worktree the request came
+ * from. A submodule is the exception: its common dir lives under the
+ * superproject (`<super>/.git/modules/<name>`), so the parent holds no `.git`
+ * and the primary is recorded in that git dir instead — asking git from the
+ * git dir resolves `core.worktree`, which stays right even when the request
+ * comes from a linked worktree of the submodule repo. A bare repository has no
+ * work tree at all and is refused.
  */
 async function primaryWorkTree(deps: SnapshotDeps, root: string): Promise<{ readonly ok: true; readonly path: string } | Failure> {
   const common = await gitCommonDir(deps, root)
   if (common === null) return fail('git-unavailable', 'the repository has no common git dir')
-  const primary = dirname(common)
-  try {
-    await deps.fs.lstat(join(primary, '.git'))
-  } catch {
-    return fail('not-a-git-repo', `no checkout owns the common git dir: ${primary}`)
+  const besideCommon = dirname(common)
+  if (await deps.fs.lstat(join(besideCommon, '.git')).then(() => true, () => false)) {
+    return await existingCheckout(deps, besideCommon)
   }
-  return { ok: true, path: primary }
+  // Submodule: its git dir lives under the superproject, so asking git from
+  // that directory resolves `core.worktree` — the submodule's own checkout,
+  // even when the request comes from a linked worktree of the submodule repo.
+  const probe = await raw(deps, common, ['git', 'rev-parse', '--show-toplevel'], 'flow-primary')
+  if (!probe.ok) return probe
+  const top = probe.exitCode === 0 ? probe.stdout.trim() : ''
+  if (top === '') return fail('not-a-git-repo', `no work tree owns the common git dir: ${common}`)
+  return await existingCheckout(deps, top)
+}
+
+/** A candidate primary checkout as its realpath, refused when it is gone. */
+async function existingCheckout(deps: SnapshotDeps, path: string): Promise<{ readonly ok: true; readonly path: string } | Failure> {
+  const real = await deps.fs.realpath(path).catch(() => null)
+  return real === null ? fail('not-a-git-repo', `the primary work tree is gone: ${path}`) : { ok: true, path: real }
 }
 
 /**
@@ -337,25 +345,67 @@ async function primaryWorkTree(deps: SnapshotDeps, root: string): Promise<{ read
 function worktreePathFor(primary: string, branch: string): string | null {
   const segments = branch.split('/')
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return null
-  return join(primary, WORKTREE_POOL, ...segments)
+  return join(primary, FLOW_WORKTREE_POOL, ...segments)
 }
 
-/** Keep the pool out of the repository's own status: `<pool>/.gitignore` holds
- * `*`, written only when it is missing — dsh's worktree service writes the
- * same self-ignoring file when it creates a pool, and `wx` makes "only when
- * missing" race-safe, so an existing file is never touched. A failure here is
- * not fatal (the checkout already exists), but without the file every status
- * would list the pool as one untracked tree. */
-async function ensurePoolIgnored(deps: SnapshotDeps, pool: string): Promise<void> {
-  const file = join(pool, '.gitignore')
-  try {
-    await deps.fs.lstat(file)
-    return
-  } catch {
-    // Missing: written below.
+/** Whether `path` resolves to somewhere inside `primary`, judged on the deepest
+ * ancestor that exists yet. A path that does not exist cannot be realpath'd, and
+ * its parent chain is what decides whether `git worktree add` would write
+ * outside the checkout — a `.agents` or `.agents/worktrees` symlink is exactly
+ * that case. False when a component cannot be resolved at all. */
+async function staysInsidePrimary(deps: SnapshotDeps, primary: string, path: string): Promise<boolean> {
+  let probe = path
+  for (;;) {
+    const real = await deps.fs.realpath(probe).catch(() => null)
+    if (real !== null) return isWithin(primary, real)
+    const parent = dirname(probe)
+    if (parent === probe) return false
+    probe = parent
   }
+}
+
+/** Remove a directory only when it is provably not the user's: the caller
+ * proved it absent before its command ran, and it is empty now. A failed
+ * `git worktree add` can leave the empty shell behind; anything with content
+ * may belong to another process and is left alone. */
+async function removeEmptyDirectory(deps: SnapshotDeps, path: string): Promise<void> {
   try {
-    await deps.fs.writeExclusive(file, Buffer.from('*\n'), 0o644)
+    const entries = await deps.fs.readdir(path)
+    if (entries.length === 0) await deps.fs.remove(path)
+  } catch {
+    // Gone already, or unreadable: nothing to clean up either way.
+  }
+}
+
+/**
+ * Delete the branch a failed `git worktree add -b` created.
+ *
+ * git creates the branch before it validates the destination, so a refusal
+ * ("already exists") leaves the branch behind even though nothing was checked
+ * out — a retry would then hit `branch-exists` for a branch the user never
+ * made. The caller proved the name free; the OID must still be the base the
+ * command was given, so a branch another process created at a different commit
+ * is never deleted.
+ */
+async function discardCreatedBranch(deps: SnapshotDeps, root: string, branch: string, baseOid: string | null): Promise<void> {
+  if (baseOid === null) return
+  const oid = await localRefOid(deps, root, `refs/heads/${branch}`, 'flow-branch-discard-oid')
+  if (!oid.ok || oid.oid === null || oid.oid !== baseOid) return
+  await git(deps, root, ['git', 'branch', '-D', '--end-of-options', branch], 'flow-branch-discard')
+}
+
+/**
+ * Keep a pool this request created out of the repository's own status:
+ * `<pool>/.gitignore` holds `*`, the same self-ignoring file dsh's worktree
+ * service writes when it creates a pool. `wx` never overwrites, and the caller
+ * only reaches this for a pool that did not exist before, so an existing pool
+ * is never given a file it did not have. A failure here is not fatal (the
+ * checkout already exists), but without the file every status would list the
+ * pool as one untracked tree.
+ */
+async function ensurePoolIgnored(deps: SnapshotDeps, pool: string): Promise<void> {
+  try {
+    await deps.fs.writeExclusive(join(pool, '.gitignore'), Buffer.from('*\n'), 0o644)
   } catch {
     // Another writer got there first (wx) or the pool is read-only: the
     // worktree still works and git's own status remains honest either way.
@@ -391,27 +441,46 @@ async function createFlowWorktree(
   if (!primary.ok) return primary
   const destination = worktreePathFor(primary.path, branch)
   if (destination === null) return fail('invalid-name', `the branch cannot become a worktree path: ${branch}`)
-  // Proven absent here, so a directory left behind by a failed add can be
-  // removed again without risking anything the user had.
+  // The pool is where the checkout lands, so it is a write path: a `.agents`
+  // or `.agents/worktrees` symlink would put both the checkout and its
+  // self-ignoring file outside this repository. Proved on the deepest ancestor
+  // that exists, before git creates anything.
+  const pool = join(primary.path, FLOW_WORKTREE_POOL)
+  if (!(await staysInsidePrimary(deps, primary.path, destination))) {
+    return fail('invalid-path', `the worktree pool leaves the checkout: ${pool}`)
+  }
+  // Proven absent here, so what this request leaves behind can be told apart
+  // from anything the user already had.
   const existedBefore = await deps.fs.lstat(destination).then(() => true, () => false)
+  const poolExistedBefore = await deps.fs.lstat(pool).then(() => true, () => false)
+  const baseOid = await localRefOid(deps, root, `refs/heads/${base}`, 'flow-worktree-base')
+  if (!baseOid.ok) return baseOid
   const added = await git(
     deps, root,
     ['git', 'worktree', 'add', '-b', branch, '--', destination, base],
     'flow-worktree-add',
   )
   if (!added.ok) {
-    if (!existedBefore) await deps.fs.remove(destination).catch(() => {})
+    // git creates the branch before it validates the destination, so a refusal
+    // can leave both a branch and an empty directory behind. Only what this
+    // request created is taken back.
+    await discardCreatedBranch(deps, root, branch, baseOid.oid)
+    if (!existedBefore) await removeEmptyDirectory(deps, destination)
     return added
   }
-  const pool = join(primary.path, WORKTREE_POOL)
-  const poolReal = await deps.fs.realpath(pool).catch(() => null)
+  // Final proof: whatever the filesystem did with the path, the checkout must
+  // resolve inside this repository. A pool that landed elsewhere is removed
+  // again rather than left as a stray checkout.
   const destinationReal = await deps.fs.realpath(destination).catch(() => null)
-  if (poolReal === null || destinationReal === null || !isWithin(poolReal, destinationReal)) {
+  if (destinationReal === null || !isWithin(primary.path, destinationReal)) {
     await git(deps, root, ['git', 'worktree', 'remove', '--force', '--', destination], 'flow-worktree-rollback')
-    if (!existedBefore) await deps.fs.remove(destination).catch(() => {})
-    return fail('invalid-path', `the worktree landed outside the pool: ${destination}`)
+    await discardCreatedBranch(deps, root, branch, baseOid.oid)
+    if (!existedBefore) await removeEmptyDirectory(deps, destination)
+    return fail('invalid-path', `the worktree landed outside the checkout: ${destination}`)
   }
-  await ensurePoolIgnored(deps, pool)
+  // The self-ignoring file belongs to the pool this request created; an
+  // existing pool is the user's (or dsh's) and is left exactly as it was.
+  if (!poolExistedBefore) await ensurePoolIgnored(deps, pool)
   invalidateCheckoutCertCache(deps)
   return { ok: true, destination }
 }
@@ -660,25 +729,34 @@ async function startFlow(
 }
 
 /**
- * The checkout other than `root` that already holds one of `branches`, from
- * the repository's own records — the same source git decides a switch from. A
- * record whose directory is gone holds nothing, and a record naming `root` is
- * where the sequence runs. Git not answering is not a conflict: the sequence
- * then fails the way git decides it, with nothing written yet either.
+ * The checkout other than `root` that already holds one of `branches`, from the
+ * repository's own records — the same source git decides a switch from.
+ *
+ * A record counts whether or not its directory still exists: git refuses to
+ * check a branch out while any record names it, and a `prunable` record (its
+ * directory was deleted without `git worktree remove`) is exactly the state a
+ * directory probe would read as "free". `stale` tells the caller to point at
+ * `git worktree prune` instead of a checkout the user could switch to. Git not
+ * answering is not a conflict: the sequence then fails the way git decides it,
+ * with nothing written yet either.
  */
 async function foreignCheckoutOf(
   deps: SnapshotDeps,
   root: string,
   branches: readonly string[],
-): Promise<{ readonly branch: string; readonly path: string } | null> {
+): Promise<{ readonly branch: string; readonly path: string; readonly stale: boolean } | null> {
   const infos = await readWorktreeInfos(deps, root)
   if (infos === null) return null
   const rootReal = await deps.fs.realpath(root).catch(() => root)
   for (const info of infos) {
     if (info.branch === null || !branches.includes(info.branch)) continue
     const real = await deps.fs.realpath(info.path).catch(() => null)
-    if (real === null || samePath(real, rootReal)) continue
-    return { branch: info.branch, path: checkoutLabel(rootReal, real) }
+    // A record whose directory is gone cannot be the checkout the sequence
+    // runs in: that one exists by definition.
+    if (real !== null && samePath(real, rootReal)) continue
+    return real === null
+      ? { branch: info.branch, path: info.path, stale: true }
+      : { branch: info.branch, path: checkoutLabel(rootReal, real), stale: false }
   }
   return null
 }
@@ -891,7 +969,12 @@ async function finishFlow(
   // sequence, after the landing branch has already moved.
   if (resumeStartRelease) needed.push(startRelease)
   const occupied = await foreignCheckoutOf(deps, root, needed)
-  if (occupied !== null) return fail('flow-checkout-conflict', `${occupied.branch} (${occupied.path})`)
+  if (occupied !== null) {
+    // The stale record is actionable without the switcher: pruning drops
+    // records whose directory is gone, and the branch is then free again.
+    const where = occupied.stale ? `${occupied.path}, directory missing — run "git worktree prune"` : occupied.path
+    return fail('flow-checkout-conflict', `${occupied.branch} (${where})`)
+  }
 
   if (resumeIntegrated) {
     const onTarget = await checkout(deps, root, action.target)

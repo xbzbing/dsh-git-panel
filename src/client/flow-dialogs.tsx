@@ -124,6 +124,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
   // The dialog's own placeholder keeps the picture readable while the name is
   // still empty; the host still receives a real branch or nothing.
   const shownBranch = branch ?? `${FLOW_PREFIX[flow]}…`
+  const worktreeDir = worktreeSupported && worktree ? flowWorktreePath(shownBranch) : null
   const pushRefs = remoteName !== null && push ? [`${remoteName}/${shownBranch}`] : null
   const preview = startFlowPreview({ flow, branch: shownBranch, base, hasDevelop, pushRefs })
   const errorText = taken
@@ -191,9 +192,9 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
           t('flow.start.worktree'),
         ])
         : null,
-      worktreeSupported && worktree
+      worktreeDir !== null
         ? h('div', { key: 'worktree-hint', className: 'gp-modal__hint' },
-          t('flow.start.worktreeHint', { path: flowWorktreePath(shownBranch) }))
+          t('flow.start.worktreeHint', { path: worktreeDir }))
         : null,
       error !== null ? h('div', { key: 'error', className: 'gp-feedback' }, error) : null,
     ],
