@@ -54,6 +54,20 @@ test('every term must land somewhere in the row', () => {
   assert.equal(repoSearchMatch(boundary, repoSearchTokens('esit')), false, 'no matching across a field boundary')
 })
 
+test('a linked worktree answers to the branch its row is named for', () => {
+  const wt = repoChoices([{
+    path: '.agents/worktrees/fix-icode-review', name: 'fix-icode-review', kind: 'nested',
+    role: 'linked', branch: 'fix/icode-review', root: '/r/.agents/worktrees/fix-icode-review',
+  }])[0]
+  assert.equal(repoSearchMatch(wt, repoSearchTokens('icode-review')), true, 'the slashed branch is what the label prints')
+  assert.equal(repoSearchMatch(wt, repoSearchTokens('fix/icode')), true, 'a branch fragment matches before the slash')
+  // The directory name is still searchable even though the label now says the
+  // branch: two names for one checkout, and the reader may remember either.
+  assert.equal(repoSearchMatch(wt, repoSearchTokens('fix-icode-review')), true)
+  // A term the label already shows needs no root fragment behind it.
+  assert.equal(repoSearchDetail(wt, repoSearchTokens('icode-review')), '.agents/worktrees/fix-icode-review')
+})
+
 test('the absolute root is searchable', () => {
   const hub = repoChoices([
     { path: '', name: 'passport', kind: 'workspace', root: '/Users/x/workspace/baidu/passport' },

@@ -323,6 +323,8 @@ async function mount(repos, action, options = {}) {
       .filter((node) => inVisiblePane(node))
       .map((node) => ({
         name: textOf(node, '.gp-repolist__name'),
+        // The grey second line: the relative selector the host takes.
+        detail: textOf(node, '.gp-repolist__path'),
         meta: textOf(node, '.gp-repolist__meta'),
         // The branch chip sits on the name line; it may hold the row's own
         // reported branch (a worktree), the checked row's snapshot, or nothing.
@@ -503,7 +505,7 @@ async function mount(repos, action, options = {}) {
         window.__gpRepos(listed)
         const mark = calls.length
         window.__gpProjection('fixture-repo/.agents/worktrees/feat/sidebar')
-        await until(() => listRows().some((row) => row.name === 'sidebar' && row.active))
+        await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
         await until(() => !switchingNow())
         observed.followMissing = {
           rows: rowStates(),
@@ -518,7 +520,7 @@ async function mount(repos, action, options = {}) {
       // checkout): the projection moves, the panel follows.
       let mark = calls.length
       window.__gpProjection('fixture-repo/.agents/worktrees/feat/sidebar')
-      await until(() => listRows().some((row) => row.name === 'sidebar' && row.active))
+      await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
       await until(() => !switchingNow())
       await wait(200)
       observed.followEnter = {
@@ -582,7 +584,7 @@ async function mount(repos, action, options = {}) {
         observed.rearmOff = { rows: rowStates(), stored: stored() }
         const mark = calls.length
         window.__gpFollowSession(true)
-        await until(() => listRows().some((row) => row.name === 'sidebar' && row.active))
+        await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
         await until(() => !switchingNow())
         await wait(200)
         observed.rearmOn = {
@@ -675,7 +677,7 @@ async function mount(repos, action, options = {}) {
       observed.rejectedBefore = { rows: rowStates(), stored: stored() }
       const mark = calls.length
       fixture.snapshotError = { code: 'invalid-repo', cwd: '/mock', unverified: true }
-      await until(() => listRows().some((row) => row.name === 'sidebar' && row.active))
+      await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
       await until(() => !switchingNow())
       await wait(200)
       observed.rejectedAfter = { rows: rowStates(), stored: stored(), tags: tags(mark) }
@@ -780,7 +782,7 @@ async function mount(repos, action, options = {}) {
       observed.rows = listRows()
       // A disabled row must be inert: no request, no switch, no tab jump.
       let mark = calls.length
-      pickRow('.gp-repolist__item', 'gone')
+      pickRow('.gp-repolist__item', 'old')
       await wait(400)
       observed.disabledTap = {
         switching: switchingNow(),
@@ -790,7 +792,7 @@ async function mount(repos, action, options = {}) {
       // A worktree pick rides every repository-scoped request, exactly like a
       // nested repository pick does.
       mark = calls.length
-      pickRow('.gp-repolist__item', 'sidebar')
+      pickRow('.gp-repolist__item', 'feat/sidebar')
       await wait(700)
       observed.afterPick = {
         activeTab: activeTabLabel(),
@@ -824,7 +826,7 @@ async function mount(repos, action, options = {}) {
       observed.groups = sheetGroups()
       observed.rows = sheetRows()
       const mark = calls.length
-      pickSheetRow('gone')
+      pickSheetRow('old')
       await wait(400)
       observed.disabledTap = {
         active: sheetRows().map((row) => row.active),
@@ -1075,7 +1077,7 @@ async function mount(repos, action, options = {}) {
       // A disabled row keeps its reason and earns no highlight: the terms
       // matched its identity, never the sentence saying it cannot be chosen.
       const lostRow = [...(visibleList()?.querySelectorAll('.gp-repolist__row') ?? [])]
-        .find((node) => textOf(node, '.gp-repolist__name') === 'lost-tree')
+        .find((node) => textOf(node, '.gp-repolist__name') === 'feat/lost')
       observed.disabledRow = {
         present: lostRow !== undefined,
         meta: lostRow === undefined ? '' : textOf(lostRow, '.gp-repolist__meta'),
@@ -1889,8 +1891,9 @@ const failures = []
 }
 
 // 7. A repository family with worktrees beside unrelated repositories: two
-// groups with their own headers and counts, the family's branches on every
-// row, disabled rows that say why — and are inert — and a worktree pick that
+// groups with their own headers and counts, each worktree named by its branch
+// with the whole relative path beneath, disabled rows that say why — and are
+// inert — and a worktree pick that
 // rides every repository-scoped request like any other checkout.
 {
   const { out, errors, hover } = await mount(MIXED_FAMILY, 'worktree', {
@@ -1899,8 +1902,8 @@ const failures = []
     // path; a disabled row leads with its reason — both replace the native
     // title the rows used to carry.
     hoverProbe: async (page) => ({
-      worktree: await hoverRowTip(page, '.gp-repolist__row', '.gp-repolist__name', 'sidebar', '.gp-tabbar'),
-      disabled: await hoverRowTip(page, '.gp-repolist__row', '.gp-repolist__name', 'gone', '.gp-tabbar'),
+      worktree: await hoverRowTip(page, '.gp-repolist__row', '.gp-repolist__name', 'feat/sidebar', '.gp-tabbar'),
+      disabled: await hoverRowTip(page, '.gp-repolist__row', '.gp-repolist__name', 'old', '.gp-tabbar'),
     }),
   })
   try {
@@ -1909,8 +1912,10 @@ const failures = []
     assert.deepEqual(seen.groups.titles, ['repos.group.own', 'repos.group.foreign'], 'two families earn two headers')
     assert.deepEqual(seen.groups.labels, ['repos.group.own', 'repos.group.foreign'], 'each group names itself')
     assert.deepEqual(seen.groups.counts, ['2/4', '2'], 'the family header shows choosable/total, the flat one just the total')
-    assert.deepEqual(seen.rows.map((row) => row.name), ['fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'family rows lead, the workspace follows')
-    assert.deepEqual(seen.rows.map((row) => row.branch), ['main', 'feat/sidebar', '', 'old', '', ''], 'the chip adds what the name cannot guess: `spike` IS its own branch, printed once; foreign rows claim none')
+    assert.deepEqual(seen.rows.map((row) => row.name), ['fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'family rows lead, the workspace follows')
+    assert.deepEqual(seen.rows.map((row) => row.branch), ['main', '', '', '', '', ''], 'only the workspace checkout still needs a chip: a worktree is already named by its branch, and foreign rows claim none')
+    assert.equal(seen.rows[0].detail, '', 'the workspace checkout states no path')
+    assert.equal(seen.rows[1].detail, '.agents/worktrees/feat/sidebar', 'the grey line states the whole relative path, not just its parent')
     assert.deepEqual(seen.rows.map((row) => row.disabled), [false, false, true, true, false, false], 'outside and lost directories are visible but unchoosable')
     assert.equal(seen.rows.length, 6, 'four family rows and two foreign rows')
     assert.equal(seen.rows[0].meta, 'repos.mainTag', 'the main work tree declares itself with its badge')
@@ -1918,18 +1923,19 @@ const failures = []
     assert.equal(seen.rows[2].meta, 'repos.disabled.outside', 'an outside worktree names its reason on the row')
     assert.equal(seen.rows[3].meta, 'repos.disabled.stale', 'a lost directory names its cleanup')
     assert.ok(seen.rows.every((row) => row.title === ''), 'no row carries a native title any more: ' + JSON.stringify(seen.rows.map((row) => row.title)))
-    // The fast tip takes over where the native title stood: icon-led branch and
-    // absolute root with a hairline between them, portaled to the body, gone
-    // when the pointer leaves.
+    // The fast tip takes over where the native title stood: the absolute root,
+    // icon-led like the branch line it replaces for a worktree row (the label
+    // already states the branch), portaled to the body, gone when the pointer
+    // leaves.
     assert.equal(hover.error, undefined, 'the hover probe ran: ' + hover.error)
     assert.deepEqual(hover.worktree, {
-      lines: ['feat/sidebar', 'fixture-repo/.agents/worktrees/feat/sidebar'],
-      kinds: ['branch', 'path'], icons: 2, seps: 1, onBody: true, gone: true,
-    }, 'hovering a worktree row tips an icon-led branch over the ruled path')
+      lines: ['fixture-repo/.agents/worktrees/feat/sidebar'],
+      kinds: ['path'], icons: 1, seps: 0, onBody: true, gone: true,
+    }, 'hovering a worktree row tips the absolute root: the branch is already the label')
     assert.deepEqual(hover.disabled, {
-      lines: ['repos.disabled.stale', 'old', 'fixture-repo/gone'],
-      kinds: ['reason', 'branch', 'path'], icons: 2, seps: 1, onBody: true, gone: true,
-    }, 'a disabled row leads with its reason (no icon), then branch, then the ruled path')
+      lines: ['repos.disabled.stale', 'fixture-repo/gone'],
+      kinds: ['reason', 'path'], icons: 1, seps: 1, onBody: true, gone: true,
+    }, 'a disabled row leads with its reason (no icon), then the ruled path')
     // The disabled rows must be inert: no request, no switch, no movement.
     assert.equal(seen.disabledTap.switching, false, 'a disabled row never starts a switch')
     assert.deepEqual(seen.disabledTap.active, [true, false, false, false, false, false], 'the selection does not move')
@@ -1938,7 +1944,7 @@ const failures = []
     const scoped = (calls) => calls.filter((call) => call.kind !== 'repo-list')
     assert.ok(scoped(seen.afterPick.calls).length > 0, 'the worktree pick fetched: ' + JSON.stringify(seen.afterPick.calls))
     assert.ok(scoped(seen.afterPick.calls).every((call) => call.repo === '.agents/worktrees/feat/sidebar'), 'every repository-scoped request carries the worktree: ' + JSON.stringify(seen.afterPick.calls))
-    assert.equal(seen.afterPick.rows.find((row) => row.name === 'sidebar').active, true, 'the worktree row is checked')
+    assert.equal(seen.afterPick.rows.find((row) => row.name === 'feat/sidebar').active, true, 'the worktree row is checked')
     assert.equal(seen.afterPick.activeTab, 'tab.overview', 'picking a worktree stays on the overview')
     assert.equal(seen.afterPick.switching, false, 'the switch completes')
     assert.ok(scoped(seen.afterBack.calls).some((call) => call.endpoint === 'dbGitPanel/snapshot'), 'the way back samples the workspace again: ' + JSON.stringify(seen.afterBack.calls))
@@ -1960,7 +1966,7 @@ const failures = []
     // The script leaves the sheet open on the expanded list; a disabled row
     // explains itself the same way it does in the overview.
     hoverProbe: async (page) => ({
-      goneRow: await hoverRowTip(page, '.gp-sheet .gp-repolist__row', '.gp-repolist__name', 'gone', '.gp-sheet__title'),
+      goneRow: await hoverRowTip(page, '.gp-sheet .gp-repolist__row', '.gp-repolist__name', 'old', '.gp-sheet__title'),
     }),
   })
   try {
@@ -1972,16 +1978,16 @@ const failures = []
     assert.equal(seen.activeTab, 'tab.overviewShort', 'the sheet opens over the overview')
     assert.deepEqual(seen.groups.titles, ['repos.group.own', 'repos.group.foreign'], 'the list splits into one section per family')
     assert.deepEqual(seen.groups.counts, ['2/4', '2'], 'each section counts its choosable rows')
-    assert.deepEqual(seen.rows.map((row) => row.name), ['fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'every checkout is listed, family first')
+    assert.deepEqual(seen.rows.map((row) => row.name), ['fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'every checkout is listed, family first')
     assert.deepEqual(seen.rows.map((row) => row.disabled), [false, false, true, true, false, false], 'the two disabled worktrees stay visible but dead')
     assert.equal(seen.rows[2].meta, 'repos.disabled.outside', 'an outside worktree states its reason on the row')
     assert.equal(seen.rows[3].meta, 'repos.disabled.stale', 'and a lost one names its cleanup')
     assert.ok(seen.rows.every((row) => row.title === ''), 'no row carries a native title: ' + JSON.stringify(seen.rows.map((row) => row.title)))
     assert.equal(hover.error, undefined, 'the hover probe ran: ' + hover.error)
     assert.deepEqual(hover.goneRow, {
-      lines: ['repos.disabled.stale', 'old', 'fixture-repo/gone'],
-      kinds: ['reason', 'branch', 'path'], icons: 2, seps: 1, onBody: true, gone: true,
-    }, 'a disabled row tips reason, branch and ruled path — portaled, gone on leave')
+      lines: ['repos.disabled.stale', 'fixture-repo/gone'],
+      kinds: ['reason', 'path'], icons: 1, seps: 1, onBody: true, gone: true,
+    }, 'a disabled row tips its reason and the ruled path — the branch is already the label')
     assert.deepEqual(seen.disabledTap.active, [true, false, false, false, false, false], 'a tap on a disabled row changes nothing')
     assert.deepEqual(seen.disabledTap.snapshots, [], 'and asks for nothing')
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
@@ -2261,7 +2267,7 @@ const failures = []
     assert.ok(seen.filtered.hits.includes('site'), 'the matched run is highlighted: ' + JSON.stringify(seen.filtered.hits))
     assert.deepEqual(seen.filtered.calls, [], 'typing never asks the host for anything: ' + JSON.stringify(seen.filtered.calls))
     // A root-only match must still show where it matched.
-    assert.deepEqual(seen.rootOnly.rows, ['lost-tree', '*fixture-repo', 'site', 'web (apps/web)'], 'every row lives under the workspace root: ' + JSON.stringify(seen.rootOnly.rows))
+    assert.deepEqual(seen.rootOnly.rows, ['feat/lost', '*fixture-repo', 'site', 'web (apps/web)'], 'every row lives under the workspace root: ' + JSON.stringify(seen.rootOnly.rows))
     seen.rootOnly.detail.forEach((cell, index) => {
       if (cell.disabled) assert.equal(cell.meta, 'repos.disabled.uncertified', 'the refused row keeps its reason, not a root fragment')
       else assert.ok(cell.meta === '' || cell.meta.includes('fixture-repo'), `row ${index} carries the root fragment: ${cell.meta}`)
@@ -2274,11 +2280,11 @@ const failures = []
     assert.equal(seen.empty.head.badge, '3/4', 'even with nothing matching, the badge still reports the list')
     // Escape clears the query, not the panel.
     assert.equal(seen.escapeClears.value, '', 'Escape empties the input')
-    assert.deepEqual(seen.escapeClears.rows, ['lost-tree', '*fixture-repo', 'site', 'web (apps/web)'], 'and the full list returns: ' + JSON.stringify(seen.escapeClears.rows))
+    assert.deepEqual(seen.escapeClears.rows, ['feat/lost', '*fixture-repo', 'site', 'web (apps/web)'], 'and the full list returns: ' + JSON.stringify(seen.escapeClears.rows))
     assert.equal(seen.escapeClears.focused, true, 'focus stays in the input')
     // ↓ steps into the results, over the row that cannot be chosen.
     assert.equal(seen.arrowDown.onRow, true, 'ArrowDown from the input focuses a row')
-    assert.equal(seen.arrowDown.firstRow, 'lost-tree', 'the first visible row is the unchoosable one: ' + JSON.stringify(seen.arrowDown))
+    assert.equal(seen.arrowDown.firstRow, 'feat/lost', 'the first visible row is the unchoosable one: ' + JSON.stringify(seen.arrowDown))
     assert.equal(seen.arrowDown.rowName, 'fixture-repo', 'and the walk steps over it to the next choosable row: ' + JSON.stringify(seen.arrowDown))
     // A disabled row survives the filter stating its reason, unhighlighted.
     assert.equal(seen.disabledRow.present, true, 'the refused worktree stays in the filtered list')
@@ -2298,7 +2304,7 @@ const failures = []
     assert.deepEqual(seen.tabRoundTrip.backRows, ['*site'], 'still filtered to the picked row: ' + JSON.stringify(seen.tabRoundTrip.backRows))
     // The clear button empties the query and hands focus back.
     assert.equal(seen.cleared.value, '', 'clear empties the input')
-    assert.deepEqual(seen.cleared.rows, ['lost-tree', 'fixture-repo', '*site', 'web (apps/web)'], 'the whole list returns, still on the picked checkout: ' + JSON.stringify(seen.cleared.rows))
+    assert.deepEqual(seen.cleared.rows, ['feat/lost', 'fixture-repo', '*site', 'web (apps/web)'], 'the whole list returns, still on the picked checkout: ' + JSON.stringify(seen.cleared.rows))
     assert.equal(seen.cleared.focused, true, 'focus returns to the input')
     assert.equal(seen.cleared.title, 'repos.searchClear', 'the icon-only clear carries a hover title like every other icon button')
     // Folding ends the search; re-expanding starts clean. The query is live
@@ -2307,7 +2313,7 @@ const failures = []
     assert.equal(seen.afterRefold.before.value, 'site', 'a query is live when the block folds')
     assert.deepEqual(seen.afterRefold.before.rows, ['*site'], 'and it filters the rows: ' + JSON.stringify(seen.afterRefold.before.rows))
     assert.equal(seen.afterRefold.value, '', 'a fold clears the query')
-    assert.deepEqual(seen.afterRefold.rows, ['lost-tree', 'fixture-repo', '*site', 'web (apps/web)'], 'and the list comes back whole: ' + JSON.stringify(seen.afterRefold.rows))
+    assert.deepEqual(seen.afterRefold.rows, ['feat/lost', 'fixture-repo', '*site', 'web (apps/web)'], 'and the list comes back whole: ' + JSON.stringify(seen.afterRefold.rows))
     // A new session starts with no query of the old one's.
     assert.equal(seen.afterSession.hasInput, true, 'the next session still offers the search box')
     assert.equal(seen.afterSession.value, '', 'and starts it empty')
@@ -2350,7 +2356,7 @@ const failures = []
     assert.deepEqual(seen.filtered.rows, ['site'], 'typing narrows the sheet rows: ' + JSON.stringify(seen.filtered.rows))
     assert.equal(seen.escapedLive.open, true, 'a live query clears without dismissing the sheet')
     assert.equal(seen.escapedLive.value, '', 'Escape empties the input')
-    assert.deepEqual(seen.escapedLive.rows, ['lost-tree', 'fixture-repo', 'site', 'web (apps/web)'], 'and the sheet list returns whole: ' + JSON.stringify(seen.escapedLive.rows))
+    assert.deepEqual(seen.escapedLive.rows, ['feat/lost', 'fixture-repo', 'site', 'web (apps/web)'], 'and the sheet list returns whole: ' + JSON.stringify(seen.escapedLive.rows))
     assert.equal(seen.escapedLive.focused, true, 'focus stays in the input')
     assert.equal(seen.escapedEmpty.open, false, 'with nothing to clear, the same key closes the sheet')
     assert.equal(seen.escapedSpaces.open, false, 'whitespace is no query: it closes the sheet like an empty box: ' + JSON.stringify(seen.escapedSpaces))
@@ -2388,7 +2394,7 @@ const failures = []
     assert.equal(seen.hidden.block, false, 'one row is no chooser: the block disappears')
     assert.equal(seen.restored.hasInput, true, 'the block returns with the box')
     assert.equal(seen.restored.value, '', 'a query typed before the block vanished does not come back with it')
-    assert.deepEqual(seen.restored.rows, ['lost-tree', 'fixture-repo', 'site', 'web (apps/web)'], 'and the list is whole: ' + JSON.stringify(seen.restored.rows))
+    assert.deepEqual(seen.restored.rows, ['feat/lost', 'fixture-repo', 'site', 'web (apps/web)'], 'and the list is whole: ' + JSON.stringify(seen.restored.rows))
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
   } catch (error) {
     console.error('search-shrink observation: ' + JSON.stringify({ observed: out.observed, calls: out.calls, errors }))
@@ -2405,17 +2411,17 @@ const failures = []
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
-    const atRoot = ['*fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)']
+    const atRoot = ['*fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)']
     assert.deepEqual(seen.followInitial.rows, atRoot, 'the session starts in its own checkout')
     assert.equal(seen.followInitial.stored, null, 'nothing was picked yet')
-    assert.deepEqual(seen.followEnter.rows, ['fixture-repo', '*sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'the panel followed the session into the worktree')
+    assert.deepEqual(seen.followEnter.rows, ['fixture-repo', '*feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'the panel followed the session into the worktree')
     assert.equal(seen.followEnter.switching, false, 'the follow switch completes')
     assert.equal(seen.followEnter.activeTab, 'tab.overview', 'following keeps the page')
     assert.ok(seen.followEnter.tags.length > 0, 'the followed checkout was sampled: ' + JSON.stringify(seen.followEnter.tags))
     assert.ok(seen.followEnter.tags.every((tag) => tag === '.agents/worktrees/feat/sidebar'), 'every sample is tagged with the worktree: ' + JSON.stringify(seen.followEnter.tags))
     assert.ok(seen.followEnter.scopedRepos.every((repo) => repo === '.agents/worktrees/feat/sidebar'), 'every repository-scoped request carries it: ' + JSON.stringify(seen.followEnter.scopedRepos))
     assert.equal(seen.followEnter.stored, null, 'the automatic switch records no pick: ' + String(seen.followEnter.stored))
-    assert.deepEqual(seen.followManual.rows, ['fixture-repo', 'sidebar', 'spike', 'gone', '*site', 'web (apps/web)'], 'a manual pick after the switch holds')
+    assert.deepEqual(seen.followManual.rows, ['fixture-repo', 'feat/sidebar', 'spike', 'old', '*site', 'web (apps/web)'], 'a manual pick after the switch holds')
     assert.match(String(seen.followManual.stored), /"repo":"site"/, 'and is persisted as the user\'s choice: ' + String(seen.followManual.stored))
     assert.deepEqual(seen.followExit.rows, atRoot, 'leaving the worktree follows back to the workspace checkout')
     assert.ok(seen.followExit.tags.length > 0, 'the return sampled the workspace: ' + JSON.stringify(seen.followExit.tags))
@@ -2443,7 +2449,7 @@ const failures = []
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
-    assert.deepEqual(seen.followOff.rows, ['*fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'with the switch off the panel stays on the checkout in use')
+    assert.deepEqual(seen.followOff.rows, ['*fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'with the switch off the panel stays on the checkout in use')
     assert.deepEqual(seen.followOff.tags, [], 'and requests no sample: ' + JSON.stringify(seen.followOff.tags))
     assert.equal(seen.followOff.repoLists, 0, 'and does not re-scan the workspace for a row it will not use')
     assert.equal(seen.followOff.stored, null, 'nothing is recorded')
@@ -2466,7 +2472,7 @@ const failures = []
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
     assert.deepEqual(seen.followInitial.rows, ['*fixture-repo', 'site'], 'the first scan knows only the checkouts that existed')
-    assert.deepEqual(seen.followMissing.rows, ['fixture-repo', '*sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'the refreshed list supplies the worktree and the panel follows it')
+    assert.deepEqual(seen.followMissing.rows, ['fixture-repo', '*feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'the refreshed list supplies the worktree and the panel follows it')
     assert.equal(seen.followMissing.repoLists, 1, 'exactly one fresh scan: ' + JSON.stringify(seen.followMissing))
     assert.ok(seen.followMissing.tags.length > 0 && seen.followMissing.tags.every((tag) => tag === '.agents/worktrees/feat/sidebar'), 'the new row is sampled: ' + JSON.stringify(seen.followMissing.tags))
     assert.equal(seen.followMissing.stored, null, 'and still records no pick')
@@ -2491,9 +2497,9 @@ const failures = []
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
-    assert.deepEqual(seen.rearmOff.rows, ['*fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'with the switch off the worktree is not followed')
+    assert.deepEqual(seen.rearmOff.rows, ['*fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'with the switch off the worktree is not followed')
     assert.equal(seen.rearmOff.stored, null, 'and nothing is recorded')
-    assert.deepEqual(seen.rearmOn.rows, ['fixture-repo', '*sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'turning the switch on follows the directory the session is already in')
+    assert.deepEqual(seen.rearmOn.rows, ['fixture-repo', '*feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'turning the switch on follows the directory the session is already in')
     const followedTags = seen.rearmOn.tags.slice(seen.rearmOn.tags.indexOf('.agents/worktrees/feat/sidebar'))
     assert.ok(followedTags.length > 0 && followedTags.every((tag) => tag === '.agents/worktrees/feat/sidebar'), 'and samples the worktree: ' + JSON.stringify(seen.rearmOn.tags))
     assert.equal(seen.rearmOn.stored, null, 'the automatic follow still records no pick')
@@ -2516,9 +2522,9 @@ const failures = []
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
-    assert.deepEqual(seen.manualMount.rows, ['fixture-repo', 'sidebar', 'spike', 'gone', '*site', 'web (apps/web)'], 'a manual pick outranks the automatic follow on mount')
+    assert.deepEqual(seen.manualMount.rows, ['fixture-repo', 'feat/sidebar', 'spike', 'old', '*site', 'web (apps/web)'], 'a manual pick outranks the automatic follow on mount')
     assert.match(String(seen.manualMount.stored), /"repo":"site"/, 'the record is left as the user made it')
-    assert.deepEqual(seen.manualMountMove.rows, ['*fixture-repo', 'sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'a real directory change re-arms the follow')
+    assert.deepEqual(seen.manualMountMove.rows, ['*fixture-repo', 'feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'a real directory change re-arms the follow')
     assert.ok(seen.manualMountMove.tags.length > 0 && seen.manualMountMove.tags.every((tag) => tag === ''), 'the move samples the workspace checkout: ' + JSON.stringify(seen.manualMountMove.tags))
     assert.match(String(seen.manualMountMove.stored), /"repo":"site"/, 'the automatic follow does not rewrite the stored manual pick')
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
@@ -2546,7 +2552,7 @@ const failures = []
     assert.deepEqual(seen.pendingPickDuring.rows, ['fixture-repo', '*site'], 'a pick made while the follow refetch is in flight lands')
     assert.match(String(seen.pendingPickDuring.stored), /"repo":"site"/, 'and is recorded: ' + String(seen.pendingPickDuring.stored))
     assert.ok(seen.pendingPickDuring.tags.includes('site'), 'the picked checkout is sampled: ' + JSON.stringify(seen.pendingPickDuring.tags))
-    assert.deepEqual(seen.pendingPickAfter.rows, ['fixture-repo', 'sidebar', 'spike', 'gone', '*site', 'web (apps/web)'], 'the refetched list does not switch the pick away')
+    assert.deepEqual(seen.pendingPickAfter.rows, ['fixture-repo', 'feat/sidebar', 'spike', 'old', '*site', 'web (apps/web)'], 'the refetched list does not switch the pick away')
     assert.ok(!seen.pendingPickAfter.tags.includes('.agents/worktrees/feat/sidebar'), 'the follow never samples the worktree: ' + JSON.stringify(seen.pendingPickAfter.tags))
     assert.match(String(seen.pendingPickAfter.stored), /"repo":"site"/, 'the record is untouched')
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
@@ -2597,8 +2603,8 @@ const failures = []
   try {
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
-    assert.deepEqual(seen.rejectedBefore.rows, ['fixture-repo', 'sidebar', 'spike', 'gone', '*site', 'web (apps/web)'], 'the stored manual pick holds the panel')
-    assert.deepEqual(seen.rejectedAfter.rows, ['fixture-repo', '*sidebar', 'spike', 'gone', 'site', 'web (apps/web)'], 'a refused pick releases the follow for the session directory')
+    assert.deepEqual(seen.rejectedBefore.rows, ['fixture-repo', 'feat/sidebar', 'spike', 'old', '*site', 'web (apps/web)'], 'the stored manual pick holds the panel')
+    assert.deepEqual(seen.rejectedAfter.rows, ['fixture-repo', '*feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'a refused pick releases the follow for the session directory')
     // The drop itself samples the default checkout first (that is the repair),
     // then the same mount follows the session directory — the last sample is
     // the worktree and nothing walks back to the default afterwards.
