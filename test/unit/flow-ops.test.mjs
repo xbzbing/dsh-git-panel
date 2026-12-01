@@ -1388,12 +1388,16 @@ test('a worktree start works inside a submodule checkout', async () => {
     writeFileSync(join(inner, 'a.txt'), 'one\n')
     await runGit(inner, ['add', 'a.txt'])
     await runGit(inner, ['commit', '-qm', 'init'])
+    // The fixture's branch is named explicitly: `git init` follows
+    // `init.defaultBranch`, which is `master` on a stock git and `main` here.
+    await runGit(inner, ['branch', '-m', 'main'])
 
     mkdirSync(superproject)
     await runGit(superproject, ['init', '-q'])
     await runGit(superproject, ['config', 'user.email', 't@t.co'])
     await runGit(superproject, ['config', 'user.name', 'Tester'])
     await runGit(superproject, ['commit', '-q', '--allow-empty', '-m', 'init'])
+    await runGit(superproject, ['branch', '-m', 'main'])
     await runGit(superproject, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub'])
     const checkout = join(superproject, 'sub')
 
