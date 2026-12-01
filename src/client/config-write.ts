@@ -8,7 +8,7 @@ import type { ConfigFormsFace, SettingsNamespaceView } from './rpc.js'
 
 /** Volatile fields the settings schema exposes (host `GitPanelService.Config`). */
 export type VolatileField =
-  | 'showInputPill'
+  | 'markerStyle'
   | 'flowEnabled'
   | 'placement'
   | 'defaultDiffView'
@@ -30,7 +30,9 @@ export type VolatileField =
  * them identifies the namespace, so dropping one field cannot break the
  * discovery for the others.
  */
-const NAMESPACE_MARKERS = ['showInputPill', 'placement'] as const
+// `showInputPill` is listed for a host from before #165, whose schema still
+// declares it; `markerStyle` is the field every host from #165 on declares.
+const NAMESPACE_MARKERS = ['markerStyle', 'showInputPill', 'placement'] as const
 
 /** The settings namespace whose schema declares one of our fields (ours). */
 export function findNamespace(namespaces: readonly SettingsNamespaceView[]): string | undefined {
@@ -42,11 +44,12 @@ export function findNamespace(namespaces: readonly SettingsNamespaceView[]): str
       }
     }
     // The dict check above is an exact key match, safe for any name. The
-    // substring fallback below only accepts the unique field name: `placement`
+    // substring fallback below only accepts a unique field name: `placement`
     // is a common settings word, and another plugin's description mentioning
     // it would bind this form to that plugin's namespace — then read its
     // values and write ours into it.
-    if (JSON.stringify(row.schema).includes('showInputPill')) return row.ns
+    const serialized = JSON.stringify(row.schema)
+    if (serialized.includes('markerStyle') || serialized.includes('showInputPill')) return row.ns
   }
   return undefined
 }

@@ -14,7 +14,8 @@ import type { CodeWorkspaceCacheEntry, CodeWorkspaceScan } from './code-workspac
 import { checkoutGitDir, isOwnCheckout, parseWorktreePorcelain, worktreeCheckouts } from './worktrees.js'
 import type { WorktreeCheckout, WorktreeInfo } from './worktrees.js'
 import { MAX_BYTES_LIMITS, REPO_LIMITS, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LANGUAGES, SUGGEST_LIMITS, SUGGEST_PROMPT_MAX_BYTES, FULL_CHANGES_MAX } from './types.js'
-import type { ChangesViewMode, DiffViewMode, FontDelta, GraphStyle, GitChange, GitCommit, GitErrorCode, GitPanelPlacement, GitRemote, GitRepoEntry, GitRepoList, GitSnapshot, GitSnapshotResult, SuggestLanguage, TruncationReason, WorktreeStats } from './types.js'
+import type { ChangesViewMode, DiffViewMode, FontDelta, GraphStyle, GitChange, GitCommit, GitErrorCode, GitPanelPlacement, GitRemote, GitRepoEntry, GitRepoList, GitSnapshot, GitSnapshotResult, MarkerStyle, SuggestLanguage, TruncationReason, WorktreeStats } from './types.js'
+import { isMarkerStyle } from './types.js'
 
 export interface GitPanelConfig {
   readonly timeoutMs: number
@@ -50,8 +51,8 @@ export interface GitPanelConfig {
    * `off` (default), `auto` (discover one in the cwd), or an explicit file
    * name in the cwd. See ADR-0030. */
   readonly codeWorkspace: string
-  /** Whether the input-bar git marker pill is shown. */
-  readonly showInputPill: boolean
+  /** Appearance of the input-bar git marker (issue #165). */
+  readonly markerStyle: MarkerStyle
   /** Whether the Git Flow entries show in the branch list. The actions stay
    * available to the host either way; this only hides the entry (see the About
    * dialog's switch-off, which reports how to turn it back on). */
@@ -101,7 +102,7 @@ export const DEFAULT_CONFIG: GitPanelConfig = {
   allowFileEdit: true,
   compactPackages: true,
   codeWorkspace: 'off',
-  showInputPill: true,
+  markerStyle: 'pill',
   flowEnabled: true,
   placement: 'all',
   defaultDiffView: 'unified',
@@ -118,6 +119,13 @@ export const DEFAULT_CONFIG: GitPanelConfig = {
 
 export function normalizeConfig(raw: unknown): GitPanelConfig {
   const c = (raw ?? {}) as Partial<GitPanelConfig>
+  // Migration: a profile written before #165 has no `markerStyle` and carries
+  // the boolean `showInputPill` instead. The field is declared without a
+  // schema default on purpose, so "unset" survives config resolution — that is
+  // the only signal distinguishing an old profile from one that chose the
+  // capsule explicitly.
+  const chosenStyle = unwrapVolatile((c as { markerStyle?: unknown }).markerStyle)
+  const legacyShown = readBool((c as { showInputPill?: unknown }).showInputPill, true)
   // Positive integers only: 0 / fractional / non-finite fall back to the
   // default, so a stray `maxChanges: 1.5` can't reach `slice(0, 1.5)`.
   const num = (v: unknown, d: number): number =>
@@ -161,7 +169,9 @@ export function normalizeConfig(raw: unknown): GitPanelConfig {
     allowFileEdit: readBool(c.allowFileEdit, DEFAULT_CONFIG.allowFileEdit),
     compactPackages: readBool(c.compactPackages, DEFAULT_CONFIG.compactPackages),
     codeWorkspace: readCodeWorkspace(c.codeWorkspace, DEFAULT_CONFIG.codeWorkspace),
-    showInputPill: readBool(c.showInputPill, DEFAULT_CONFIG.showInputPill),
+    markerStyle: chosenStyle === undefined
+      ? (legacyShown ? 'pill' : 'off')
+      : readMarkerStyle(chosenStyle, 'pill'),
     flowEnabled: readBool(c.flowEnabled, DEFAULT_CONFIG.flowEnabled),
     placement: readPlacement(c.placement, DEFAULT_CONFIG.placement),
     defaultDiffView: readDiffView(c.defaultDiffView, DEFAULT_CONFIG.defaultDiffView),
@@ -194,6 +204,15 @@ function unwrapVolatile(value: unknown): unknown {
 export function readPlacement(value: unknown, fallback: GitPanelPlacement): GitPanelPlacement {
   const raw = unwrapVolatile(value)
   return raw === 'all' || raw === 'tab' || raw === 'sidebar' ? raw : fallback
+}
+
+/** Read the marker-appearance field, unwrapping a schemastery volatile ref.
+ * The schema rejects an unknown string before this runs, so the fallback only
+ * covers a hand-built config (tests) — the caller decides it, because a
+ * pre-#165 profile has to fall back to its own legacy switch instead. */
+export function readMarkerStyle(value: unknown, fallback: MarkerStyle): MarkerStyle {
+  const raw = unwrapVolatile(value)
+  return isMarkerStyle(raw) ? raw : fallback
 }
 
 /**
@@ -1174,11 +1193,17 @@ export async function snapshotForSession(
   const changeLimit = opts?.fullChanges === true ? Math.max(config.maxChanges, FULL_CHANGES_MAX) : config.maxChanges
   const workspace = await resolveWorkspace(deps, sessionId, opts?.repo, config.codeWorkspace)
   if (!workspace.ok) {
-    // Surface the pill preference even on the not-a-git-repo path, where the
-    // client still renders the directory-name marker.
+    // Every failure carries the appearance preference, so the degraded marker
+    // can pick its style without a snapshot. It only styles — nothing here
+    // hides the marker; the not-a-git-repo member keeps `showInputPill` for
+    // older clients, which decide visibility from that field alone.
     const failure = workspace.failure
     if (failure.error.code === 'not-a-git-repo') {
-      return { ok: false, error: { ...failure.error, showInputPill: config.showInputPill } }
+      return {
+        ok: false,
+        error: { ...failure.error, showInputPill: config.markerStyle !== 'off' },
+        markerStyle: config.markerStyle,
+      }
     }
     // git not installed: probe the filesystem for a `.git` so the client knows
     // whether to show the "git not installed" notice (inside a repo) or degrade
@@ -1187,9 +1212,9 @@ export async function snapshotForSession(
     if (failure.error.code === 'git-unavailable') {
       const cwd = failure.error.cwd
       const isGitRepo = cwd !== undefined && cwd !== '' ? await detectGitRepo(deps, cwd) : false
-      return { ok: false, error: { ...failure.error, isGitRepo } }
+      return { ok: false, error: { ...failure.error, isGitRepo }, markerStyle: config.markerStyle }
     }
-    return failure
+    return { ...failure, markerStyle: config.markerStyle }
   }
   const root = workspace.root
 
@@ -1357,7 +1382,8 @@ export async function snapshotForSession(
     ...(truncatedReason !== undefined ? { truncatedReason } : {}),
     ...(untrackedCollapsed ? { untrackedCollapsed: true as const } : {}),
     refreshIntervalMs: config.refreshIntervalMs,
-    showInputPill: config.showInputPill,
+    showInputPill: config.markerStyle !== 'off',
+    markerStyle: config.markerStyle,
     flowEnabled: config.flowEnabled,
     defaultDiffView: config.defaultDiffView,
     changesView: config.changesView,

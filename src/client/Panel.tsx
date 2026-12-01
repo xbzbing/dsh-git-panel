@@ -16,7 +16,7 @@ import type { JSX } from 'react'
 import { SegmentedTabs, StateDot, writeClipboard, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import { gitPanelRemoteOf, hasSession, type ClientCtx } from './rpc.js'
 import { useGitView, controllerFor } from './registry.js'
-import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, type SubTab } from './jump.js'
+import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, publishShownSubTab, clearShownSubTab, type SubTab } from './jump.js'
 import { OverviewTab } from './OverviewTab.js'
 import { ChangesTab } from './ChangesTab.js'
 import { FilesTab } from './FilesTab.js'
@@ -220,6 +220,23 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (!hasSession(sessionId)) return
     return subscribeSubTab(sessionId, (requested) => setSelection({ sessionId, tab: requested }))
   }, [sessionId])
+
+  // Publish the page on screen so the input-bar marker's text appearances show
+  // the matching glyph (branch for the git pages, repository for the browser).
+  // The owner token keeps this panel's record apart from a second mounted one.
+  // A page nobody can see must not decide the glyph: the sidebar keeps its
+  // pages mounted while collapsed, and such a page can still switch on its own
+  // (a non-checkout cwd drops straight to the file browser), which would
+  // otherwise repaint the marker of the panel the user is looking at.
+  const tabOwner = useRef(Symbol('gp-panel-tab'))
+  const tabVisible = visible !== false
+  useEffect(() => {
+    if (!hasSession(sessionId) || activeTab === null || !tabVisible) return undefined
+    // Captured once: the cleanup must clear the same owner this run published.
+    const owner = tabOwner.current
+    publishShownSubTab(sessionId, owner, activeTab)
+    return () => { clearShownSubTab(sessionId, owner) }
+  }, [sessionId, activeTab, tabVisible])
 
   // Stash the sub-tab the panel is leaving on so a quick return restores it.
   // A ref carries the latest value into the unmount-only cleanup.

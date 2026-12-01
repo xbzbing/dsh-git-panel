@@ -1,7 +1,7 @@
 /**
  * Plugin detail page config form (the `plugins.bundle.config` slot body).
  *
- * Renders the `showInputPill` switch bound to this bundle's volatile Config
+ * Renders the `markerStyle` picker bound to this bundle's volatile Config
  * field through the settings `configForms` service — the openviking-manager
  * detail-page pattern (explicit slot registration; no auto-generated form
  * exists). The mirror namespace is discovered by schema shape, so the form
@@ -19,8 +19,9 @@ import { effortForModel, modelForProvider } from './model-route.js'
 import { selectTrigger } from './select-trigger.js'
 import { gitPanelRemoteOf, queryAs, SESSION_PLACEHOLDER } from './rpc.js'
 import type { ClientCtx, ConfigFormsFace } from './rpc.js'
-import type { ChangesViewMode, FontDelta, GitPanelPlacement, GraphStyle, ModelCatalogGroup, SuggestLanguage } from './types.js'
-import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, REPO_LIMITS, SUGGEST_LANGUAGES, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LIMITS } from './types.js'
+import type { ChangesViewMode, FontDelta, GitPanelPlacement, GraphStyle, MarkerStyle, ModelCatalogGroup, SuggestLanguage } from './types.js'
+import { readMarkerStyle } from './marker-style.js'
+import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_STYLES, REPO_LIMITS, SUGGEST_LANGUAGES, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LIMITS } from './types.js'
 import type { GitKey } from './locales.js'
 
 interface PillConfigProps {
@@ -60,6 +61,15 @@ type CatalogStatus = 'idle' | 'loading' | 'ready' | 'error'
 const MAX_KIB = { min: SUGGEST_LIMITS.maxBytes.min / 1024, max: SUGGEST_LIMITS.maxBytes.max / 1024 }
 const TIMEOUT_S = { min: SUGGEST_LIMITS.timeoutMs.min / 1000, max: SUGGEST_LIMITS.timeoutMs.max / 1000 }
 
+/** Button labels for the four marker appearances. A full record, so adding an
+ * appearance fails the build until its wording exists. */
+const MARKER_LABEL_KEYS: Readonly<Record<MarkerStyle, GitKey>> = {
+  off: 'cfg.markerOff',
+  pill: 'cfg.markerPill',
+  color: 'cfg.markerColor',
+  plain: 'cfg.markerPlain',
+}
+
 /** Clamp a display value into its range, mirroring the host-side enforcement
  * (normalizeConfig floors, so the form floors too — same rounding everywhere). */
 function clampDisplay(v: number, range: { readonly min: number; readonly max: number }): number {
@@ -78,7 +88,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const [, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [pending, setPending] = useState<boolean | null>(null)
+  const [pendingMarker, setPendingMarker] = useState<MarkerStyle | null>(null)
   const [pendingPlacement, setPendingPlacement] = useState<GitPanelPlacement | null>(null)
   const [pendingView, setPendingView] = useState<DiffView | null>(null)
   const [pendingChangesView, setPendingChangesView] = useState<ChangesViewMode | null>(null)
@@ -153,7 +163,14 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const snap = form?.getSnapshot()
   const loaded = form !== undefined && snap !== undefined && snap.status === 'ready'
   const mirrorStatus = mirror?.getSnapshot().status
-  const checked = pending ?? (typeof snap?.value?.showInputPill === 'boolean' ? (snap.value.showInputPill as boolean) : true)
+  // The appearance may be absent on a host from before #165: then the old
+  // boolean decides, so an "off" profile keeps reading as off. It is also
+  // absent on a *migrated* profile — the host derives off from the legacy
+  // boolean and never writes `markerStyle` — which the mirror cannot see, so
+  // the selection below falls back to the capsule there. `setMarkerStyle`
+  // compensates: a choice has to be writable even when it equals what the
+  // fallback displays, or such a profile could never leave `off`.
+  const markerStyle: MarkerStyle = pendingMarker ?? readMarkerStyle(snap?.value?.markerStyle, snap?.value?.showInputPill)
   const placement: GitPanelPlacement = pendingPlacement ?? normalizePlacement(snap?.value?.placement)
   const diffView: DiffView = pendingView ?? (snap?.value?.defaultDiffView === 'split' ? 'split' : 'unified')
   const changesView: ChangesViewMode = pendingChangesView ?? (snap?.value?.changesView === 'tree' ? 'tree' : 'flat')
@@ -257,9 +274,14 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     }
   }
 
-  const toggle = (next: boolean): Promise<void> => {
-    setPending(next)
-    return commitField('showInputPill', next, () => setPending(null))
+  const setMarkerStyle = (next: MarkerStyle): Promise<void> => {
+    // Only an already-written value makes a same-value click a no-op. A
+    // migrated profile has no `markerStyle` in the mirror, so its selection is
+    // a fallback: clicking that chip must still write it, or the appearance it
+    // shows (the capsule) is unreachable from the off state the host applies.
+    if (next === markerStyle && snap?.value?.markerStyle !== undefined) return Promise.resolve()
+    setPendingMarker(next)
+    return commitField('markerStyle', next, () => setPendingMarker(null))
   }
 
   const toggleFlow = (next: boolean): Promise<void> => {
@@ -632,14 +654,12 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     ]),
     field('pill', [
       h('h3', { key: 'title', className: 'gp-cfg__title' }, t('cfg.title')),
-      h('label', { key: 'row', className: 'gp-cfg__row' }, [
-        h('input', {
-          key: 'switch', type: 'checkbox', role: 'switch', className: 'gp-cfg__switch',
-          checked, disabled: busy || snap?.writable === false,
-          onChange: (e: ChangeEvent<HTMLInputElement>) => { void toggle(e.currentTarget.checked) },
-        }),
-        h('span', { key: 'text', className: 'gp-cfg__text' }, t('cfg.toggle')),
-      ]),
+      h('div', {
+        key: 'markerseg', className: 'gp-seg gp-cfg__seg', role: 'group',
+        'aria-label': t('cfg.title'),
+      }, segButtons<MarkerStyle>([...MARKER_STYLES], markerStyle, (v) => { void setMarkerStyle(v) },
+        (v) => t(MARKER_LABEL_KEYS[v]),
+        busy || snap?.writable === false)),
       h('p', { key: 'hint', className: 'gp-cfg__hint' }, t('cfg.hint')),
     ]),
     field('edit', [

@@ -15,8 +15,10 @@ import { useSessionCheckouts } from './use-session-checkouts.js'
 import { usePageVisibility } from './use-page-visibility.js'
 import type { UseProjection } from './follow-checkout.js'
 import { hasSession } from './rpc.js'
-import { activateGitTab, isGitTabActive, requestSubTab, returnToConversation } from './jump.js'
+import { activateGitTab, isGitTabActive, requestSubTab, returnToConversation, shownSubTab, subscribeShownSubTab, type SubTab } from './jump.js'
 import { setGitTabDot, clearGitTabDot, type GitTabDotStatus } from './tab-dot.js'
+import { BranchIcon, RepoIcon } from './icons.js'
+import { isTextMarker, readMarkerStyle } from './marker-style.js'
 import { effectivePlacement } from './placement-state.js'
 import { closeSidebarIfOnlyGit, openSidebarTab, sidebarController, sidebarOnlyGitOpen, sidebarRegistry } from './sidebar.js'
 import { usePillMenu, type PillSample } from './use-pill-menu.js'
@@ -179,12 +181,27 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   const compact = useCompactMarker(wrap)
   // Stable owner token for this pill instance (multi-pane shells run several).
   const dotOwner = useRef(Symbol('gp-tab-dot'))
+  // The sub-tab the panel is showing decides the text appearances' glyph
+  // (branch for the git pages, repository for the file browser). Read once on
+  // mount and then live: a panel can change pages without the pill re-rendering.
+  const [panelTab, setPanelTab] = useState<SubTab | null>(null)
+  useEffect(() => {
+    if (sessionId === undefined) { setPanelTab(null); return undefined }
+    setPanelTab(shownSubTab(sessionId))
+    return subscribeShownSubTab(sessionId, () => setPanelTab(shownSubTab(sessionId)))
+  }, [sessionId])
+
+  const appearance = view.state === 'ready'
+    ? readMarkerStyle(view.snapshot.markerStyle, view.snapshot.showInputPill)
+    : view.state === 'error'
+      ? readMarkerStyle(view.error.markerStyle, view.error.showInputPill)
+      : 'pill'
 
   // The tab-status dot mirrors the pill's inverse: it appears only when the
   // input-bar marker is hidden, coloured like the pill's branch (green synced
   // / orange dirty). Computed before any early return so the hook order holds.
   const dotStatus: GitTabDotStatus =
-    view.state === 'ready' && view.snapshot.showInputPill === false
+    view.state === 'ready' && appearance === 'off'
       ? (view.snapshot.dirty ? 'dirty' : 'synced')
       : null
   const label = t('panel.tab')
@@ -218,15 +235,22 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   if (view.state === 'cold' || view.state === 'loading' || view.state === 'no-cwd') return null
   if (view.state === 'error') {
     // Not a git repo, or git not installed: hide the input-bar marker entirely
-    // (the Git tab still opens straight into the file browser). Other errors →
-    // a dim label unless the marker is turned off by preference.
+    // (the Git tab still opens straight into the file browser). Other errors
+    // (invalid-repo, timeout, cancelled) → a dim label. It follows the chosen
+    // appearance but is a span, not a button, so it never pretends to be
+    // clickable. Those failures do not carry `showInputPill`, so the label
+    // shows even when the marker is switched off — the behaviour it had before
+    // the appearance setting existed.
     if (view.error.code === 'not-a-git-repo' || view.error.code === 'git-unavailable') return null
-    if (view.error.showInputPill === false) return null
-    return h('span', { className: 'gp-pill gp-pill--degraded', title: view.error.detail ?? t('pill.unavailable') }, t('pill.unavailable'))
+    const degradedText = isTextMarker(appearance) ? ' gp-pill--text' : ''
+    return h('span', {
+      className: `gp-pill gp-pill--degraded${degradedText}`,
+      title: view.error.detail ?? t('pill.unavailable'),
+    }, t('pill.unavailable'))
   }
 
   const snap = view.snapshot
-  if (snap.showInputPill === false) return null
+  if (appearance === 'off') return null
   // A primary checkout is named by its directory, a linked worktree by its
   // branch (its directory is usually named after that branch already).
   const marker = pillLabel(snap.root, snap.branch, snap.checkoutRole, t('pill.detached'), t('pill.worktree'))
@@ -237,6 +261,8 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   const branchGroupCh = Math.min(6, 2 + marker.suffix.length)
   const dirty = snap.dirty
   const gitClass = dirty ? 'gp-pill--dirty' : 'gp-pill--synced'
+  const textMarker = isTextMarker(appearance)
+  const MarkerGlyph = panelTab === 'files' ? RepoIcon : BranchIcon
 
   // Toggle: a click opens the Git panel; a click while the Git tab is already
   // active returns to the conversation view. When the panel is mounted in the
@@ -283,11 +309,19 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
 
   return h('span', { className: 'gp-pill-wrap', ref: setWrap }, [
     h('button', {
-      key: 'btn', type: 'button', className: `gp-pill ${gitClass}${compact ? ' gp-pill--compact' : ''}`, onClick,
+      key: 'btn', type: 'button',
+      // The appearance is a class, not a branch in the markup: every mode keeps
+      // one button, so click / tooltip / context menu never diverge.
+      className: `gp-pill ${gitClass}${textMarker ? ` gp-pill--text gp-pill--${appearance}` : ''}${compact ? ' gp-pill--compact' : ''}`,
+      // The visible pair is two spans; spelling the same text out here gives the
+      // collapsed (dot-only) marker an accessible name.
+      'aria-label': `${marker.head} (${marker.suffix})`,
+      onClick,
       ref: tip.bind.ref, onPointerEnter: tip.bind.onPointerEnter, onPointerLeave: tip.bind.onPointerLeave,
       ...menuProps,
     }, [
       h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
+      textMarker ? h('span', { key: 'ic', className: 'gp-pill__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })) : null,
       h('span', { key: 'repo', className: 'gp-pill__repo' }, marker.head),
       h('span', {
         key: 'git',
