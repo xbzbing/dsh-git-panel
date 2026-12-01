@@ -328,6 +328,14 @@ export interface SnapshotDeps {
    * Short-lived (see NEG_CACHE_MS) so a repo created under the cwd is picked up
    * soon after.
    */
+  /**
+   * Optional root→checkout-role cache. The role belongs to the checkout, not to
+   * this poll: a probe that timed out or answered garbage must not flip the
+   * marker (and the business fingerprint) back to the primary-checkout shape
+   * for one tick. Only a successful probe writes here; a failed one reuses the
+   * last answer for that root.
+   */
+  readonly checkoutRoles?: Map<string, 'main' | 'linked'>
   readonly rootNegCache?: Map<string, number>
   /**
    * Optional cache for the `.code-workspace` scan, keyed by the realpath'd
@@ -1133,14 +1141,24 @@ async function probeRemoteBranchAtHead(
 
 /** Which checkout `root` is, from git's git-dir vs. common-dir answer. A
  * linked worktree keeps its git dir under the common dir; a primary checkout
- * and a submodule both point at the same place. No answer (git too old,
- * unborn repository, failed probe) leaves the field absent, which readers take
- * as `main` — the naming a host without the field has always produced. */
-function checkoutRoleOf(root: string, res: { run: GitRunResult } | { failure: unknown }): 'main' | 'linked' | undefined {
-  if (!('run' in res) || res.run.exitCode !== 0 || res.run.cancelled || res.run.timedOut) return undefined
-  const [gitDir = '', commonDir = ''] = res.run.stdout.split('\n').map((line) => line.trim())
-  if (gitDir === '' || commonDir === '') return undefined
-  return samePath(resolve(root, gitDir), resolve(root, commonDir)) ? 'main' : 'linked'
+ * and a submodule both point at the same place. A failed probe (timeout,
+ * cancel, non-zero exit, empty output) reuses the last answer for that root;
+ * with none cached the field stays absent, which readers take as `main` — the
+ * naming a host without the field has always produced. */
+function checkoutRoleOf(
+  deps: SnapshotDeps,
+  root: string,
+  res: { run: GitRunResult } | { failure: unknown },
+): 'main' | 'linked' | undefined {
+  const answered = ((): 'main' | 'linked' | undefined => {
+    if (!('run' in res) || res.run.exitCode !== 0 || res.run.cancelled || res.run.timedOut) return undefined
+    const [gitDir = '', commonDir = ''] = res.run.stdout.split('\n').map((line) => line.trim())
+    if (gitDir === '' || commonDir === '') return undefined
+    return samePath(resolve(root, gitDir), resolve(root, commonDir)) ? 'main' : 'linked'
+  })()
+  if (answered === undefined) return deps.checkoutRoles?.get(root)
+  deps.checkoutRoles?.set(root, answered)
+  return answered
 }
 
 /** Produce a full snapshot for a session. */
@@ -1195,7 +1213,7 @@ export async function snapshotForSession(
   const branch = 'run' in branchRes && branchRes.run.exitCode === 0 ? branchRes.run.stdout.trim() || null : null
   const unborn = 'run' in headRes && headRes.run.exitCode !== 0
   const head = 'run' in headRes && headRes.run.exitCode === 0 ? headRes.run.stdout.trim() || null : null
-  const checkoutRole = checkoutRoleOf(root, gitDirsRes)
+  const checkoutRole = checkoutRoleOf(deps, root, gitDirsRes)
 
   let allChanges: GitChange[] = []
   let statusLossy = false
