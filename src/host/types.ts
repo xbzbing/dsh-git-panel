@@ -268,6 +268,12 @@ export interface GitSnapshot {
      * An older host has no such actions, so the client hides the Git Flow
      * entries rather than sending a value it would reject. */
     readonly flow?: true
+    /** `flow-start` honours `worktree`: the branch is created as a linked
+     * worktree under `.agents/worktrees/` instead of being checked out here.
+     * An older host would read the field as absent and switch this checkout,
+     * which is the opposite of what the dialog promised, so the client hides
+     * the option instead of offering it silently. */
+    readonly flowWorktree?: true
   }
   /** SHA-256 of the final business snapshot, excluding checkedAt and itself.
    * Optional for compatibility with hosts that do not provide fingerprints. */
@@ -339,6 +345,15 @@ export const FLOW_KINDS: readonly FlowKind[] = ['feature', 'hotfix', 'release']
 
 /** How a finished flow is integrated into its target branch. */
 export type FlowStrategy = 'merge' | 'squash' | 'rebase'
+
+/**
+ * Where a `flow-start` with `worktree` puts the checkout, relative to the
+ * repository's primary work tree: the directory dsh's own worktree service
+ * configures by default, so a flow branch created here is one `enter_worktree`
+ * away and the dialog can name the directory before it exists. Both halves read
+ * this constant; the host still re-validates the branch as a relative path.
+ */
+export const FLOW_WORKTREE_POOL = '.agents/worktrees'
 
 export type GitAction =
   | { readonly kind: 'stage'; readonly paths: readonly string[] }
@@ -470,6 +485,12 @@ export type GitAction =
      * its upstream. A failed publish rolls the new branch (and a `develop` this
      * start created) back, so the dialog can retry. */
     readonly pushRemote?: string
+    /** Create the branch as a linked worktree under the repository's primary
+     * checkout (`.agents/worktrees/<branch>`, the path dsh's own worktree
+     * service uses) and leave this checkout on its current branch. Absent or
+     * false keeps the original behaviour: check the new branch out here. Only
+     * sent when the host declared `capabilities.flowWorktree`. */
+    readonly worktree?: boolean
   }
   // Finish a flow branch: integrate it into `target` with `strategy`, then run
   // the flow's extra steps (release / hotfix tag the main line, then merge it
@@ -573,6 +594,13 @@ export type GitErrorCode =
   // The target branch is checked out in another worktree of the same repo, so
   // git refuses to switch to it here.
   | 'branch-in-use'
+  // A Git Flow finish refused before writing: another checkout of the same
+  // repository already holds a branch the sequence must switch to (the landing
+  // branch, or `develop` for the release / hotfix back-merge). git would only
+  // refuse at that step — for a release / hotfix after the main line had
+  // already moved — so the host proves it first. Nothing was changed; the
+  // message names the branch and the checkout holding it.
+  | 'flow-checkout-conflict'
   // Deleting a branch git still considers checked out: the current branch, or
   // one checked out in another worktree of the same repository. Deleting it
   // there would leave that worktree without its HEAD, so git refuses.

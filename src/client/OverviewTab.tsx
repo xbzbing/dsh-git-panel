@@ -1175,6 +1175,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       existing: flowLocalNames,
       initialName,
       remoteName,
+      worktreeSupported: snapshot.capabilities?.flowWorktree === true,
       remoteBranches: flowRemoteNames,
       busy: flowBusy,
       error: opError,

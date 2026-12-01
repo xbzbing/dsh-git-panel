@@ -763,7 +763,7 @@ async function workspaceWorktrees(
  * `[]`, and caching that answer would refuse every cwd-external row for a whole
  * window. Callers treat `null` as "unknown, ask again later".
  */
-async function readWorktreeInfos(deps: SnapshotDeps, root: string): Promise<readonly WorktreeInfo[] | null> {
+export async function readWorktreeInfos(deps: SnapshotDeps, root: string): Promise<readonly WorktreeInfo[] | null> {
   let run = await runCommand(deps.run, ['git', 'worktree', 'list', '--porcelain', '-z'], root, 'worktrees', deps.signal)
   if ('failure' in run) return null
   if (run.run.cancelled || run.run.timedOut) return null
@@ -1335,7 +1335,7 @@ export async function snapshotForSession(
     collapseReposOnPick: config.collapseReposOnPick,
     allowFileEdit: config.allowFileEdit,
     compactPackages: config.compactPackages,
-    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true },
+    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true },
     checkedAt: Date.now(),
   }
   return { ok: true, value: { ...snapshot, stateFingerprint: snapshotFingerprint(snapshot) } }

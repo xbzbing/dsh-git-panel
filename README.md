@@ -46,6 +46,8 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 
 Git Flow 入口位于 Git 总览的分支列表，支持 Feature、Release、Hotfix 的开始、整合和完成；入口默认开启，可在「什么是 Git Flow」弹窗里关闭，并在插件设置中重新开启。它按 `develop`、`main` / `master` 以及 `feature/*`、`release/*`、`hotfix/*` 约定工作。完成操作会预览目标 branch、集成方式、tag、push 和删除步骤，并在写入前要求确认。
 
+开始对话框还提供「在 worktree 中创建」（仅当宿主声明 `capabilities.flowWorktree` 时显示，默认不勾选）：分支与检出会建在主检出的 `.agents/worktrees/<分支名>`，目录名规则与 dsh 的 worktree 池一致，当前检出保持原分支和未提交改动；勾选后表单会显示确切目录。finish 在第一次切换之前会证明落点分支与 `develop` 没有被别的检出占用，否则以 `flow-checkout-conflict` 在写入前拒绝并指出占用的检出。见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
+
 Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面截图和从 Feature 到 Release / Hotfix 的完整案例。finish push 会包含 release / hotfix 的新 tag 和本次移动的长期 branch。多步操作失败可能返回 `flow-partial`，请先刷新并检查 branch、tag 和 remote，再按当前状态重试。release / hotfix 的 merge、tag 和 develop 回合并已完成时，host 可以识别状态并继续后续步骤。完整操作说明见 [Git Flow 使用帮助](docs/git-flow-user-guide.zh.md)，安全约束与实现边界见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
 ## 多仓库与工作区文件
