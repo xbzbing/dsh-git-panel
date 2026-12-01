@@ -163,6 +163,7 @@ export const pt: Record<GitKey, string> = {
   'repos.workspaceEnableFailed': 'Não foi possível ativar: a definição não foi gravada. Tente novamente ou ative nas definições do plugin',
   'pill.unavailable': 'Git indisponível',
   'pill.detached': 'HEAD desanexado',
+  'pill.worktree': 'worktree',
   'pill.synced': 'Tudo com commit',
   'pill.dirty': 'Alterações sem commit',
   'pill.opensSidebar': 'Clique para abrir o painel Git na barra lateral direita',

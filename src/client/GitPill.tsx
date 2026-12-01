@@ -20,6 +20,7 @@ import { setGitTabDot, clearGitTabDot, type GitTabDotStatus } from './tab-dot.js
 import { effectivePlacement } from './placement-state.js'
 import { closeSidebarIfOnlyGit, openSidebarTab, sidebarController, sidebarOnlyGitOpen, sidebarRegistry } from './sidebar.js'
 import { usePillMenu, type PillSample } from './use-pill-menu.js'
+import { pillLabel } from './pill-label.js'
 import type { ClientCtx } from './rpc.js'
 import type { GitKey } from './locales.js'
 import type { UseContextMenu } from './menu-types.js'
@@ -32,11 +33,6 @@ interface PillProps {
    * context-menu package, where the pill keeps its native menu only. */
   readonly useContextMenu?: UseContextMenu
   readonly useProjection?: UseProjection
-}
-
-function basename(path: string): string {
-  const parts = path.replace(/[/\\]+$/, '').split(/[/\\]/)
-  return parts[parts.length - 1] || path
 }
 
 /** The shell phase of the conversation around `from`; `hero` is the blank,
@@ -231,8 +227,14 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
 
   const snap = view.snapshot
   if (snap.showInputPill === false) return null
-  const repo = basename(snap.root)
-  const branch = snap.branch ?? t('pill.detached')
+  // A primary checkout is named by its directory, a linked worktree by its
+  // branch (its directory is usually named after that branch already).
+  const marker = pillLabel(snap.root, snap.branch, snap.checkoutRole, t('pill.detached'), t('pill.worktree'))
+  // The branch group's floor: its two parens plus the branch text, in `ch`.
+  // The pill is monospace, so a character is one `ch`; capping at the longest
+  // branch this pill ever shows (6ch) keeps a squeezed group from collapsing to
+  // `()` while a short branch (dev, v1) does not reserve width it cannot use.
+  const branchGroupCh = Math.min(6, 2 + marker.suffix.length)
   const dirty = snap.dirty
   const gitClass = dirty ? 'gp-pill--dirty' : 'gp-pill--synced'
 
@@ -269,6 +271,10 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   // because the sidebar can gain another page without the pill re-rendering.
   tipLines.current = () => {
     const lines = [snap.root, dirty ? t('pill.dirty') : t('pill.synced')]
+    // The marker of a linked worktree names the kind, not the checkout state:
+    // a detached HEAD there would be invisible without this line (the repo row's
+    // own tip still spells it out).
+    if (marker.linked && snap.branch === null) lines.push(t('pill.detached'))
     if (sidebarOnly || (isHeroPane(wrap) && sidebarRoute(ctx))) {
       lines.push(sidebarOnlyGitOpen(ctx, sessionId) ? t('pill.closesSidebar') : t('pill.opensSidebar'))
     }
@@ -282,10 +288,14 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
       ...menuProps,
     }, [
       h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
-      h('span', { key: 'repo', className: 'gp-pill__repo' }, repo),
-      h('span', { key: 'git', className: 'gp-pill__git' }, [
+      h('span', { key: 'repo', className: 'gp-pill__repo' }, marker.head),
+      h('span', {
+        key: 'git',
+        className: `gp-pill__git${marker.linked ? ' gp-pill__git--fixed' : ''}`,
+        style: { minWidth: `${branchGroupCh}ch` },
+      }, [
         '(',
-        h('span', { key: 'b', className: 'gp-pill__branch' }, branch),
+        h('span', { key: 'b', className: 'gp-pill__branch' }, marker.suffix),
         ')',
       ]),
     ]),

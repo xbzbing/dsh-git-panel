@@ -123,6 +123,7 @@ test('snapshot reports branch, dirty, and the change set', async () => {
   const res = await snapshotForSession(deps(), DEFAULT_CONFIG, SID)
   assert.equal(res.ok, true)
   const s = res.value
+  assert.equal(s.checkoutRole, 'main', 'the fixture repository is a primary checkout')
   assert.equal(s.dirty, true)
   assert.ok(s.branch === 'main' || s.branch === 'master')
   const paths = s.changes.map((c) => c.path).sort()
@@ -130,6 +131,59 @@ test('snapshot reports branch, dirty, and the change set', async () => {
   assert.equal(s.changes.find((c) => c.path === 'd.txt').status, 'untracked')
   assert.equal(s.showInputPill, true, 'pill preference defaults to shown')
   assert.match(s.stateFingerprint, /^[0-9a-f]{64}$/, 'final snapshot carries a SHA-256 business fingerprint')
+})
+
+test('snapshot names a linked worktree checkout as such', async () => {
+  // The pill must not have to infer this from the path: a worktree added under
+  // the repository and one added in a sibling directory look the same to it.
+  const dir = mkdtempSync(join(tmpdir(), 'gp-wt-role-'))
+  const linked = join(dir, 'linked')
+  try {
+    await runGit(dir, ['init', '-q'])
+    await runGit(dir, ['config', 'user.email', 't@t.co'])
+    await runGit(dir, ['config', 'user.name', 'Tester'])
+    await runGit(dir, ['commit', '--allow-empty', '-qm', 'init'])
+    await runGit(dir, ['worktree', 'add', '-q', '-b', 'feat/linked', linked])
+    const primary = await snapshotForSession(depsAt(dir), DEFAULT_CONFIG, SID)
+    const worktree = await snapshotForSession(depsAt(linked), DEFAULT_CONFIG, SID)
+    assert.equal(primary.ok, true)
+    assert.equal(worktree.ok, true)
+    assert.equal(primary.value.checkoutRole, 'main')
+    assert.equal(worktree.value.checkoutRole, 'linked')
+    assert.equal(worktree.value.branch, 'feat/linked')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed checkout-role probe reuses the last answer instead of flipping the label', async () => {
+  // The role is a property of the checkout, not of one poll: a probe that fails
+  // must not drop the field, because the marker would flip back to the
+  // directory-name shape (and the business fingerprint would change) for a tick.
+  const dir = await freshRepo('gp-wt-role-cache-')
+  try {
+    const deps = { ...depsAt(dir), checkoutRoles: new Map() }
+    const first = await snapshotForSession(deps, DEFAULT_CONFIG, SID)
+    assert.equal(first.ok, true)
+    assert.equal(first.value.checkoutRole, 'main')
+    const failing = {
+      spawn(spec) {
+        if (spec.argv.includes('--git-dir') && spec.argv.includes('--git-common-dir')) throw new Error('spawn git ENOENT')
+        return subprocess.spawn(spec)
+      },
+    }
+    const broken = { ...deps, run: createGitRunner(failing, DEFAULT_CONFIG.timeoutMs, DEFAULT_CONFIG.maxBytes) }
+    const second = await snapshotForSession(broken, DEFAULT_CONFIG, SID)
+    assert.equal(second.ok, true)
+    assert.equal(second.value.checkoutRole, 'main', 'the last answer survives a failed probe')
+    assert.equal(
+      second.value.stateFingerprint,
+      first.value.stateFingerprint,
+      'the transient probe failure does not change the business fingerprint',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('snapshot carries the source path of a staged rename', async () => {

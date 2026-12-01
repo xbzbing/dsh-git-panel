@@ -95,6 +95,10 @@ const RUNNERS = [
   'repo-switcher',
   // Live checkout follow must work with only the composer pill mounted.
   'pill-follow',
+  // The composer marker under a checkout name longer than its 280px cap: the
+  // long half must ellipsize instead of painting past the rounded border, and
+  // the branch must never collapse to a bare pair of parentheses.
+  'pill-overflow',
   // The pick survives a reload of the page (and so a hot reload of the bundle):
   // the first sample is already tagged, and only a definitive refusal deletes
   // the tab's record (ADR-0038).

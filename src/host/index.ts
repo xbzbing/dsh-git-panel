@@ -176,6 +176,9 @@ export class GitPanelService extends TypertRemoteService {
   private buildDeps(ctx: Context, config: GitPanelConfig): SnapshotDeps {
     const rootCache = new Map<string, string>()
     const rootNegCache = new Map<string, number>()
+    // The checkout role survives a failed probe: it is a property of the
+    // checkout, not of one poll (see SnapshotDeps.checkoutRoles).
+    const checkoutRoles = new Map<string, 'main' | 'linked'>()
     const codeWorkspaceCache = new Map<string, CodeWorkspaceCacheEntry>()
     // Worktree records are host-local and change only through git commands, so
     // the certified set is cached briefly rather than re-read per request.
@@ -212,6 +215,7 @@ export class GitPanelService extends TypertRemoteService {
       },
       rootCache,
       rootNegCache,
+      checkoutRoles,
       codeWorkspaceCache,
       worktreeCache,
       // Optional model services, resolved per request so a provider fiber that

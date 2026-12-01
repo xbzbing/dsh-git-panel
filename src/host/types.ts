@@ -157,6 +157,15 @@ export type TruncationReason = 'cap' | 'lossy'
 export interface GitSnapshot {
   /** Realpath of the repository root (work tree top). */
   readonly root: string
+  /** Which checkout this root is: a repository's primary work tree (`main`) or
+   * one of its linked worktrees (`linked`). Absent on hosts that predate the
+   * field and whenever git cannot answer → the client treats it as `main`.
+   * Same vocabulary as the repository rows' `role` (`GitRepoEntry.role`), which
+   * classifies each row of the list; these two are named apart because one is
+   * the checkout a snapshot is about and the other a list item. The pill names
+   * a primary checkout by its directory and a linked worktree by its branch, so
+   * it must not infer this from the path. */
+  readonly checkoutRole?: 'main' | 'linked'
   /** Current branch name; null when detached. */
   readonly branch: string | null
   /** Short HEAD hash; null when the repository has no commits (unborn). */
