@@ -10,19 +10,25 @@ export const CSS = `
  * orange when dirty. Fully-rounded (999px) to match the dsh-openviking-manager
  * input-bar toggle pill. */
 .gp-pill-wrap{display:inline-flex}
-.gp-pill{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);font:inherit;font-size:12px;line-height:16px;cursor:pointer;white-space:nowrap;max-width:280px;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-weight:600}
+.gp-pill{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);font:inherit;font-size:12px;line-height:16px;cursor:pointer;white-space:nowrap;max-width:280px;overflow:hidden;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-weight:600}
 .gp-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-pill__dot{display:none;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}
-.gp-pill__repo{color:var(--dsw-alias-state-business-primary,#5ac8fa);flex:none;overflow:hidden;text-overflow:ellipsis}
+/* Both halves shrink and end in an ellipsis: a checkout named after a long
+ * worktree branch is the common case, and the marker must never paint past its
+ * own 280px cap. A non-shrinking repo span let the name keep its full text
+ * width while the branch group shrank to zero, so the pill read repo-name ().
+ * The branch group keeps 6ch (parens plus a 4ch branch floor) so that a long
+ * repo name can never collapse it to a bare pair of parentheses. */
+.gp-pill__repo{color:var(--dsw-alias-state-business-primary,#5ac8fa);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* Spacing between the repo name and the branch group comes from the pill's own
  * flex gap — an extra margin here would double it. The gap is a tight single
  * interval, not a full character, so the two labels read as one marker. */
-.gp-pill__git{display:inline-flex;align-items:center;min-width:0}
+.gp-pill__git{display:inline-flex;align-items:center;flex:0 1 auto;min-width:6ch}
 .gp-pill--synced .gp-pill__git{color:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__git{color:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill--synced .gp-pill__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
-.gp-pill__branch{color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-pill__branch{color:inherit;min-width:4ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-pill--plain{cursor:default;font-weight:500}
 .gp-pill--plain .gp-pill__repo{color:var(--dsw-alias-label-secondary)}
 .gp-pill--degraded{color:var(--dsw-alias-label-tertiary);cursor:default;font-weight:500}
