@@ -74,7 +74,11 @@ async function boot(page, options = {}) {
           return { ok: true, value: { ok: false, error } }
         }
         const row = rows.find((row) => row.path === tag)
-        const value = { ...snap, root: row?.root ?? main, branch: row?.branch ?? 'main', checkedAt: Date.now() }
+        // The host names a linked checkout as such; a follow suite whose fixture
+        // omitted the field would keep asserting the old directory-name label
+        // for a host that no longer answers that way.
+        const checkoutRole = row?.role === 'linked' ? 'linked' : 'main'
+        const value = { ...snap, root: row?.root ?? main, branch: row?.branch ?? 'main', checkoutRole, checkedAt: Date.now() }
         if (options.missingField) delete value.followSessionCheckout
         if (options.off) value.followSessionCheckout = false
         return ok(value)
@@ -175,7 +179,7 @@ try {
     await listed(page)
     await root(page, MAIN)
     await page.evaluate(({ rows, wt }) => { window.__ctl.rows = rows; window.__ctl.directory(wt) }, { rows, wt: MAIN + '/' + WT })
-    await pill(page, 'feat/pill-follow', 'pill-follow')
+    await pill(page, 'pill.worktree', 'feat/pill-follow')
     await root(page, MAIN + '/' + WT)
     await page.evaluate((main) => window.__ctl.directory(main), MAIN)
     await pill(page, 'main', 'project')
@@ -188,7 +192,7 @@ try {
     assert.deepEqual(out.opens, [], 'follow never opens the sidebar')
   })
   await phase('composer only: initial worktree', { directory: MAIN + '/' + WT }, async (page) => {
-    await pill(page, 'feat/pill-follow', 'pill-follow')
+    await pill(page, 'pill.worktree', 'feat/pill-follow')
     await root(page, MAIN + '/' + WT)
     const out = await state(page)
     assert.deepEqual(tags(out), ['', WT])
@@ -221,7 +225,7 @@ try {
       await move(page, MAIN)
       await pill(page, 'main', 'project')
       await move(page, MAIN + '/' + WT)
-      await pill(page, 'feat/pill-follow', 'pill-follow')
+      await pill(page, 'pill.worktree', 'feat/pill-follow')
       assert.deepEqual(record(await state(page)), { ...picked, at: 1 }, 'automatic follow preserves stored intent')
     })
   }
@@ -242,7 +246,7 @@ try {
     assert.deepEqual(await page.locator('.gp-body').evaluateAll((els) => els.map((el) => el.inert)), [true, true], 'shared switch makes both panel bodies inert')
     assert.equal((await state(page)).branch, 'main', 'previous sample remains while tagged snapshot waits')
     await page.evaluate(() => window.__ctl.releaseSnapshot())
-    await pill(page, 'feat/pill-follow', 'pill-follow')
+    await pill(page, 'pill.worktree', 'feat/pill-follow')
     await page.waitForFunction(() => [...document.querySelectorAll('.gp-panel')].every((el) => el.dataset.repoSwitching !== 'true'))
     assert.deepEqual(await page.locator('.gp-body').evaluateAll((els) => els.map((el) => el.inert)), [false, false], 'new sample releases both panel bodies')
     await page.waitForFunction(() => window.__ctl.focused.isConnected && document.activeElement === window.__ctl.focused)
@@ -279,7 +283,7 @@ try {
     await page.evaluate((wt) => { window.__ctl.holdSnapshot(wt); window.__ctl.directory('/mock/project/' + wt) }, WT)
     await page.waitForFunction(() => [...document.querySelectorAll('.gp-panel')].every((el) => el.dataset.repoSwitching === 'true'))
     await page.evaluate(() => window.__ctl.releaseSnapshot())
-    await pill(page, 'feat/pill-follow', 'pill-follow')
+    await pill(page, 'pill.worktree', 'feat/pill-follow')
     await page.waitForFunction(() => [...document.querySelectorAll('.gp-panel')].every((el) => el.dataset.repoSwitching !== 'true'))
     assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'a switch whose focus was already on the document revives no old target')
   })
@@ -316,7 +320,7 @@ try {
     await stable(page)
     assert.deepEqual((await state(page)).calls, [], 'hidden mount and directory movement make no requests')
     await page.evaluate(() => window.__ctl.visibility(false))
-    await pill(page, 'feat/pill-follow', 'pill-follow')
+    await pill(page, 'pill.worktree', 'feat/pill-follow')
     await listed(page)
     await page.evaluate(() => window.__ctl.visibility(true))
     const before = await state(page)
@@ -345,7 +349,7 @@ try {
       directory: MAIN + '/' + WT, seed: { 'sess-1': { repo: 'site', at: 1 } },
       refuse: { repo: 'site', error: { code: 'invalid-repo', ...(unverified ? { unverified: true } : {}) } },
     }, async (page) => {
-      await pill(page, 'feat/pill-follow', 'pill-follow')
+      await pill(page, 'pill.worktree', 'feat/pill-follow')
       await root(page, MAIN + '/' + WT)
       const out = await state(page)
       assert.deepEqual(tags(out), ['site', '', WT], 'repair samples the fallback then follows the projected checkout')

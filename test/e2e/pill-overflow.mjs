@@ -121,6 +121,13 @@ async function measure(snap, sessionId) {
       git: box(git),
       suffix: box(suffix),
       suffixText: suffix.textContent,
+      // Laid-out text width of the branch itself: a span wider than its text
+      // means a floor is reserving space the label does not need.
+      suffixTextWidth: (() => {
+        const range = document.createRange()
+        range.selectNodeContents(suffix)
+        return range.getBoundingClientRect().width
+      })(),
       pillOverflow: style.overflow,
     }
     root.unmount()
@@ -129,11 +136,73 @@ async function measure(snap, sessionId) {
   }, { snap, sessionId, worktreeLabel: WORKTREE_LABEL })
 }
 
+/** Mount one marker under a stable id so Playwright can hover it. */
+async function mount(snap, sessionId, hostId) {
+  return page.evaluate(async ({ snap, sessionId, hostId }) => {
+    const settle = async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      await new Promise((r) => setTimeout(r, 80))
+    }
+    const region = document.createElement('div')
+    region.setAttribute('data-conversation-region', '')
+    region.style.width = '900px'
+    const host = document.createElement('div')
+    host.id = hostId
+    region.appendChild(host)
+    document.body.appendChild(region)
+    const registered = {}
+    const { connection } = window.createGitPanelMock(snap)
+    const services = { connection }
+    const ctx = {
+      get: (key) => services[key], effect: (cb) => cb(), on: () => () => {},
+      inject: (_deps, cb) => cb(ctx),
+      slots: {
+        inject: (_name, provider) => provider(),
+        register: (reg, component) => {
+          const key = reg.key === undefined ? reg.name : reg.name + '::' + reg.key
+          registered[key] = component
+          return () => {}
+        },
+      },
+      locale: {
+        register: () => () => {},
+        bind: () => (key) => key === 'pill.worktree' ? 'worktree' : key,
+      },
+    }
+    window.__getLoaded().apply(ctx)
+    window.__pillRoot = window.ReactDOM.createRoot(host)
+    window.__pillRoot.render(registered['conversation.input.left']({ sessionId }))
+    await settle()
+    await settle()
+  }, { snap, sessionId, hostId })
+}
+
+/** Hover the marker and read its tooltip lines, then clean up. */
+async function tipLines(snap, sessionId, hostId) {
+  await mount(snap, sessionId, hostId)
+  const pill = page.locator(`#${hostId} .gp-pill`)
+  await pill.hover()
+  await page.waitForTimeout(200)
+  const lines = await page.evaluate(() => {
+    // The tip is portaled to the body, outside the mount host.
+    const tip = document.querySelector('.gp-tip')
+    return tip === null ? [] : [...tip.children].map((node) => node.textContent)
+  })
+  await page.evaluate(() => {
+    window.__pillRoot?.unmount()
+    document.querySelectorAll('.gp-tip').forEach((node) => node.remove())
+  })
+  await page.waitForTimeout(50)
+  return lines
+}
+
 const cases = [
   { name: 'short primary checkout (control)', snap: snapFor('/mock/project', 'main', 'main'), repo: 'project', suffix: 'main' },
   { name: 'primary checkout with a long directory name', snap: snapFor(LONG_MAIN, 'main', 'main'), repo: 'mobile-safeservice-20345-billing-window', suffix: 'main' },
   { name: 'linked worktree names its branch', snap: snapFor('/mock/project/.agents/worktrees/fix-pill', 'feat/pill', 'linked'), repo: 'feat/pill', suffix: WORKTREE_LABEL },
   { name: 'linked worktree with a long branch', snap: snapFor(WORKTREE_ROOT, NAME, 'linked'), repo: NAME, suffix: WORKTREE_LABEL },
+  { name: 'short branch keeps its own width', snap: snapFor('/mock/project', 'dev', 'main'), repo: 'project', suffix: 'dev' },
+  { name: 'primary with a long directory and a long branch', snap: snapFor(LONG_MAIN, NAME, 'main'), repo: 'mobile-safeservice-20345-billing-window', suffix: NAME },
 ]
 
 const measured = []
@@ -147,7 +216,7 @@ for (const { name, out } of measured) {
     out.pill.scrollWidth <= out.pill.clientWidth + 1,
     `${name}: nothing overflows the marker (scroll ${out.pill.scrollWidth} > client ${out.pill.clientWidth})`,
   )
-  assert.ok(out.suffix.width >= 28, `${name}: the parenthesized half keeps a readable floor (${out.suffix.width}px)`)
+  assert.ok(out.suffix.width >= 14, `${name}: the group never collapses below two parens plus 2ch (${out.suffix.width}px)`)
   assert.ok(out.git.right <= out.content.right + 1, `${name}: the parenthesized half ends inside the padding`)
   assert.ok(out.repo.left >= out.content.left - 1, `${name}: the name starts inside the padding`)
   assert.ok(out.pill.width <= 280.5, `${name}: the marker keeps its 280px cap (measured ${out.pill.width})`)
@@ -189,6 +258,33 @@ assert.ok(
   'the checkout kind is never truncated',
 )
 assert.ok(longLinked.suffixText.length >= 8, 'the parentheses keep the whole kind label')
+
+// A branch shorter than the group floor must not reserve that width: `(dev )`
+// with the close paren pushed right was the cost of putting the floor on the
+// branch itself.
+const shortBranch = measured[4].out
+assert.ok(
+  Math.abs(shortBranch.suffix.width - shortBranch.suffixTextWidth) < 1,
+  `a short branch is exactly as wide as its text (${shortBranch.suffix.width} vs ${shortBranch.suffixTextWidth})`,
+)
+assert.ok(shortBranch.git.right <= shortBranch.content.right + 1, 'the short branch group still sits inside the padding')
+
+// Both halves longer than the cap in a primary checkout: the branch itself
+// ellipsizes inside the group, which keeps the parentheses non-empty.
+const longBoth = measured[5].out
+assert.ok(longBoth.suffix.scrollWidth > longBoth.suffix.clientWidth, 'the long branch ellipsizes inside the parentheses')
+assert.ok(longBoth.suffix.width >= 28, `the squeezed branch keeps 4ch inside the 6ch group (${longBoth.suffix.width}px)`)
+assert.equal(longBoth.suffixText, NAME, 'the branch text is still the label')
+assert.ok(longBoth.git.right <= longBoth.content.right + 1, 'the squeezed group ends inside the padding')
+
+// A linked worktree's marker names the kind, not the checkout state: a detached
+// HEAD there is only visible in the tooltip (the repository row's own tip still
+// spells it out, and the two surfaces must not disagree).
+const linkedTip = await tipLines(snapFor(WORKTREE_ROOT, 'feat/pill', 'linked'), 'sess-tip-linked', 'tip-linked')
+assert.equal(linkedTip[0], WORKTREE_ROOT, 'the tip still opens with the checkout path')
+assert.ok(!linkedTip.includes('pill.detached'), 'an attached worktree does not claim a detached HEAD')
+const detachedTip = await tipLines(snapFor(WORKTREE_ROOT, null, 'linked'), 'sess-tip-detached', 'tip-detached')
+assert.ok(detachedTip.includes('pill.detached'), 'a detached linked worktree says so in the tip')
 
 assert.deepEqual(errors, [], 'no console errors while rendering the marker')
 await browser.close()

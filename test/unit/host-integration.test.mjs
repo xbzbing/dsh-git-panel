@@ -156,6 +156,36 @@ test('snapshot names a linked worktree checkout as such', async () => {
   }
 })
 
+test('a failed checkout-role probe reuses the last answer instead of flipping the label', async () => {
+  // The role is a property of the checkout, not of one poll: a probe that fails
+  // must not drop the field, because the marker would flip back to the
+  // directory-name shape (and the business fingerprint would change) for a tick.
+  const dir = await freshRepo('gp-wt-role-cache-')
+  try {
+    const deps = { ...depsAt(dir), checkoutRoles: new Map() }
+    const first = await snapshotForSession(deps, DEFAULT_CONFIG, SID)
+    assert.equal(first.ok, true)
+    assert.equal(first.value.checkoutRole, 'main')
+    const failing = {
+      spawn(spec) {
+        if (spec.argv.includes('--git-dir') && spec.argv.includes('--git-common-dir')) throw new Error('spawn git ENOENT')
+        return subprocess.spawn(spec)
+      },
+    }
+    const broken = { ...deps, run: createGitRunner(failing, DEFAULT_CONFIG.timeoutMs, DEFAULT_CONFIG.maxBytes) }
+    const second = await snapshotForSession(broken, DEFAULT_CONFIG, SID)
+    assert.equal(second.ok, true)
+    assert.equal(second.value.checkoutRole, 'main', 'the last answer survives a failed probe')
+    assert.equal(
+      second.value.stateFingerprint,
+      first.value.stateFingerprint,
+      'the transient probe failure does not change the business fingerprint',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('snapshot carries the source path of a staged rename', async () => {
   // Its own repository: the shared fixture's change set is asserted verbatim by
   // the test above. This also pins the porcelain field order ("new\0old") that
