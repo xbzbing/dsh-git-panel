@@ -52,7 +52,7 @@
 ## UI 约束
 
 - 仓库行以检出自身命名（linked worktree 用分支名，`folders[].name` 优先）；灰行是 host 选择器的完整相对路径（工作区自身 checkout 为空，禁用行换成原因）；当前行的分支取快照，并在行名、折叠头、搜索三处同源，不能等下一次扫描。
-- 输入栏标记按检出类型命名，依据快照的 `checkoutRole`：主检出 `<仓库名> (<分支>)`（游离 HEAD 用 `pill.detached`），linked worktree `<分支> (worktree)`（分支缺失回落到目录名）；旧 host 缺该字段按主检出显示。长名两半都可省略，括号内不得为空。
+- 输入栏标记按检出类型命名，依据快照的 `checkoutRole`：主检出 `<仓库名> (<分支>)`（游离 HEAD 用 `pill.detached`），linked worktree `<分支> (worktree)`（分支缺失回落到目录名，游离时提示里补 `pill.detached`）；旧 host 缺该字段按主检出显示。长名两半都可省略，括号内不得为空：分支组的下限是「括号 + 分支文本」，按文本长度算且封顶 6ch，不得给分支单独加更大下限（短分支会在括号里多出留白）。
 - 使用 dsh 主题变量，不硬编码颜色；布局判定、断点和三档规则以 ADR-0023 与 `panel-fit.ts` 为准。手机判定必须同时满足 `(pointer: coarse)`；只有 `isCramped` 才隐藏内容。
 - `repoSwitching` 时不要自动夹取页签或回落到 files-only；选中页签同时加入 `visited`。带 `aria-controls` 的控件必须渲染对应 `role="tabpanel"`。
 - 弹窗统一复用 `ops-modals.tsx` 和 `dialog-focus.ts`；每个浮层声明 `data-gp-overlay`，在途操作禁用 Escape / backdrop。
