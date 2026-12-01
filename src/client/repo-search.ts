@@ -10,10 +10,10 @@
  * pointer already travelling the list.
  *
  * Matching is plain and predictable: the query splits on whitespace, every
- * term must appear somewhere in the row (name, workspace-file label, relative
- * path, absolute root), case-insensitively. No fuzzy spelling, no regex, no
- * wildcards — a query that means nothing matches nothing, and the empty state
- * says so instead of guessing.
+ * term must appear somewhere in the row (the label it leads with, the
+ * directory name, the relative path, the absolute root), case-insensitively.
+ * No fuzzy spelling, no regex, no wildcards — a query that means nothing
+ * matches nothing, and the empty state says so instead of guessing.
  *
  * Kept pure so the term rules, the highlight ranges and the path-fragment
  * fallback are unit-tested rather than living in render code.
@@ -45,14 +45,17 @@ export function repoSearchTokens(query: string): string[] {
 
 /**
  * Whether one row satisfies a query: every term must land somewhere in the
- * row's identity — display name, workspace-file label, relative selector and
- * absolute root. The fields join with newlines so a term can never match
- * across a boundary that is not actually text (`…pe` + `site…` must not make
- * `pesite`).
+ * row's identity — the label the row leads with, its directory name, relative
+ * selector and absolute root. The label is `repoLabel`, not the raw
+ * workspace-file name, because a row must answer to the word it prints (a
+ * linked worktree prints its branch); the directory name stays searchable
+ * through `name`, since the reader may remember either. The fields join with
+ * newlines so a term can never match across a boundary that is not actually
+ * text (`…pe` + `site…` must not make `pesite`).
  */
 export function repoSearchMatch(choice: RepoChoice, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true
-  const hay = `${choice.name}\n${choice.label ?? ''}\n${choice.path}\n${choice.root}`.toLowerCase()
+  const hay = `${repoLabel(choice)}\n${choice.name}\n${choice.path}\n${choice.root}`.toLowerCase()
   return tokens.every((token) => hay.includes(token))
 }
 

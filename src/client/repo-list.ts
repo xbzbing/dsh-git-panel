@@ -113,6 +113,24 @@ export function repoGroups(choices: readonly RepoChoice[]): readonly RepoGroup[]
 }
 
 /**
+ * The word a row leads with, before any path disambiguation. A linked worktree
+ * is its branch: the directory name is usually that branch with its slashes
+ * flattened (`fix-icode-review` for `fix/icode-review`), which the reader has
+ * to translate, and git already guarantees one branch per worktree. `linked`
+ * covers both a worktree listed beside the cwd's checkout and the session's
+ * own cwd after it moved into one (`kind: 'workspace'`). The main checkout of
+ * a worktree session is the repository rather than a branch of it, so it keeps
+ * the repository's name; a detached HEAD (`null`) and an unreported branch
+ * (`undefined`) have no name to print and keep the directory.
+ */
+export function repoRowName(choice: RepoChoice): string {
+  if (choice.label !== undefined) return choice.label
+  if (choice.role !== 'linked') return choice.name
+  const branch = choice.branch
+  return typeof branch === 'string' && branch !== '' ? branch : choice.name
+}
+
+/**
  * Primary label of an entry. The relative path disambiguates two checkouts
  * sharing a basename, but repeating it when the basename already is the whole
  * path only adds noise.
@@ -121,10 +139,11 @@ export function repoLabel(choice: RepoChoice): string {
   // A workspace file can name a root (`folders[].name`); that name is the one
   // the user sees in their editor, so it wins over the basename/path pair.
   if (choice.label !== undefined) return choice.label
-  // Worktrees already get their path on the detail line; putting it into the
-  // label too would print "pr-85 (.agents/worktrees/review/pr-85)" in a
-  // column narrow enough that the name alone is all that fits.
-  if (choice.kind === 'worktree') return choice.name
+  // A linked worktree is its branch and already gets its path on the detail
+  // line; putting the path into the label too would print
+  // "feat/x (.agents/worktrees/feat/x)" in a column narrow enough that the
+  // name alone is all that fits.
+  if (choice.kind === 'worktree' || choice.role === 'linked') return repoRowName(choice)
   // The cwd's own checkout carries an empty path — the repository is the
   // workspace, so there is nothing to disambiguate.
   if (choice.path === '' || choice.name === choice.path) return choice.name
@@ -132,30 +151,24 @@ export function repoLabel(choice: RepoChoice): string {
 }
 
 /**
- * Secondary line under the name: the checkout path. The workspace's own
- * checkout has no path to state; every other row states it — a first-level
- * directory repeats its name, which keeps every row the same two-line shape.
- * A worktree whose directory name equals its basename shows the *parent* path:
- * the directory itself is already the name on the first line.
+ * Secondary line under the name: the checkout path, in full. The workspace's
+ * own checkout has no path to state; every other row states the selector the
+ * host takes — a first-level directory repeats its name, and a worktree states
+ * `.agents/worktrees/feat/sidebar` even though its branch is already the name,
+ * because a branch cannot reconstruct where the checkout lives.
  */
 export function repoDetail(choice: RepoChoice): string {
-  if (choice.kind === 'worktree') {
-    if (choice.path.endsWith('/' + choice.name)) {
-      return choice.path.slice(0, -(choice.name.length + 1))
-    }
-    return choice.path
-  }
-  return choice.path === '' ? '' : choice.path
+  return choice.path
 }
 
 /**
  * The text the row's branch chip prints beside the label, or null when the
- * chip has nothing to add. A worktree's directory usually *is* its branch
- * (`.agents/worktrees/feat/x` checked out as `feat/x`), and printing the same
- * word twice on one line reads as a rendering glitch rather than as
- * information — the chip claims only a branch the label does not already
- * state. The hover tip always carries the branch, and a detached HEAD
- * (`null`) is reported by the chip's own detached variant.
+ * chip has nothing to add. A linked worktree is labelled by its branch, and
+ * printing the same word twice on one line reads as a rendering glitch rather
+ * than as information, so the chip only serves a row whose label does not
+ * state the branch — typically the workspace's own checkout. The hover tip
+ * follows the same rule; a detached HEAD (`null`) is reported by the chip's
+ * own detached variant.
  */
 export function repoBranchChip(label: string, branch: string | null | undefined): string | null {
   if (branch === undefined || branch === null || branch === label) return null
@@ -179,9 +192,10 @@ export interface RepoTipLine {
 /**
  * Hover tip of one row: the details a narrow row elides, one per line — the
  * reason it cannot be chosen (disabled rows only), the branch the row reports
- * (a detached HEAD prints its state, an unknown branch claims nothing), and
- * the absolute root. The path line is always last; the renderer puts a
- * hairline above it so the branch reads apart from the location.
+ * when the label does not already state it (a detached HEAD prints its state,
+ * an unknown branch claims nothing), and the absolute root. The path line is
+ * always last; the renderer puts a hairline above it so the branch reads apart
+ * from the location.
  */
 export function repoRowTip(
   choice: RepoChoice,
@@ -190,9 +204,10 @@ export function repoRowTip(
 ): readonly RepoTipLine[] {
   const lines: RepoTipLine[] = []
   if (labels.disabled !== null) lines.push({ kind: 'reason', text: labels.disabled })
+  const label = repoLabel(choice)
   if (branch === null) lines.push({ kind: 'branch', text: labels.detached })
-  else if (branch !== undefined && branch !== '') lines.push({ kind: 'branch', text: branch })
-  lines.push({ kind: 'path', text: choice.root === '' ? repoLabel(choice) : choice.root })
+  else if (branch !== undefined && branch !== '' && branch !== label) lines.push({ kind: 'branch', text: branch })
+  lines.push({ kind: 'path', text: choice.root === '' ? label : choice.root })
   return lines
 }
 
@@ -203,9 +218,9 @@ export interface FilesRootRow {
   readonly kind: 'project' | 'repo'
   /** Absolute root, display only. */
   readonly root: string
-  /** Repository basename, or the workspace file's display name when it sets
-   * one — the same primary label the switcher shows. The project row is
-   * labelled by i18n instead. */
+  /** The switcher's leading word — a worktree's branch, else the repository
+   * basename or the workspace file's display name when it sets one. The
+   * project row is labelled by i18n instead. */
   readonly name: string
   /** Grey second line, the same detail rule as the switcher rows. */
   readonly path: string
@@ -259,7 +274,7 @@ export function filesRootRows(projectRoot: string, choices: readonly RepoChoice[
       root: c.root,
       // The switcher leads with `folders[].name` when the workspace file sets
       // one; two menus must not show two different names for the same root.
-      name: c.label ?? c.name,
+      name: repoRowName(c),
       path: repoDetail(c),
       ...(c.disabled !== undefined ? { disabled: c.disabled } : {}),
       active: pick === c.path,
