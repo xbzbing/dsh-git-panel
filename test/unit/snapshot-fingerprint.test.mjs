@@ -13,7 +13,13 @@ async function fixture({ root = '/fixture', statusExitCode = 0, statusLossy = fa
     run: { run: async (argv) => {
       commands.push([...argv])
       let stdout = '', exitCode = 0, stdoutLossy = false
-      if (argv[1] === 'rev-parse') stdout = argv.includes('--show-toplevel') ? root : 'abc123'
+      if (argv[1] === 'rev-parse') {
+        if (argv.includes('--show-toplevel')) stdout = root
+        // The checkout-role probe: a primary checkout's git dir is its common
+        // dir. (The linked case has its own test against real git.)
+        else if (argv.includes('--git-common-dir')) stdout = '.git\n.git'
+        else stdout = 'abc123'
+      }
       else if (argv[1] === 'symbolic-ref') stdout = 'main'
       else if (argv[1] === 'status') { stdout = status; exitCode = statusExitCode; stdoutLossy = statusLossy }
       else if (argv[1] === 'rev-list') stdout = '1\t2'
@@ -56,7 +62,7 @@ test('the final snapshot exposes its deterministic SHA-256 business fingerprint 
   assert.equal(first.snapshot.stateFingerprint, snapshotFingerprint(first.snapshot))
   assert.equal(first.snapshot.stateFingerprint, second.snapshot.stateFingerprint)
   assert.deepEqual(first.commands, second.commands)
-  assert.equal(first.commands.length, 9, 'workspace resolution plus the existing eight snapshot commands')
+  assert.equal(first.commands.length, 10, 'workspace resolution plus the existing nine snapshot commands')
 })
 
 test('fingerprint uses SHA-256 over recursively ordered business JSON', async () => {

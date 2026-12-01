@@ -123,6 +123,7 @@ test('snapshot reports branch, dirty, and the change set', async () => {
   const res = await snapshotForSession(deps(), DEFAULT_CONFIG, SID)
   assert.equal(res.ok, true)
   const s = res.value
+  assert.equal(s.checkoutRole, 'main', 'the fixture repository is a primary checkout')
   assert.equal(s.dirty, true)
   assert.ok(s.branch === 'main' || s.branch === 'master')
   const paths = s.changes.map((c) => c.path).sort()
@@ -130,6 +131,29 @@ test('snapshot reports branch, dirty, and the change set', async () => {
   assert.equal(s.changes.find((c) => c.path === 'd.txt').status, 'untracked')
   assert.equal(s.showInputPill, true, 'pill preference defaults to shown')
   assert.match(s.stateFingerprint, /^[0-9a-f]{64}$/, 'final snapshot carries a SHA-256 business fingerprint')
+})
+
+test('snapshot names a linked worktree checkout as such', async () => {
+  // The pill must not have to infer this from the path: a worktree added under
+  // the repository and one added in a sibling directory look the same to it.
+  const dir = mkdtempSync(join(tmpdir(), 'gp-wt-role-'))
+  const linked = join(dir, 'linked')
+  try {
+    await runGit(dir, ['init', '-q'])
+    await runGit(dir, ['config', 'user.email', 't@t.co'])
+    await runGit(dir, ['config', 'user.name', 'Tester'])
+    await runGit(dir, ['commit', '--allow-empty', '-qm', 'init'])
+    await runGit(dir, ['worktree', 'add', '-q', '-b', 'feat/linked', linked])
+    const primary = await snapshotForSession(depsAt(dir), DEFAULT_CONFIG, SID)
+    const worktree = await snapshotForSession(depsAt(linked), DEFAULT_CONFIG, SID)
+    assert.equal(primary.ok, true)
+    assert.equal(worktree.ok, true)
+    assert.equal(primary.value.checkoutRole, 'main')
+    assert.equal(worktree.value.checkoutRole, 'linked')
+    assert.equal(worktree.value.branch, 'feat/linked')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('snapshot carries the source path of a staged rename', async () => {
