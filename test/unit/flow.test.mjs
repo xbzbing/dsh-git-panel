@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import {
   detectFlowBranch, flowBranchName, defaultTagName, flowBases, flowMainlines, finishTarget, finishTargets, startBase,
   flowMenuItems, nextFlowVersion, parseFlowVersion, flowLane, startFlowPreview, finishFlowPreview,
-  flowPreviewChain, flowPreviewRemotes,
+  flowPreviewChain, flowPreviewRemotes, flowWorktreePath, FLOW_WORKTREE_POOL,
 } from '../../lib/testkit.mjs'
 
 const BRANCHES = ['main', 'develop', 'feature/login', 'release/1.2.0']
@@ -331,4 +331,14 @@ test('remote branches sit under their local branch, split on the full remote nam
   assert.deepEqual(flowPreviewRemotes(ops, null), [])
   // A ref from another remote is not drawn under our branches.
   assert.deepEqual(flowPreviewRemotes([{ kind: 'push', refs: ['origin/main'] }], 'up'), [])
+})
+
+test('a worktree start resolves the branch name verbatim under the pool', () => {
+  // The same mapping dsh's worktree service uses, so the directory the dialog
+  // promises is the one `enter_worktree` looks up: the branch name is a
+  // relative path, never flattened or rewritten.
+  assert.equal(FLOW_WORKTREE_POOL, '.agents/worktrees')
+  assert.equal(flowWorktreePath('feature/login'), '.agents/worktrees/feature/login')
+  assert.equal(flowWorktreePath('hotfix/1.2.1'), '.agents/worktrees/hotfix/1.2.1')
+  assert.equal(flowWorktreePath('release/1.2.0'), '.agents/worktrees/release/1.2.0')
 })
