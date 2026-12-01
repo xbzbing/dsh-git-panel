@@ -80,10 +80,14 @@ async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1
     panel.style.height = '740px'
     const { fixture, connection } = window.createGitPanelMock(snapshot)
     fixture.fingerprints = true
+    fixture.repoListQueries = 0
     window.__gpFixture = fixture
     const call = connection.rpc.call
     connection.rpc.call = async (channel, endpoint, payload) => {
       const request = payload?.args?.request
+      // A worktree start adds a checkout to the repository, so the panel must
+      // re-read the list instead of waiting for a directory change.
+      if (endpoint === 'dbGitPanel/query' && request?.query?.kind === 'repo-list') fixture.repoListQueries += 1
       if (endpoint === 'dbGitPanel/query' && request?.query?.kind === 'branches') {
         fixture.branchQueries += 1
         return { ok: true, value: { ok: true, value: { kind: 'branches', current: snapshot.branch ?? 'feature/login', defaultBranch: 'main', local, remote: remoteBranches } } }
@@ -633,12 +637,18 @@ assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/â€
 await worktreePage.locator('.gp-modal--flow .gp-flow__field input').fill('login3')
 await flush(worktreePage)
 assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/login3/, 'the hint follows the branch name')
+const repoListsBefore = await worktreePage.evaluate(() => window.__gpFixture.repoListQueries)
 await submit(worktreePage)
 await worktreePage.waitForFunction(() => document.querySelector('.gp-modal--flow') === null)
 const worktreeSent = await actions(worktreePage)
 assert.deepEqual(worktreeSent[worktreeSent.length - 1], {
   kind: 'flow-start', flow: 'feature', branch: 'feature/login3', base: 'develop', pushRemote: 'origin', worktree: true,
 }, 'the start action carries the worktree choice')
+await worktreePage.waitForFunction((before) => window.__gpFixture.repoListQueries > before, repoListsBefore)
+assert.ok(
+  await worktreePage.evaluate(() => window.__gpFixture.repoListQueries) > repoListsBefore,
+  'a worktree start re-reads the repository list so the new checkout can be picked',
+)
 await worktreePage.close()
 
 // Without the capability the option is not offered at all: an older host

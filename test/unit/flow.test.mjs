@@ -341,4 +341,9 @@ test('a worktree start resolves the branch name verbatim under the pool', () => 
   assert.equal(flowWorktreePath('feature/login'), '.agents/worktrees/feature/login')
   assert.equal(flowWorktreePath('hotfix/1.2.1'), '.agents/worktrees/hotfix/1.2.1')
   assert.equal(flowWorktreePath('release/1.2.0'), '.agents/worktrees/release/1.2.0')
+  // A segment that is empty or walks the tree cannot become a directory: the
+  // dialog then shows no directory instead of one the host would refuse.
+  assert.equal(flowWorktreePath('feature/./x'), null)
+  assert.equal(flowWorktreePath('feature//x'), null)
+  assert.equal(flowWorktreePath('feature/../x'), null)
 })
