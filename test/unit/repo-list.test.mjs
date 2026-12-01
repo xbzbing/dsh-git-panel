@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoPickRepo, repoChoices, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
+import { autoPickRepo, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
 
 /** A scan entry; only the fields the list reads. */
 function entry(path, name, kind) {
@@ -82,10 +82,63 @@ test('the detail line is the relative path, on every row but the workspace itsel
   assert.equal(repoDetail(entry('', 'workspace', 'workspace')), '')
 })
 
-test('a worktree label is the name alone and its detail drops the repeated directory', () => {
-  const wt = { path: '.agents/worktrees/review/pr-85', name: 'pr-85', kind: 'worktree', root: '/r' }
-  assert.equal(repoLabel(wt), 'pr-85', 'the path lives on the detail line only')
-  assert.equal(repoDetail(wt), '.agents/worktrees/review', 'repeating pr-85 under pr-85 only adds noise')
+test('a linked worktree leads with its branch and states its whole path beneath', () => {
+  const wt = { path: '.agents/worktrees/review/pr-85', name: 'pr-85', kind: 'worktree', root: '/r', role: 'linked', branch: 'review/pr-85' }
+  assert.equal(repoLabel(wt), 'review/pr-85', 'the branch is what the reader looks for; the directory is the same name flattened')
+  assert.equal(repoDetail(wt), '.agents/worktrees/review/pr-85', 'and the branch cannot reconstruct where the checkout lives')
+  assert.equal(repoBranchChip(repoLabel(wt), wt.branch), null, 'so the chip has nothing left to say')
+  // A session that moved into a linked worktree lists its own cwd as
+  // `kind: 'workspace'` with `role: 'linked'`: same branch name, no path.
+  const own = { path: '', name: 'fix-icode-review', kind: 'workspace', root: '/r/.agents/worktrees/fix-icode-review', role: 'linked', branch: 'fix/icode-review' }
+  assert.equal(repoLabel(own), 'fix/icode-review', 'the checkout in use is named by its branch too')
+  assert.equal(repoDetail(own), '', 'the workspace row states no path')
+})
+
+test('a worktree with no branch keeps its directory, and the main checkout its repository name', () => {
+  const base = { path: '.agents/worktrees/a', name: 'a', kind: 'worktree', root: '/a' }
+  assert.equal(repoLabel({ ...base, role: 'linked', branch: null }), 'a', 'a detached HEAD has no branch to print')
+  assert.equal(repoLabel({ ...base, role: 'linked' }), 'a', 'an unreported branch keeps the directory')
+  assert.equal(repoLabel({ ...base, role: 'linked', branch: '' }), 'a', 'an empty branch claims nothing')
+  assert.equal(repoLabel({ ...base, role: 'main', branch: 'main' }), 'a', 'the main checkout is the repository, not a branch of it')
+  assert.equal(repoLabel({ ...base, role: 'linked', branch: 'feat/a', label: 'Sidebar' }), 'Sidebar', "the workspace file's name still wins")
+})
+
+test('a live branch renames the checkout it was sampled in, and only that one', () => {
+  const choices = repoChoices([
+    { path: '', root: '/r/.agents/worktrees/feat/a', name: 'a', kind: 'workspace', role: 'linked', branch: 'feat/a' },
+    { path: 'wts/b', root: '/r/.agents/worktrees/feat/b', name: 'b', kind: 'nested', role: 'linked', branch: 'feat/b' },
+    { path: 'site', root: '/r/site', name: 'site', kind: 'nested', role: 'repo' },
+  ])
+  const live = repoChoicesWithBranch(choices, '/r/.agents/worktrees/feat/a', 'feat/next')
+  // The three places that name the checked row read the same field: the row
+  // label, the chip's dedupe and the collapsed head's label.
+  assert.equal(live[0].branch, 'feat/next', 'the checked row takes the live HEAD')
+  assert.equal(repoRowName(live[0]), 'feat/next')
+  assert.equal(repoLabel(live[0]), 'feat/next', 'the collapsed head reads the same label')
+  assert.equal(repoBranchChip(repoLabel(live[0]), live[0].branch), null, 'and the chip has nothing stale to add')
+  assert.equal(live[1], choices[1], 'another checkout keeps the branch its scan reported')
+  assert.equal(live[2], choices[2], 'a repository nobody sampled is untouched')
+  // Roots, not request tags, identify a checkout: the matched row is the one
+  // whose absolute root the sample was taken in.
+  const other = repoChoicesWithBranch(choices, '/r/.agents/worktrees/feat/b', 'feat/moved')
+  assert.equal(other[0], choices[0], 'the first checkout keeps its scan value')
+  assert.equal(other[1].branch, 'feat/moved')
+})
+
+test('a live detached HEAD drops the branch name; no sample changes nothing', () => {
+  const own = repoChoices([{
+    path: '', name: 'sidebar', kind: 'workspace', role: 'linked', branch: 'feat/sidebar', root: '/r/wt',
+  }])[0]
+  const detached = repoChoicesWithBranch([own], '/r/wt', null)
+  assert.equal(detached[0].branch, null, 'detached is a state, not an absence')
+  assert.equal(repoRowName(detached[0]), 'sidebar', 'with no branch the directory names the row')
+  assert.equal(repoBranchChip(repoLabel(detached[0]), detached[0].branch), null, 'a detached HEAD never prints a branch name where the row renders it')
+  // A switch in flight has no live sample; an older host reports no branch:
+  // neither may rewrite a row.
+  const rows = [own]
+  assert.equal(repoChoicesWithBranch(rows, null, 'feat/next'), rows, 'no live sample returns the list as-is')
+  assert.equal(repoChoicesWithBranch(rows, '/r/wt', undefined), rows, 'an unreported branch claims nothing')
+  assert.equal(repoChoicesWithBranch(rows, '', 'feat/next'), rows, 'an unknown checkout root is no anchor')
 })
 
 test('the branch chip claims only a branch the label does not already state', () => {
@@ -156,14 +209,15 @@ test('the main checkout of a worktree session reads as family, not as a foreign 
 test('the browse-root menu leads with the project root, then every checkout', () => {
   const rows = filesRootRows('/r', [
     { path: '', name: 'repo', kind: 'workspace', root: '/r' },
-    { path: 'wts/a', name: 'a', kind: 'worktree', root: '/a' },
+    { path: 'wts/a', name: 'a', kind: 'worktree', root: '/a', role: 'linked', branch: 'feat/a' },
     { path: 'site', name: 'site', kind: 'repo', root: '/s' },
   ], null)
   assert.deepEqual(rows.map((r) => r.selector), ['', 'wts/a', 'site'], 'the workspace row collapses into the project root')
   assert.equal(rows[0].kind, 'project')
   assert.equal(rows[0].root, '/r')
   assert.equal(rows[0].active, false, 'following marks no root row — the follow row is the caller\'s')
-  assert.equal(rows[1].path, 'wts', 'the grey line repeats the switcher\'s detail rule')
+  assert.equal(rows[1].name, 'feat/a', 'the branch names the root here too')
+  assert.equal(rows[1].path, 'wts/a', 'the grey line repeats the switcher\'s detail rule')
   assert.equal(rows[2].path, 'site', 'a first-level repository keeps its own path')
 })
 
@@ -217,10 +271,14 @@ const tipText = (lines) => lines.map((line) => line.text).join('\n')
 const tipKinds = (lines) => lines.map((line) => line.kind)
 
 test('the row hover tip stacks branch over absolute root, one per line', () => {
-  const wt = repoChoices([{ path: 'wts/a', name: 'a', kind: 'nested', role: 'linked', branch: 'feat/x', root: '/r/wts/a' }])[0]
-  const lines = repoRowTip(wt, 'feat/x', { detached: 'HEAD is detached', disabled: null })
-  assert.equal(tipText(lines), 'feat/x\n/r/wts/a')
+  const ws = { path: '', name: 'fixture-repo', kind: 'workspace', root: '/r/wts/a', branch: 'main' }
+  const lines = repoRowTip(ws, 'main', { detached: 'HEAD is detached', disabled: null })
+  assert.equal(tipText(lines), 'main\n/r/wts/a')
   assert.deepEqual(tipKinds(lines), ['branch', 'path'], 'the path line is last so the renderer can rule above it')
+  // A worktree's label *is* the branch; restating it on the tip is the same
+  // duplication the chip refuses.
+  const wt = repoChoices([{ path: 'wts/a', name: 'a', kind: 'nested', role: 'linked', branch: 'feat/x', root: '/r/wts/a' }])[0]
+  assert.equal(tipText(repoRowTip(wt, 'feat/x', { detached: 'HEAD is detached', disabled: null })), '/r/wts/a', 'the label already prints the branch')
 })
 
 test('the hover tip leads with the disabled reason when the row cannot be chosen', () => {

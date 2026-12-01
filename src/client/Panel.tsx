@@ -20,7 +20,7 @@ import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, type SubTab } f
 import { OverviewTab } from './OverviewTab.js'
 import { ChangesTab } from './ChangesTab.js'
 import { FilesTab } from './FilesTab.js'
-import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices } from './repo-list.js'
+import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch } from './repo-list.js'
 import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
@@ -504,26 +504,38 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // this array, and a fresh one on every render would re-run both for a panel
   // re-render that did not touch the workspace.
   const repoList = useMemo(() => repoChoices(repos), [repos])
+  // A scan answers the list; a write answers only a snapshot. A branch checkout
+  // therefore leaves the checked row's `branch` on the branch it left, while
+  // the snapshot already names the new one — and the label, collapsed head and
+  // search haystack read that field. Write the live sample onto the row it was
+  // taken in before anything derives from the list; a panel mid-switch still
+  // holds the previous checkout's sample, so it opts out.
+  const liveRoot = view.state === 'ready' && !repoSwitching ? view.snapshot.root : null
+  const liveBranch = view.state === 'ready' && !repoSwitching ? view.snapshot.branch : null
+  const repoRows = useMemo(
+    () => repoChoicesWithBranch(repoList, liveRoot, liveBranch),
+    [repoList, liveRoot, liveBranch],
+  )
   // A list below two rows is no chooser at all: the block renders nothing, and
   // a query left behind in the panel would come back filtering rows the user
   // never typed it against the moment a worktree reappears.
   useEffect(() => {
-    if (repoList.length < 2) setRepoQuery('')
-  }, [repoList.length])
+    if (repoRows.length < 2) setRepoQuery('')
+  }, [repoRows.length])
   // The browser's displayed root follows its own selector, not the sample: the
   // project root (the cwd's own checkout when it has one, else the scan's cwd),
   // a picked checkout's listed root, the snapshot's realpath for the followed
   // one. A sample of the same selector is authoritative — it answers even
   // before the list does (or when the host cannot answer it at all); the rest
   // resolves from the list, the error's cwd, or stays hidden.
-  const projectRoot = repoList.find((c) => c.path === '')?.root ?? repoCwd ?? browsePath ?? null
+  const projectRoot = repoRows.find((c) => c.path === '')?.root ?? repoCwd ?? browsePath ?? null
   // Mid-switch the sample on screen is still the previous checkout's, so the
   // root comes off the list until the new one lands.
   const filesRoot = filesSelector === repo && view.state === 'ready' && !repoSwitching
     ? view.snapshot.root
     : filesSelector === ''
       ? projectRoot ?? (repo === '' && view.state === 'ready' ? view.snapshot.root : null)
-      : repoList.find((c) => c.path === filesSelector)?.root ?? null
+      : repoRows.find((c) => c.path === filesSelector)?.root ?? null
 
   // ── context menus ─────────────────────────────────────────────────────
   // Rows publish their menu through the panel's facade (use-panel-menu.ts):
@@ -685,7 +697,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const rootPick = sessionId === undefined ? null : filesRootPick(sessionId, filesFollow)
   const rootRows = projectRoot === null || !listAvailable
     ? []
-    : filesRootRows(projectRoot, repoList, rootPick)
+    : filesRootRows(projectRoot, repoRows, rootPick)
   const rootMenu = rootRows.length > 1
     ? { rows: rootRows, followActive: rootPick === null }
     : null
@@ -770,7 +782,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (!hasSession(sessionId) || !filesOnly) return
     if (view.state !== 'error' || view.error.code !== 'not-a-git-repo') return
     if (repo !== '' || hasRepoPick(sessionId)) return
-    const target = autoPickRepo(repoList, listAuthoritative, autoPickedSession.current === sessionId)
+    const target = autoPickRepo(repoRows, listAuthoritative, autoPickedSession.current === sessionId)
     if (target === null) return
     autoPickedSession.current = sessionId
     // A convenience pick, not the user's: it stays in memory, so a reload
@@ -778,7 +790,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     chooseRepo(target, false)
     // chooseRepo only reads state this effect already guards on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, listAuthoritative, filesOnly, view, repo, repoList])
+  }, [sessionId, listAuthoritative, filesOnly, view, repo, repoRows])
 
   // One shared list block: the overview's branch surface and the changes
   // column both dock it, so collapse state and the choice wiring stay in sync
@@ -847,7 +859,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   }
   const repositories = hasSession(sessionId)
     ? {
-      choices: repoList,
+      choices: repoRows,
       current: repo,
       onChoose: chooseRepoGuarded,
       collapsed: reposCollapsed,

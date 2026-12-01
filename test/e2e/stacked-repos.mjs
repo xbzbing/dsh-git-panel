@@ -254,15 +254,15 @@ assert.equal(inline.list.maxHeight, '34%', 'the stacked tier spends at most 34% 
 assert.equal(inline.list.scrollOverflow, 'auto', 'and the rows scroll inside their block')
 assert.deepEqual(inline.groups.titles, ['工作树', '存储库'], 'two families keep their headers on stacked')
 assert.deepEqual(inline.groups.counts, ['2/4', '1'], 'with their choosable/total counts')
-assert.deepEqual(inline.rows.map((row) => row.name), ['fixture-repo', 'sidebar', 'spike', 'gone', 'site'], 'stacked hides nothing: every row is on screen')
+assert.deepEqual(inline.rows.map((row) => row.name), ['fixture-repo', 'feat/sidebar', 'spike', 'old', 'site'], 'stacked hides nothing: every row is on screen')
 assert.deepEqual(inline.rows.map((row) => row.disabled), [false, false, true, true, false], 'disabled rows stay disabled here too')
 
 // A pick inside the band tags every repository-scoped request.
 const mark = await page.evaluate(() => window.__calls.length)
-await pickRow('sidebar')
+await pickRow('feat/sidebar')
 await page.waitForTimeout(700)
 const picked = await probe()
-assert.equal(picked.activeName, 'sidebar', 'the worktree row is checked')
+assert.equal(picked.activeName, 'feat/sidebar', 'the worktree row is checked')
 assert.equal(picked.list.inTop, true, 'and the list stayed in the band')
 const scoped = picked.calls.slice(mark).filter((call) => !(call.endpoint === 'dbGitPanel/query' && call.kind === 'repo-list'))
 assert.ok(scoped.length > 0, 'the pick produced requests: ' + JSON.stringify(picked.calls.slice(mark)))
@@ -295,8 +295,8 @@ const inChanges = await page.evaluate(() => {
 assert.equal(inChanges.present, true, 'the changes band docks the repository list')
 assert.equal(inChanges.firstChild, true, 'as the band\'s first block')
 assert.equal(inChanges.expanded, true, 'sharing the overview band\'s expanded state')
-assert.deepEqual(inChanges.rows.map((row) => row.name), ['fixture-repo', 'sidebar', 'spike', 'gone', 'site'], 'and the same rows')
-assert.equal(inChanges.rows.find((row) => row.active)?.name, 'sidebar', 'with the pick still marked')
+assert.deepEqual(inChanges.rows.map((row) => row.name), ['fixture-repo', 'feat/sidebar', 'spike', 'old', 'site'], 'and the same rows')
+assert.equal(inChanges.rows.find((row) => row.active)?.name, 'feat/sidebar', 'with the pick still marked')
 // Opening the changes page loads its own data for the picked checkout only:
 // no re-scan of the list, no request that falls back to the workspace.
 const tabCalls = inChanges.calls.slice(markTab)

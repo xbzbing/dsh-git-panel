@@ -9,8 +9,9 @@
  * branch chip and the change count at the right) and one for the badges and
  * the path. The block also states the current checkout's absolute path
  * outright, click-to-copy; each row hovers to a tip that stacks what the row
- * elides — disabled reason, branch, absolute root — one line each. The block
- * boots collapsed; its head line names the checkout in use.
+ * elides — why it cannot be chosen, the branch its label does not already
+ * state, and the absolute root — one line each. The block boots collapsed; its
+ * head line names the checkout in use.
  *
  * One rule governs what a row prints: **state on a row may only come from data
  * that row itself was sampled with.** The one snapshot the panel holds belongs
@@ -239,8 +240,8 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
     // repository nobody has sampled.
     const knownBranch = active ? (snapshot !== null ? branch : choice.branch) : isOwn ? choice.branch : undefined
     // The chip beside the name: it earns its line only when the branch says
-    // something the label does not already (a directory that is its own branch
-    // would otherwise print the same word twice).
+    // something the label does not already — a worktree is labelled by its
+    // branch, the workspace checkout rarely is.
     const branchChip = repoBranchChip(label, knownBranch)
     const tags: string[] = []
     if (choice.role === 'main') tags.push(t('repos.mainTag'))
@@ -249,8 +250,9 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
       + (active ? ' gp-repolist__item--active' : '')
       + (disabledKey !== null ? ' gp-repolist__item--disabled' : '')
     const icon = choice.role === 'linked' ? h(WorktreeIcon, { size: 14 }) : h(RepoIcon, { size: 14 })
-    // The row's hover detail: branch and absolute root on their own lines (the
-    // column truncates both), with the disabled reason first when it applies.
+    // The row's hover detail: the branch (when the label does not state it) and
+    // the absolute root on their own lines (the column truncates both), with
+    // the disabled reason first when it applies.
     // The handlers live on the row, not the button: a disabled button drops
     // mouse events, and the row box equals the button box anyway.
     const tipLines = repoRowTip(choice, knownBranch, { detached: t('pill.detached'), disabled: disabledKey === null ? null : t(disabledKey) })
