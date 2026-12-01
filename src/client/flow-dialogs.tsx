@@ -20,7 +20,7 @@ import { BranchIcon, MergeIcon } from './icons.js'
 import { selectTrigger } from './select-trigger.js'
 import { renderConfirmModal, renderModalFooter, renderModalShell, type OpT } from './ops-modals.js'
 import {
-  DEVELOP_BRANCH, FLOW_PREFIX, defaultTagName, flowBranchName, flowLane,
+  DEVELOP_BRANCH, FLOW_PREFIX, defaultTagName, flowBranchName, flowLane, flowWorktreePath,
   finishFlowPreview, startFlowPreview,
   type FlowFinishRequest, type FlowFinishTargets, type FlowKind,
   type FlowStartRequest, type FlowStrategy,
@@ -78,6 +78,10 @@ export interface FlowStartArgs {
   readonly initialName?: string
   /** The checkout's remote: the new branch is published there by default. */
   readonly remoteName?: string | null
+  /** The host declared `capabilities.flowWorktree`: only then does the form
+   * offer creating the branch as a worktree (an older host would read the
+   * field as absent and switch this checkout instead). */
+  readonly worktreeSupported?: boolean
   /** Existing remote-tracking refs, so a push that creates the branch is marked
    * as new in the legend. */
   readonly remoteBranches?: readonly string[]
@@ -97,12 +101,16 @@ export function renderFlowStartModal(args: FlowStartArgs): JSX.Element | null {
   return h(FlowStartModal, args)
 }
 
-function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
+function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
   const [name, setName] = useState(initialName)
   const [base, setBase] = useState(defaultBase)
   // Publishing the new branch is the expected end of a start, so the option is
   // on whenever a remote exists. Without one it is disabled and has no effect.
   const [push, setPush] = useState(remoteName !== null)
+  // The branch can also land in a linked worktree instead of taking over this
+  // checkout; off by default, because switching this checkout is the behaviour
+  // every earlier version had and the dialog must not move it silently.
+  const [worktree, setWorktree] = useState(false)
   // Two panels of one session can be mounted at once (conversation + sidebar),
   // so the label/field ids are per instance rather than fixed strings.
   const uid = useId()
@@ -130,6 +138,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     onSubmit({
       kind: 'flow-start', flow, branch, base,
       ...(remoteName !== null && push ? { pushRemote: remoteName } : {}),
+      ...(worktreeSupported && worktree ? { worktree: true } : {}),
     })
   }
   return renderModalShell({
@@ -170,6 +179,22 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
         }),
         t('flow.start.push'),
       ]),
+      // The branch can land in a linked worktree under the repository's
+      // primary checkout instead of taking this one over; the hint names the
+      // exact directory, which is the whole choice.
+      worktreeSupported
+        ? h('label', { key: 'worktree', className: 'gp-modal__check' }, [
+          h('input', {
+            key: 'cb', type: 'checkbox', className: 'gp-check',
+            checked: worktree, onChange: () => setWorktree((v) => !v),
+          }),
+          t('flow.start.worktree'),
+        ])
+        : null,
+      worktreeSupported && worktree
+        ? h('div', { key: 'worktree-hint', className: 'gp-modal__hint' },
+          t('flow.start.worktreeHint', { path: flowWorktreePath(shownBranch) }))
+        : null,
       error !== null ? h('div', { key: 'error', className: 'gp-feedback' }, error) : null,
     ],
     footer: renderModalFooter({

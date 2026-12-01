@@ -18,9 +18,11 @@
  * returns `flow-partial`, because the target branch already moved and pretending
  * nothing happened would be false.
  */
-import { gitCommonDir, mapWorkspaceFailure, resolveWorkspace, runCommand, snapshotForSession, type GitPanelConfig, type SnapshotDeps } from './core.js'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { gitCommonDir, mapWorkspaceFailure, readWorktreeInfos, resolveWorkspace, runCommand, snapshotForSession, type GitPanelConfig, type SnapshotDeps } from './core.js'
 import { classifyActionFailure, splitRemoteTrackingRef } from './actions.js'
 import { isSafeBranchName, isSafeRemoteName } from './validate.js'
+import { isWithin, samePath } from './repos.js'
 import type { FlowKind, FlowStrategy, GitAction, GitActionRequest, GitActionResult, GitErrorCode } from './types.js'
 
 /** The three actions this module runs. */
@@ -34,6 +36,14 @@ const FLOW_PREFIX: Record<FlowKind, string> = {
   hotfix: 'hotfix/',
   release: 'release/',
 }
+
+/**
+ * The worktree pool, relative to the repository's primary checkout: the same
+ * directory dsh's own worktree service configures (`directory`, default
+ * `.agents/worktrees`), so a branch created here is one `enter_worktree` away
+ * and lands beside the checkouts that service already lists.
+ */
+const WORKTREE_POOL = '.agents/worktrees'
 
 /** Flow actions mutate checkout state and refs across several commands. A
  * process-local repository lock prevents two panel requests from interleaving
@@ -296,6 +306,147 @@ async function rollbackStartedBranch(
 }
 
 /**
+ * The primary work tree of the repository `root` belongs to: the parent of the
+ * common git dir, which holds `.git` itself (a linked worktree's `.git` file
+ * points into `<primary>/.git/worktrees/`). The pool therefore always sits
+ * beside the main checkout, whatever checkout the dialog was opened from.
+ * The `.git` probe keeps bare repositories out: the panel never resolves one,
+ * and a bare repo's parent is an unrelated directory.
+ */
+async function primaryWorkTree(deps: SnapshotDeps, root: string): Promise<{ readonly ok: true; readonly path: string } | Failure> {
+  const common = await gitCommonDir(deps, root)
+  if (common === null) return fail('git-unavailable', 'the repository has no common git dir')
+  const primary = dirname(common)
+  try {
+    await deps.fs.lstat(join(primary, '.git'))
+  } catch {
+    return fail('not-a-git-repo', `no checkout owns the common git dir: ${primary}`)
+  }
+  return { ok: true, path: primary }
+}
+
+/**
+ * The checkout a `worktree` start creates: the branch name as a relative path
+ * under the pool, resolved exactly the way dsh's worktree service resolves a
+ * name (`feature/foo` → `.agents/worktrees/feature/foo`), so the directory the
+ * panel lists and the one `enter_worktree` looks up are the same. Every other
+ * unsafe character is already rejected by `isSafeBranchName`; a segment that
+ * is empty or means a directory walk (`.`, `..`) would escape or collapse the
+ * path, so it refuses instead. Null means the branch cannot become a path.
+ */
+function worktreePathFor(primary: string, branch: string): string | null {
+  const segments = branch.split('/')
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return null
+  return join(primary, WORKTREE_POOL, ...segments)
+}
+
+/** Keep the pool out of the repository's own status: `<pool>/.gitignore` holds
+ * `*`, written only when it is missing — dsh's worktree service writes the
+ * same self-ignoring file when it creates a pool, and `wx` makes "only when
+ * missing" race-safe, so an existing file is never touched. A failure here is
+ * not fatal (the checkout already exists), but without the file every status
+ * would list the pool as one untracked tree. */
+async function ensurePoolIgnored(deps: SnapshotDeps, pool: string): Promise<void> {
+  const file = join(pool, '.gitignore')
+  try {
+    await deps.fs.lstat(file)
+    return
+  } catch {
+    // Missing: written below.
+  }
+  try {
+    await deps.fs.writeExclusive(file, Buffer.from('*\n'), 0o644)
+  } catch {
+    // Another writer got there first (wx) or the pool is read-only: the
+    // worktree still works and git's own status remains honest either way.
+  }
+}
+
+/** The certified checkout set (ADR-0035) is keyed by path and re-verifies what
+ * it already holds, so a checkout this request just added or removed is absent
+ * from it until the window ends. Dropping it costs one re-certification and
+ * makes the new row selectable on the first click. */
+function invalidateCheckoutCertCache(deps: SnapshotDeps): void {
+  deps.worktreeCache?.clear()
+}
+
+/**
+ * `flow-start` with `worktree`: create `branch` as a linked worktree under the
+ * pool instead of switching this checkout to it, so the checkout the panel and
+ * the session sit in keeps its branch and its uncommitted state.
+ *
+ * The branch was validated as a ref name and, here, as a path; the realpath
+ * check afterwards proves the filesystem agreed, and a checkout that landed
+ * outside the pool is removed again rather than left as a stray directory.
+ * `git worktree add` creates the leading directories, so the pool appears with
+ * the first flow worktree and `ensurePoolIgnored` then hides it from status.
+ */
+async function createFlowWorktree(
+  deps: SnapshotDeps,
+  root: string,
+  branch: string,
+  base: string,
+): Promise<{ readonly ok: true; readonly destination: string } | Failure> {
+  const primary = await primaryWorkTree(deps, root)
+  if (!primary.ok) return primary
+  const destination = worktreePathFor(primary.path, branch)
+  if (destination === null) return fail('invalid-name', `the branch cannot become a worktree path: ${branch}`)
+  // Proven absent here, so a directory left behind by a failed add can be
+  // removed again without risking anything the user had.
+  const existedBefore = await deps.fs.lstat(destination).then(() => true, () => false)
+  const added = await git(
+    deps, root,
+    ['git', 'worktree', 'add', '-b', branch, '--', destination, base],
+    'flow-worktree-add',
+  )
+  if (!added.ok) {
+    if (!existedBefore) await deps.fs.remove(destination).catch(() => {})
+    return added
+  }
+  const pool = join(primary.path, WORKTREE_POOL)
+  const poolReal = await deps.fs.realpath(pool).catch(() => null)
+  const destinationReal = await deps.fs.realpath(destination).catch(() => null)
+  if (poolReal === null || destinationReal === null || !isWithin(poolReal, destinationReal)) {
+    await git(deps, root, ['git', 'worktree', 'remove', '--force', '--', destination], 'flow-worktree-rollback')
+    if (!existedBefore) await deps.fs.remove(destination).catch(() => {})
+    return fail('invalid-path', `the worktree landed outside the pool: ${destination}`)
+  }
+  await ensurePoolIgnored(deps, pool)
+  invalidateCheckoutCertCache(deps)
+  return { ok: true, destination }
+}
+
+/** Undo a worktree start whose publish failed: remove the checkout this action
+ * created (it did not exist before, so the removal cannot take user files),
+ * then the branch it created and the `develop` it created. This checkout never
+ * moved, so unlike `rollbackStartedBranch` there is nothing to check back
+ * out. `-D` is safe for the same reason: the branch is brand new. */
+async function rollbackWorktreeStart(
+  deps: SnapshotDeps,
+  root: string,
+  destination: string,
+  branch: string,
+  createdBranchOid: string | null,
+  createdDevelop: boolean,
+): Promise<boolean> {
+  const removed = await git(deps, root, ['git', 'worktree', 'remove', '--force', '--', destination], 'flow-worktree-rollback')
+  if (!removed.ok) return false
+  await deps.fs.remove(destination).catch(() => {})
+  if (createdBranchOid !== null) {
+    const branchOid = await localRefOid(deps, root, `refs/heads/${branch}`, 'flow-start-rollback-oid')
+    if (!branchOid.ok || branchOid.oid !== createdBranchOid) return false
+  }
+  const deleted = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', branch], 'flow-start-rollback')
+  if (!deleted.ok) return false
+  if (createdDevelop) {
+    const removedDevelop = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', DEVELOP], 'flow-start-rollback')
+    if (!removedDevelop.ok) return false
+  }
+  invalidateCheckoutCertCache(deps)
+  return true
+}
+
+/**
  * Roll the first integration back to the checkout the finish started in. Every
  * finish requires a clean work tree, so `reset --hard` to the captured tips is
  * an exact restoration (the abort of a conflicted merge keeps unrelated dirt,
@@ -446,15 +597,39 @@ async function startFlow(
     effectiveBase = DEVELOP
   }
 
-  const checkedOut = await git(deps, root, ['git', 'checkout', '-b', action.branch, effectiveBase, '--'], 'flow-start')
-  if (!checkedOut.ok) {
-    // Do not leave the repository changed behind a reported failure: the
-    // `develop` branch this action created is the only thing to undo.
-    if (createdDevelop) await git(deps, root, ['git', 'branch', '-d', '--end-of-options', DEVELOP], 'flow-develop-rollback')
-    return checkedOut
+  // The branch lands either in this checkout (the original behaviour) or in a
+  // linked worktree under the pool: a worktree start never moves this
+  // checkout's HEAD, index or uncommitted changes, which is the point of the
+  // option — the panel and the session keep working where they are.
+  let worktree: { readonly ok: true; readonly destination: string } | Failure | null = null
+  let output = ''
+  if (action.worktree === true) {
+    worktree = await createFlowWorktree(deps, root, action.branch, effectiveBase)
+    if (!worktree.ok) {
+      // Do not leave the repository changed behind a reported failure: the
+      // `develop` branch this action created is the only thing to undo.
+      if (createdDevelop) await git(deps, root, ['git', 'branch', '-d', '--end-of-options', DEVELOP], 'flow-develop-rollback')
+      return worktree
+    }
+  } else {
+    const checkedOut = await git(deps, root, ['git', 'checkout', '-b', action.branch, effectiveBase, '--'], 'flow-start')
+    if (!checkedOut.ok) {
+      // Do not leave the repository changed behind a reported failure: the
+      // `develop` branch this action created is the only thing to undo.
+      if (createdDevelop) await git(deps, root, ['git', 'branch', '-d', '--end-of-options', DEVELOP], 'flow-develop-rollback')
+      return checkedOut
+    }
+    output = checkedOut.stdout
   }
   const createdBranchOid = await localRefOid(deps, root, `refs/heads/${action.branch}`, 'flow-start-oid')
-  if (!createdBranchOid.ok || createdBranchOid.oid === null) return fail('git-error', `created flow branch has no commit: ${action.branch}`)
+  if (!createdBranchOid.ok || createdBranchOid.oid === null) {
+    // Take back what this start created before reporting, so a retry begins
+    // from the same state instead of tripping over a half-made branch.
+    if (worktree !== null && worktree.ok) {
+      await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, null, createdDevelop)
+    }
+    return fail('git-error', `created flow branch has no commit: ${action.branch}`)
+  }
   if (action.pushRemote !== undefined) {
     // `-u` is the same publish contract as the Publish button: the remote
     // branch is created and becomes the new branch's upstream, so a later
@@ -470,12 +645,52 @@ async function startFlow(
       // back locally while an orphan remote ref could remain.
       const remoteOid = await remoteBranchOid(deps, root, action.pushRemote, action.branch)
       if (!remoteOid.ok || remoteOid.oid !== null) return partial(pushed)
-      const rolledBack = await rollbackStartedBranch(deps, root, action.branch, { name: start.name, oid: startOid.oid }, createdBranchOid.oid, createdDevelop)
+      const rolledBack = worktree !== null && worktree.ok
+        ? await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, createdBranchOid.oid, createdDevelop)
+        : await rollbackStartedBranch(deps, root, action.branch, { name: start.name, oid: startOid.oid }, createdBranchOid.oid, createdDevelop)
       return rolledBack ? pushed : partial(pushed)
     }
     return snapshotResult(deps, config, request, pushed.stdout, 'flow-partial')
   }
-  return snapshotResult(deps, config, request, checkedOut.stdout, 'flow-partial')
+  return snapshotResult(
+    deps, config, request,
+    worktree !== null && worktree.ok ? worktree.destination : output,
+    'flow-partial',
+  )
+}
+
+/**
+ * The checkout other than `root` that already holds one of `branches`, from
+ * the repository's own records — the same source git decides a switch from. A
+ * record whose directory is gone holds nothing, and a record naming `root` is
+ * where the sequence runs. Git not answering is not a conflict: the sequence
+ * then fails the way git decides it, with nothing written yet either.
+ */
+async function foreignCheckoutOf(
+  deps: SnapshotDeps,
+  root: string,
+  branches: readonly string[],
+): Promise<{ readonly branch: string; readonly path: string } | null> {
+  const infos = await readWorktreeInfos(deps, root)
+  if (infos === null) return null
+  const rootReal = await deps.fs.realpath(root).catch(() => root)
+  for (const info of infos) {
+    if (info.branch === null || !branches.includes(info.branch)) continue
+    const real = await deps.fs.realpath(info.path).catch(() => null)
+    if (real === null || samePath(real, rootReal)) continue
+    return { branch: info.branch, path: checkoutLabel(rootReal, real) }
+  }
+  return null
+}
+
+/** The other checkout as the dialog can act on it: cwd-relative (POSIX) when
+ * it sits under the checkout the finish runs in, absolute when it does not —
+ * a `..` path would name an outward directory the selector already treats as
+ * one the panel cannot switch to. */
+function checkoutLabel(root: string, path: string): string {
+  const rel = relative(root, path)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return path
+  return rel.split(sep).join('/')
 }
 
 /** `flow-finish`: integrate the flow branch, run the flow's extra steps, then
@@ -663,6 +878,20 @@ async function finishFlow(
   const targetOid = await raw(deps, root, ['git', 'rev-parse', '--verify', '--end-of-options', `refs/heads/${action.target}`], 'flow-target-oid')
   if (!targetOid.ok) return targetOid
   if (targetOid.exitCode !== 0) return fail('not-found', `target branch not found: ${action.target}`)
+
+  // The sequence switches to these branches as it runs, so another checkout
+  // already holding one would only be discovered at that step — for a
+  // release / hotfix after the main line had already moved — which is why it
+  // is proved before the first checkout instead.
+  const needed: string[] = []
+  if (!resumeIntegrated) needed.push(action.branch)
+  needed.push(action.target)
+  if (action.flow !== 'feature') needed.push(DEVELOP)
+  // A resumed chained release is checked out (not created) late in the
+  // sequence, after the landing branch has already moved.
+  if (resumeStartRelease) needed.push(startRelease)
+  const occupied = await foreignCheckoutOf(deps, root, needed)
+  if (occupied !== null) return fail('flow-checkout-conflict', `${occupied.branch} (${occupied.path})`)
 
   if (resumeIntegrated) {
     const onTarget = await checkout(deps, root, action.target)

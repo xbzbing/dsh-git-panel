@@ -91,6 +91,11 @@ export function opErrorText(code: string, message: string | undefined, t: OpT): 
     // A flow finish resolved an upstream that no longer exists on the server;
     // refreshing cannot restore it, so the copy names the way out.
     case 'flow-upstream-missing': return t('error.flowUpstreamMissing')
+    // A Git Flow finish refused before writing: another checkout already holds
+    // a branch the sequence must switch to. The reason names the branch and
+    // the checkout holding it, so the fix (move that checkout, or finish from
+    // the other one) is visible without opening the switcher.
+    case 'flow-checkout-conflict': return t('error.flowCheckoutConflict', { reason: message ?? '' })
     // `pull-merge` found nothing to merge: no tracking config, or the resolved
     // upstream is not a branch ref. Nothing was changed.
     case 'no-upstream': return t('error.noUpstream')

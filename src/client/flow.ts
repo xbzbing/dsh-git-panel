@@ -68,6 +68,22 @@ export function defaultTagName(branch: string): string {
   return index === -1 ? branch : branch.slice(index + 1)
 }
 
+/** The worktree pool a `worktree` start uses, relative to the repository's
+ * primary checkout: the directory dsh's own worktree service configures, so a
+ * flow branch created here is one `enter_worktree` away. */
+export const FLOW_WORKTREE_POOL = '.agents/worktrees'
+
+/**
+ * The checkout directory a `worktree` start creates, shown in the dialog: the
+ * branch name as a relative path under the pool, resolved the way dsh's
+ * worktree service resolves a name (`feature/foo` →
+ * `.agents/worktrees/feature/foo`). Presentation only — the host builds the
+ * same path from the wire branch and re-validates it as a path.
+ */
+export function flowWorktreePath(branch: string): string {
+  return `${FLOW_WORKTREE_POOL}/${branch}`
+}
+
 export interface FlowBases {
   /** `develop`, when the checkout has it. */
   readonly develop: string | null
