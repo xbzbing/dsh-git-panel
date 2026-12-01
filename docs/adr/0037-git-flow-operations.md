@@ -1,6 +1,6 @@
 # ADR-0037：Git Flow 按分支名约定执行，写操作复用 run 端点
 
-- 状态：Accepted（2026-11-17；2026-11-18 修订：release 与 hotfix 一样先合入主分支、打标签，再合并回 `develop`；2026-11-19 修订：start 默认推送新分支，finish feature 可链式开始 release、默认推送该 release，finish 一律先弹步骤确认，开始与完成在途时显示加载遮罩；2026-11-20 补充产品、交互、技术文档和当前实现差异；2026-11-24 修订：删远端由「相等」改为「远端 tip 是本地 flow 分支祖先」的包含关系判定，merge / rebase 下 `-d` 因上游落后拒绝时经祖先证明补 `-D`，预检错误码拆为 `upstream-ahead`，`upstream-changed` 只留 lease 复检）
+- 状态：Accepted（2026-11-17；2026-11-18 修订：release 与 hotfix 一样先合入主分支、打标签，再合并回 `develop`；2026-11-19 修订：start 默认推送新分支，finish feature 可链式开始 release、默认推送该 release，finish 一律先弹步骤确认，开始与完成在途时显示加载遮罩；2026-11-20 补充产品、交互、技术文档和当前实现差异；2026-11-24 修订：删远端由「相等」改为「远端 tip 是本地 flow 分支祖先」的包含关系判定，merge / rebase 下 `-d` 因上游落后拒绝时经祖先证明补 `-D`，预检错误码拆为 `upstream-ahead`，`upstream-changed` 只留 lease 复检；2026-12-01 修订：start 可选在主检出的 `.agents/worktrees` 建 linked worktree（`capabilities.flowWorktree` 门控），finish 在第一次 checkout 之前证明要切换的分支没有被别的检出占用（`flow-checkout-conflict`））
 - 相关：`src/host/flow-ops.ts`、`src/host/types.ts`（`flow-*` action、`capabilities.flow`、`flow-partial`）、`src/host/index.ts`（run 端点分流）、`src/client/flow.ts`、`src/client/flow-dialogs.tsx`、`src/client/OverviewTab.tsx`、ADR-0005、ADR-0006、ADR-0007
 
 ## Context
@@ -54,9 +54,20 @@ finish 的本地前置条件在第一次写之前判定：flow / 分支前缀一
 
 目标设计要求 hotfix 与 release 的主线由 host 统一解析，并将结果提供给 client：`main` → `master` → remote default branch → 配置化主线。当前 host 与 client 对主线的回退规则保持一致，仍只读取 `refs/remotes/origin/HEAD`，自定义 remote 或自定义主线暂不在支持范围。
 
+### 6. start 可以把分支建在 `.agents/worktrees` 的 linked worktree（可选）
+
+start 此前只有 `git checkout -b` 一种落点，会把面板与会话所在的检出整个换掉。`flow-start` 现在可带 `worktree`：由 `capabilities.flowWorktree` 门控、client 默认不勾选——老 host 会把这个字段当不存在、反而切走当前检出，恰好是选项承诺的反面，所以不能只加字段。
+
+- **路径**：**主检出**（common git dir 的父目录，再用 `.git` 探针确认它确实是 checkout）下的 `.agents/worktrees/<分支名原样>`，与 dsh worktree 服务同一目录规则（`feature/foo` → `.agents/worktrees/feature/foo`，`enter_worktree` 按同名即可进入）。与 dsh 唯一的分歧是池锚定主检出而非当前 `--show-toplevel`：面板的仓库列表是仓库级的，从 linked worktree 发起时新兄弟检出也要平铺在同一池里。分支名按 `/` 切段拼接，段名为空 / `.` / `..` 即 `invalid-name`（其余非法字符已由 `isSafeBranchName` 拒绝），创建后 `realpath` 复核仍在池内，越界则移除并报 `invalid-path`；路径已存在不另造错误码，由 `git worktree add` 报带路径的原话。
+- **状态**：当前检出的 HEAD、index 与未提交改动完全不动；push 与首次创建 `develop` 的语义、失败回滚的触发时机都不变。
+- **池自忽略**：池缺失时写 `<pool>/.gitignore` = `*`（`wx`，缺失才写、绝不覆盖，与 dsh「只由创建者写」的保证等价），否则 `.agents/` 会作为未跟踪树进入变更页、还可能被误 discard；已存在但没有该文件的池保持原样。
+- **回滚**：worktree start 的 HEAD 从未移动，回滚即撤销本次创建——`worktree remove --force` → 按创建时捕获的 OID 复核后删分支 → 删本次创建的 `develop`。触发时机与既往一致（`worktree add` 失败、push 失败且 `ls-remote` 证明远端没有该分支），远端结果未知仍报 `flow-partial` 不回滚；`worktree add` 失败留下的目录只在本次请求前确认不存在时才删除。创建 / 删除后清空 ADR-0035 的认证缓存，新行第一次点击即可选中。
+- **finish 先证明再切换**：finish 的序列要依次切到 flow 分支、落点分支（release / hotfix 还有 `develop` 回合并，resume 的链式 release 也要检出），另一个检出占着其中之一时 git 只会在那一步才拒绝——release / hotfix 此时主分支已经移动，只能报 `flow-partial`。因此在第一次 checkout 之前读 `git worktree list`，对「本检出之外、目录仍存在、且持有需要切换的分支」的记录一次证明（按策略与是否 resume 精确取用），命中即 `flow-checkout-conflict`，message 形如 `develop (.agents/worktrees/develop-holder)`；git 读不到记录时不拦截，失败仍由 git 决定，且同样发生在任何 ref 移动之前。
+
 ## Consequences
 
 - 正面：Git Flow 的入口、菜单与对话框现在真的执行；成功后面板复用 `onAction` 的快照刷新，无需额外 RPC 或轮询。失败在写之前拒绝，冲突回滚到发起 checkout。
+- 正面：带 `worktree` 的 start 完全不打扰当前检出（HEAD、index、未提交改动都不动），新检出立刻进入仓库切换器，`enter_worktree` 按同一目录名即可进入；finish 的跨检出冲突从「中途失败 + `flow-partial`」变成「写入前点名占用者」的 `flow-checkout-conflict`，代价只是一次只读的 `git worktree list`。
 - 正面：`flow` 能力位让新旧 host / client 可以混跑：旧 host 不显示入口，新 host 对未知 action 不会收到请求。
 - 代价：finish 要求干净工作区（比 `branch-merge` 严格）。这是有意的：多步序列里只要出现未提交变更，回滚就无法精确到“发起时的样子”。
 - 代价：release / hotfix 的部分失败会留下“target 已前进、后续步骤未完成”的状态。host 现在支持验证 tag 和 develop 状态后续作 merge / squash finish，并在远端 push 结果未知时保留现场，但整个序列仍不是远端原子事务。
@@ -64,4 +75,5 @@ finish 的本地前置条件在第一次写之前判定：flow / 分支前缀一
 - release / hotfix 标签一律 annotated，消息为 `<flow> <tag>`（`release v1.2.0` / `hotfix v1.2.1`）。host 与 client 都要求非空安全 tag。需要自定义消息时仍可在终端操作，面板不提供。
 - 删远端不再隐含 fetch：按钮文案已改为“删除远端分支”，与实际命令一致；网络错误照旧分类为 `auth-failed` / `push-rejected`。
 - 该实现只覆盖 feature / hotfix / release；`bugfix/*` 与 `support/*` 仍是约定外的分支，菜单不提供入口。
+- 代价：worktree 池相对**主检出**而不是当前 `--show-toplevel` 解析（与 dsh 的唯一分歧，目录名规则两边一致）；已有池若缺自忽略 `.gitignore`，本功能不替用户补写；带 `worktree` 的 start 之后不会自动把面板切到新检出——自动切换只由会话检出跟随（ADR-0041）触发，手动选择优先的规则不因此改变。
 - 入口由插件设置 `flowEnabled` 控制（默认开启，`.volatile()`），快照以 `flowEnabled` 下发；关闭只是隐藏入口，`flow-*` 动作在 host 侧照常可用（设置页可重新开启，「什么是 Git Flow」弹窗提供带确认的关闭入口）。旧 host 不下发该字段时 client 视为开启，并仍要求 `capabilities.flow`。

@@ -108,6 +108,17 @@ A release branch is intended for release hardening and release-only fixes after 
 
 A hotfix starts from the production line and is merged into both the production line and `develop` when finished.
 
+### Start in a worktree
+
+The start form offers **Create in a worktree** (shown only when the host declares the capability, off by default):
+
+1. With it checked, the form shows that the branch will land in `.agents/worktrees/<branch name>`.
+2. The panel creates that directory and a linked worktree in the repository's primary checkout. The branch name is the directory name (`feature/payment` → `.agents/worktrees/feature/payment`), the same directory and naming rules dsh's own worktree pool uses.
+3. The current checkout keeps its branch and its uncommitted changes; the new checkout appears in the repository switcher at once, and the panel follows the session into it (`enter_worktree`) according to the follow setting.
+4. Publishing, the first-run `develop` creation and the failure rollback behave exactly as they do without the option.
+
+The pool directory gets a self-ignoring `.gitignore` (contents `*`) when it is first created, so `.agents/` never shows up in the changes list; an existing pool without that file is left as it is. If another checkout holds a branch a finish must switch to (the landing branch or `develop`), the finish refuses with `flow-checkout-conflict` before writing anything and names the checkout holding it.
+
 ## Integrate develop into a feature
 
 On a `feature/*` branch, open the `develop` row menu and choose **Integrate develop**. The panel merges develop into the current feature branch.
@@ -192,3 +203,4 @@ Turn them back on from the plugin settings page by enabling "Show Git Flow entri
 - The panel has no conflict-resolution editor.
 - Force push is not available.
 - The behavior follows branch-name conventions and does not automatically read `gitflow.*` configuration.
+- A start can create the branch as a linked worktree under the primary checkout's `.agents/worktrees` (see [ADR-0037](adr/0037-git-flow-operations.md)); a finish proves first that no other checkout holds a branch it must switch to and otherwise refuses with `flow-checkout-conflict`.
