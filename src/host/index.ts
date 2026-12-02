@@ -40,7 +40,8 @@ export type {
 export { REMOTE_METHODS } from './types.js'
 
 /** Schema descriptions for the four appearances. Typed as a full record so a
- * new `MarkerStyle` cannot ship without its detail-page wording. */
+ * new `MarkerStyle` cannot ship without its schema description (the detail-page
+ * wording lives in `docs/details/DETAIL.*.md`). */
 const MARKER_STYLE_LABELS: Readonly<Record<MarkerStyle, string>> = {
   off: '关闭（改为在 Git 标签旁显示状态圆点）',
   pill: '胶囊（带描边的圆角标记）',
