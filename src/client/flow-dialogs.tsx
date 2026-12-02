@@ -86,6 +86,10 @@ export interface FlowStartArgs {
    * selected checkout's). Named in the form and in the worktree hint, so the
    * destination is not a guess. Absent when the list could not name it. */
   readonly repoName?: string
+  /** The branch of the anchor's own checkout: the form reads
+   * `<repository>/<branch>`, so a session sitting in a linked worktree still
+   * says which repository and which checkout it starts from. */
+  readonly repoBranch?: string | null
   /** Selector prefix of the repository's primary checkout, used to spell the
    * worktree path (`''` = the cwd itself, an absolute path = a primary the list
    * named by path). Null/absent keeps the repository-relative wording. */
@@ -109,7 +113,7 @@ export function renderFlowStartModal(args: FlowStartArgs): JSX.Element | null {
   return h(FlowStartModal, args)
 }
 
-function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
+function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, repoBranch, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
   const [name, setName] = useState(initialName)
   const [base, setBase] = useState(defaultBase)
   // Publishing the new branch is the expected end of a start, so the option is
@@ -161,7 +165,10 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     body: [
       h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.start.heading', { kind: KIND_SLUG[flow] })),
       repoName !== undefined && repoName !== ''
-        ? h('div', { key: 'repo', className: 'gp-flow__repo' }, t('flow.start.repo', { repo: repoName }))
+        ? h('div', { key: 'repo', className: 'gp-flow__repo' },
+          repoBranch !== undefined && repoBranch !== null && repoBranch !== ''
+            ? t('flow.start.repoBranch', { repo: repoName, branch: repoBranch })
+            : t('flow.start.repo', { repo: repoName }))
         : null,
       h('div', { key: 'txt', className: 'gp-modal__confirmtext' }, intro),
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName, remoteBranches, t }),

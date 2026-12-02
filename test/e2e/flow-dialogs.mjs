@@ -645,8 +645,9 @@ await pickEntry(worktreePage, '开始 Feature')
 const startChecks = worktreePage.locator('.gp-modal--flow .gp-modal__check')
 assert.equal(await startChecks.count(), 2, 'a host that declares flowWorktree offers the worktree choice')
 assert.equal((await startChecks.nth(1).textContent()).trim(), '在 worktree 中创建')
-assert.equal((await worktreePage.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(), '将在仓库 demo 中创建。',
-  'the form names the repository the start runs in')
+assert.equal((await worktreePage.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
+  '将在仓库 demo/feature/login 中创建。',
+  'the form names the repository and the checkout the start is raised from')
 const worktreeHint = worktreePage.locator('.gp-modal--flow .gp-modal__hint')
 assert.equal(await worktreeHint.count(), 0, 'the directory hint appears only with the choice on')
 await startChecks.nth(1).locator('input').check()
@@ -674,6 +675,60 @@ assert.ok(
   'the panel lands on the checkout the start created instead of leaving the user on the old repository',
 )
 await worktreePage.close()
+
+// A session that has moved into a linked worktree: its own row is that
+// checkout, so the form must name the repository (the primary's directory), not
+// the checkout's directory, and print the branch beside it. The checkout the
+// start creates lives outside the cwd, which is an ordinary outward selector.
+const OUTWARD = '../../feature/test'
+const inWorktree = await openPanel(
+  { ...worktreeSnap, branch: 'feat/multirepo-worktree', root: 'flow-fixture' },
+  REMOTE_BRANCHES, ['v1.2.3'], LOCAL,
+  {
+    repos: [
+      {
+        path: '', root: 'flow-fixture', name: 'multirepo-worktree', kind: 'workspace', role: 'linked',
+        branch: 'feat/multirepo-worktree', primaryRoot: '/mock/dsh-git-panel',
+      },
+      {
+        path: OUTWARD, root: '/mock/dsh-git-panel/.agents/worktrees/feature/test', name: 'test',
+        kind: 'nested', role: 'linked', branch: 'feature/test', anchorPath: '', primaryRoot: '/mock/dsh-git-panel',
+      },
+    ],
+    createdCheckout: { selector: OUTWARD, root: '/mock/dsh-git-panel/.agents/worktrees/feature/test', branch: 'feature/test' },
+  },
+)
+await pickEntry(inWorktree, '开始 Feature')
+assert.equal((await inWorktree.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
+  '将在仓库 dsh-git-panel/feat/multirepo-worktree 中创建。',
+  'a session inside a worktree names the repository and the branch it sits on')
+const repoLine = await inWorktree.locator('.gp-modal--flow .gp-flow__repo').evaluate((el) => {
+  const style = getComputedStyle(el)
+  // The border and background colours come from theme variables the harness does
+  // not define; the monospace face and the box are what the page can pin here.
+  return { mono: /mono/i.test(style.fontFamily), radius: style.borderRadius, padding: style.paddingLeft }
+})
+assert.deepEqual(repoLine, { mono: true, radius: '6px', padding: '8px' },
+  'the identifier line is a set-off monospace block, not a plain grey sentence')
+const inWorktreeChecks = inWorktree.locator('.gp-modal--flow .gp-modal__check')
+await inWorktreeChecks.nth(1).locator('input').check()
+await inWorktree.locator('.gp-modal--flow .gp-flow__field input').fill('test')
+await flush(inWorktree)
+assert.match(
+  await inWorktree.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  /\/mock\/dsh-git-panel\/\.agents\/worktrees\/feature\/test/,
+  'the hint spells the pool from the repository primary, not from the worktree the session sits in',
+)
+const beforeOutward = await inWorktree.evaluate(() => window.__gpFixture.repoListQueries)
+await submit(inWorktree)
+await inWorktree.waitForFunction(() => document.querySelector('.gp-modal--flow') === null)
+await inWorktree.waitForFunction((before) => window.__gpFixture.repoListQueries > before, beforeOutward)
+await inWorktree.waitForFunction((selector) => window.__gpFixture.snapshotRepos.includes(selector), OUTWARD)
+assert.ok(
+  await inWorktree.evaluate((selector) => window.__gpFixture.snapshotRepos.includes(selector), OUTWARD),
+  'the panel lands on an outward checkout the list spelled with `..`',
+)
+await inWorktree.close()
 
 // Without the capability the option is not offered at all: an older host
 // would read the field as absent and switch this checkout instead.

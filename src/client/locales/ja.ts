@@ -29,6 +29,7 @@ export const ja: Record<GitKey, string> = {
   'flow.start.worktree': 'worktree に作成',
   'flow.start.worktreeHint': 'ブランチとチェックアウトは {path} に作成され、このチェックアウトは現在のブランチのままです。',
   'flow.start.repo': 'リポジトリ {repo} に作成します。',
+  'flow.start.repoBranch': 'リポジトリ {repo}/{branch} に作成します。',
   'flow.finish.title': '{kind} を完了',
   'flow.finish.heading': '{branch} を完了',
   'flow.finish.body': '現在の {kind} の完了方法を選択してください。{target} に統合されます。',

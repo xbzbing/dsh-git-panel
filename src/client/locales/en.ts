@@ -29,6 +29,7 @@ export const en: Record<GitKey, string> = {
   'flow.start.worktree': 'Create in a worktree',
   'flow.start.worktreeHint': 'The branch and its checkout are created at {path}; this checkout keeps its branch.',
   'flow.start.repo': 'Created in the repository {repo}.',
+  'flow.start.repoBranch': 'Created in the repository {repo}/{branch}.',
   'flow.finish.title': 'Finish {kind}',
   'flow.finish.heading': 'Finish {branch}',
   'flow.finish.body': 'Choose how to finish the current {kind}. It is integrated into {target}.',

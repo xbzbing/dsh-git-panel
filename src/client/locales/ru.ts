@@ -29,6 +29,7 @@ export const ru: Record<GitKey, string> = {
   'flow.start.worktree': 'Создать в worktree',
   'flow.start.worktreeHint': 'Ветка и её рабочее дерево создаются в {path}; это рабочее дерево сохраняет свою ветку.',
   'flow.start.repo': 'Создаётся в репозитории {repo}.',
+  'flow.start.repoBranch': 'Создаётся в репозитории {repo}/{branch}.',
   'flow.finish.title': 'Завершить {kind}',
   'flow.finish.heading': 'Завершить {branch}',
   'flow.finish.body': 'Выберите способ завершения текущего {kind}. Он будет интегрирован в {target}.',

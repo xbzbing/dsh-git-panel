@@ -28,6 +28,7 @@ export const zh = {
   'flow.start.worktree': '在 worktree 中创建',
   'flow.start.worktreeHint': '分支与检出会建在 {path}，当前检出保持原分支。',
   'flow.start.repo': '将在仓库 {repo} 中创建。',
+  'flow.start.repoBranch': '将在仓库 {repo}/{branch} 中创建。',
   'flow.finish.title': '完成 {kind}',
   'flow.finish.heading': '完成 {branch}',
   'flow.finish.body': '选择如何完成当前 {kind}。此操作会将它集成到 {target} 分支中。',

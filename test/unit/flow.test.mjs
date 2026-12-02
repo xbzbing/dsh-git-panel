@@ -369,12 +369,36 @@ test('a flow start names the repository its pool belongs to, and spells the path
     // sits elsewhere, so the prefix is that primary's path.
     { path: '', root: '/w/repo/.agents/worktrees/feature/y', name: 'feature/y', kind: 'workspace', role: 'linked', branch: 'feature/y', primaryRoot: '/w/repo' },
   ]
-  assert.deepEqual(flowRepoContext(rows, ''), { name: 'repo', poolBase: '' }, 'the cwd repository addresses the pool directly')
-  assert.deepEqual(flowRepoContext(rows, 'lib-a'), { name: 'dir-a', poolBase: 'lib-a' },
+  assert.deepEqual(flowRepoContext(rows, ''), { name: 'repo', branch: null, poolBase: '' },
+    'the cwd repository addresses the pool directly')
+  assert.deepEqual(flowRepoContext(rows, 'lib-a'), { name: 'dir-a', branch: null, poolBase: 'lib-a' },
     'a nested repository is named by its directory and reached by its selector')
   assert.deepEqual(flowRepoContext(rows, 'lib-a/.agents/worktrees/feature/x'),
-    { name: 'dir-a', poolBase: 'lib-a' }, 'a family row names its anchor, not its own branch')
-  assert.deepEqual(flowRepoContext(rows, '../projects/ext'), { name: 'API', poolBase: '../projects/ext' },
+    { name: 'dir-a', branch: 'feature/x', poolBase: 'lib-a' }, 'a family row names its anchor, not its own branch')
+  assert.deepEqual(flowRepoContext(rows, '../projects/ext'), { name: 'API', branch: null, poolBase: '../projects/ext' },
     'an external root is named by its workspace label and spelled by its selector')
   assert.equal(flowRepoContext(rows, 'nope'), null, 'a row the list does not carry says nothing')
+})
+
+test('a session inside a linked worktree names the repository, not its own directory', () => {
+  // The cwd's row is the checkout the session moved into: its own name is the
+  // directory git created (`multirepo-worktree`), which is the branch flattened,
+  // not the repository. The primary is what names the repository, and the row's
+  // branch is what the form prints beside it.
+  const linked = [{
+    path: '', root: '/w/dsh-git-panel/.agents/worktrees/feat/multirepo-worktree',
+    name: 'multirepo-worktree', kind: 'workspace', role: 'linked', branch: 'feat/multirepo-worktree',
+    primaryRoot: '/w/dsh-git-panel',
+  }]
+  assert.deepEqual(flowRepoContext(linked, ''), {
+    name: 'dsh-git-panel', branch: 'feat/multirepo-worktree', poolBase: '/w/dsh-git-panel',
+  })
+  // An older host reports no primary: the name degrades to the checkout's own
+  // directory rather than to a guessed parent, and the pool prefix stays absent.
+  const older = [{ ...linked[0], primaryRoot: undefined }]
+  assert.deepEqual(flowRepoContext(older, ''), { name: 'multirepo-worktree', branch: 'feat/multirepo-worktree', poolBase: null })
+  // A detached HEAD has no branch to print; the form then names the repository
+  // alone instead of leaving a dangling separator.
+  const detached = [{ ...linked[0], branch: null }]
+  assert.equal(flowRepoContext(detached, '')?.branch, null)
 })
