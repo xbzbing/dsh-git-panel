@@ -22,7 +22,7 @@
 - **步骤顺序**：状态检查 → 门禁（含缺正文早失败 + `npm pack` + `assert-pack.mjs`）→ 打 tag（在 main 的发布提交上）→ [正式版才] npm publish → 创建/更新 Release（`--notes-file`）。npm 是唯一不可逆的一步；tag 与 Release 都可事后修正，所以 npm 排在 tag 之后、稳定 Release 之前——版本条读的是 Release，只有 npm 就绪后才该出现提示。
 - **幂等可重跑**：npm 上已有该版本则跳过发布，远端已有 tag 则跳过打 tag，已有 Release 则**更新正文**而非失败。
 - **发布前校验三件事**：正式版的 `docs/releases/v<版本>.md` 必须存在（预发布用固定说明，见 ADR-0021）、门禁必须绿、版本号必须与 tag 名一致。**缺正文必须在打包前失败**。
-- **依赖审计在只读 gate 内阻断发布**：`npm ci` 后、测试和打包前执行全量 `npm audit --audit-level=moderate`，不省略 dev 依赖；它们既供应构建工具，也供应 client 懒加载 chunk。已知 Moderate 及以上告警使 gate 失败，不以 `continue-on-error` 或 shell 忽略退出码。凭据与 OIDC 权限仍只在后续 release job，审计不进入发布 job。代价是 registry 或 advisory 服务不可用时也停下发布，不能把「没审计到」当作通过。
+- **依赖审计在只读 gate 内阻断发布**：`npm ci` 后、测试和打包前执行全量 `npm audit --audit-level=moderate`，不省略 dev 依赖；它们既供应构建工具，也供应 client 懒加载 chunk。已知 Moderate 及以上告警使 gate 失败，不以 `continue-on-error` 或 shell 忽略退出码。发布凭据与 OIDC 权限仍只在后续 release job，审计不进入发布 job。代价是 registry 或 advisory 服务不可用时也停下发布，不能把「没审计到」当作通过。
 - **格式由测试守住**：`test/unit/release-notes.test.mjs` 断言模板含四段与对比链接、每个 `docs/releases/*.md` 都合规（缺段、缺链接、英文段位置不对即红）。
 - 发版仍由人发起：开 release PR，用 `npm version <v> --no-git-tag-version` 同步 manifest 与 lock（ADR-0017），合并即发布。
 
