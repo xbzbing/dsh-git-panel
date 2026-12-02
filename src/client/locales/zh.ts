@@ -27,6 +27,7 @@ export const zh = {
   'flow.start.pushDisabled': '仓库没有配置远端',
   'flow.start.worktree': '在 worktree 中创建',
   'flow.start.worktreeHint': '分支与检出会建在 {path}，当前检出保持原分支。',
+  'flow.start.worktreeHintUnknown': '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
   'flow.finish.title': '完成 {kind}',
   'flow.finish.body': '选择如何完成当前 {kind}。此操作会将它集成到 {target} 分支中。',
   'flow.finish.bodyMainline': '选择如何完成当前 {kind}。此操作会将它合并到 {target} 并打标签，然后合并回 {back}。',

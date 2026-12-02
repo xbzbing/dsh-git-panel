@@ -135,6 +135,13 @@ export interface FollowPlanInput {
    * as new intent here. */
   readonly pickRevision: number
   readonly repoListReady: boolean
+  /** Whether the list stopped short of what the host knows — a failed probe, an
+   * unanswered workspace folder, or the worktree row ceiling. A manual pick the
+   * rows do not mention survives it, because absence there is not evidence. */
+  readonly listIncomplete: boolean
+  /** Whether the probe itself failed. Only this rules out following a row that
+   * merely *covers* the session directory: a list cut at its row ceiling still
+   * names the checkouts it carries. */
   readonly repoProbeFailed: boolean
   readonly state: FollowPlanState
 }
@@ -207,7 +214,7 @@ export function planFollow(input: FollowPlanInput): FollowPlan {
   // the first run, and a host refusal releases it by clearing the selection.
   const manualWins = !state.force && freshPick &&
     (first || !changed || state.manual === input.repo) &&
-    (input.repoProbeFailed || input.repos.some((entry) => entry.path === input.repo && entry.disabled === undefined)) &&
+    (input.listIncomplete || input.repos.some((entry) => entry.path === input.repo && entry.disabled === undefined)) &&
     (target === undefined || target.path !== input.repo)
   state.force = false
   if (manualWins) {

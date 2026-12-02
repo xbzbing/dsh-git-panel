@@ -8,7 +8,9 @@
  *  - the **name** is the repository's, read off its primary checkout. The anchor
  *    row of a session sitting in a linked worktree *is* that worktree, so its own
  *    name is the checkout's directory (`multirepo-worktree`) and not the
- *    repository it belongs to (`dsh-git-panel`).
+ *    repository it belongs to (`dsh-git-panel`) — when the list does not say
+ *    where the primary is, the answer is "cannot say" (`null`) rather than that
+ *    directory.
  *  - the **path prefix** is what a reader must put in front of
  *    `.agents/worktrees/<branch>` to get a selector that resolves. When the
  *    anchor's row *is* its repository's primary checkout that selector addresses
@@ -59,6 +61,14 @@ export function flowRepoContext(
   // primary. A main anchor is already named after its repository, and keeping
   // those rows' name avoids renaming a repository after a directory the list
   // reported differently.
+  // A linked checkout's directory is its branch flattened, not a repository
+  // name, and without the primary there is no way to tell one from the other for
+  // an anchor this list cannot vouch for. Naming it anyway is how the dialog
+  // promised "multirepo-worktree" as a repository (see the header). The cwd's own
+  // row is the exception: it is the session's repository by construction, and its
+  // name is that repository's directory whichever checkout it sits on.
+  const provable = anchor.primaryRoot !== undefined || (anchor.kind === 'workspace' && anchor.role !== 'linked')
+  if (!provable) return null
   const primaryName = anchor.primaryRoot !== undefined && anchor.primaryRoot !== anchor.root
     ? baseName(anchor.primaryRoot)
     : ''

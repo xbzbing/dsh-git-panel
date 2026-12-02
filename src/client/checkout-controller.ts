@@ -234,6 +234,7 @@ export class CheckoutController {
           followSession: this.follow, followSessionKnown: this.known,
           hasRepoPick: hasRepoPick(this.sessionId), pickRevision: repoPickRevision(this.sessionId),
           repoListReady: this.active && this.snapshot.ready && !this.reading,
+          listIncomplete: repoListIncomplete(this.snapshot.list),
           repoProbeFailed: repoProbeFailed(this.snapshot.list), state: this.state,
         })
         this.state = plan.state

@@ -20,7 +20,7 @@ import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, publishShownSub
 import { OverviewTab } from './OverviewTab.js'
 import { ChangesTab } from './ChangesTab.js'
 import { FilesTab } from './FilesTab.js'
-import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch, repoProbeFailed as listProbeFailed } from './repo-list.js'
+import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch, repoListIncomplete, repoProbeFailed as listProbeFailed } from './repo-list.js'
 import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
@@ -427,12 +427,17 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // returns the session to the config default — otherwise the address and its
   // dropdown would vanish with the root while the tree stayed on the old one.
   const pinnedRoot = sessionId === undefined ? undefined : pinnedFilesRoot(sessionId)
+  // "There may be more rows" is the question here, not "did the probe fail": a
+  // list cut at the worktree row ceiling still names the checkouts it carries,
+  // so a pin it does not mention is not proof the directory is gone. The gate is
+  // the same one `checkout-controller` uses for the repository pick (ADR-0038).
+  const listIncomplete = repoListIncomplete(checkoutList)
   useEffect(() => {
-    if (!listAuthoritative || repoProbeFailed || sessionId === undefined || pinnedRoot === undefined) return
+    if (!listAuthoritative || listIncomplete || sessionId === undefined || pinnedRoot === undefined) return
     const verdict = listVerdict(repos, pinnedRoot)
     if (verdict === 'keep') return
     clearFilesRootPin(sessionId, { forget: verdict === 'forget' })
-  }, [listAuthoritative, repoProbeFailed, repos, pinnedRoot, sessionId])
+  }, [listAuthoritative, listIncomplete, repos, pinnedRoot, sessionId])
 
   const onAction = async (action: GitAction): Promise<ActionReply> => {
     if (!hasSession(sessionId)) return { ok: false, error: t('error.noCwd') }

@@ -28,6 +28,7 @@ export const de: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'Kein Remote konfiguriert',
   'flow.start.worktree': 'In einem Worktree erstellen',
   'flow.start.worktreeHint': 'Branch und Checkout werden unter {path} erstellt; dieses Checkout behält seinen Branch.',
+  'flow.start.worktreeHintUnknown': 'Branch und Checkout entstehen im Haupt-Checkout dieses Repositorys unter .agents/worktrees; das genaue Verzeichnis bestimmt der Host.',
   'flow.finish.title': '{kind} abschließen',
   'flow.finish.body': 'Wähle, wie die aktuelle {kind} abgeschlossen wird. Sie wird in {target} integriert.',
   'flow.finish.bodyMainline': 'Wähle, wie die aktuelle {kind} abgeschlossen wird. Sie wird in {target} gemergt, getaggt und dann nach {back} zurückgemergt.',

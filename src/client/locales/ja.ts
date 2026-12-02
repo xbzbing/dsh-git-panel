@@ -28,6 +28,7 @@ export const ja: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'リモートが設定されていません',
   'flow.start.worktree': 'worktree に作成',
   'flow.start.worktreeHint': 'ブランチとチェックアウトは {path} に作成され、このチェックアウトは現在のブランチのままです。',
+  'flow.start.worktreeHintUnknown': 'ブランチとチェックアウトはそのリポジトリの主チェックアウトの .agents/worktrees に作成されます。正確なディレクトリはホストが決めます。',
   'flow.finish.title': '{kind} を完了',
   'flow.finish.body': '現在の {kind} の完了方法を選択してください。{target} に統合されます。',
   'flow.finish.bodyMainline': '現在の {kind} の完了方法を選択してください。{target} にマージしてタグを付け、その後 {back} にマージし戻します。',
