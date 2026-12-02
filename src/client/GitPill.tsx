@@ -238,9 +238,9 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
     // (the Git tab still opens straight into the file browser). Other errors
     // (invalid-repo, timeout, cancelled) → a dim label. It follows the chosen
     // appearance but is a span, not a button, so it never pretends to be
-    // clickable. Those failures do not carry `showInputPill`, so the label
-    // shows even when the marker is switched off — the behaviour it had before
-    // the appearance setting existed.
+    // clickable. Those failures carry `markerStyle` but not the legacy boolean,
+    // so the label also shows in `off` — the behaviour it had before the
+    // appearance setting existed, kept on purpose (ADR-0044 Consequences).
     if (view.error.code === 'not-a-git-repo' || view.error.code === 'git-unavailable') return null
     const degradedText = isTextMarker(appearance) ? ' gp-pill--text' : ''
     return h('span', {

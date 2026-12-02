@@ -43,7 +43,9 @@ export const CSS = `
  * the right-click menu are untouched. The padding is what draws the hover chip
  * (a 24px box around the 16px line), so hovering never changes the layout. */
 .gp-pill--text{height:auto;padding:4px 8px;border:0;border-radius:8px;background:none}
-.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}
+/* Only the interactive marker hovers; the degraded failure label is a span and
+   must not look clickable even when it borrows the text appearance. */
+button.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-pill__ic{display:inline-flex;flex:none;align-items:center}
 .gp-pill__ic svg{display:block}
 .gp-pill--color .gp-pill__ic{color:var(--dsw-alias-state-business-primary,#5ac8fa)}

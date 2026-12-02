@@ -234,6 +234,16 @@ try {
   assert.equal(out.plainCompactRadius, '8px', 'the collapsed plain marker keeps the chip rounding')
   assert.equal(out.offHidden, true, 'off renders no marker')
 
+  // The hover chip belongs to the interactive button only: the degraded failure
+  // label borrows the text appearance but is a span, so it must not paint it.
+  await page.hover('.gp-pill--color')
+  const hoverState = await page.evaluate(() => {
+    const el = document.querySelector('.gp-pill--color')
+    return { hovered: el.matches(':hover'), background: getComputedStyle(el).backgroundColor }
+  })
+  assert.equal(hoverState.hovered, true, 'the text marker receives hover')
+  assert.notEqual(hoverState.background, 'rgba(0, 0, 0, 0)', 'the text marker still paints its hover chip')
+
   console.log('marker-style: all assertions passed')
 } finally {
   await browser.close()
