@@ -39,6 +39,16 @@ test('host bundle exports the plugin object + GitPanelService', () => {
   assert.equal(typeof host.compareVersions, 'function')
 })
 
+test('hideComposer is declared volatile with an off default', () => {
+  // The settings mirror projects only volatile fields, and the client reads
+  // this one from the mirror: dropping `.volatile()` (or renaming the key)
+  // would hide the switch and the marker with every other test still green.
+  const field = host.default.Config.dict.hideComposer
+  assert.ok(field !== undefined, 'the config schema declares hideComposer')
+  assert.equal(field.meta.volatile, true, 'the settings host only projects volatile fields')
+  assert.equal(field.meta.default, false, 'the switch is off unless the profile opts in')
+})
+
 // The host publishes its endpoints through typert's SRC reflection: the Gateway
 // reads each method's parameter list out of its source text, so the parameter
 // NAMES are the wire argument keys and a signature it cannot derive is refused
@@ -127,7 +137,13 @@ function loadClient() {
   let handoff = null
   const sandbox = {
     window: { __ModuleLoader__: { load: (h) => { handoff = h } } },
-    document: { querySelector: () => null, createElement: () => ({ dataset: {}, appendChild() {} }), head: { appendChild() {} } },
+    document: {
+      querySelector: () => null,
+      createElement: () => ({ dataset: {}, appendChild() {} }),
+      head: { appendChild() {} },
+      // The client marks <html> for the Git tab's composer switch.
+      documentElement: { setAttribute: () => {}, removeAttribute: () => {} },
+    },
     require: sandboxRequire(),
     Object, Symbol, console, Array, JSON, Date, Set, Map,
   }

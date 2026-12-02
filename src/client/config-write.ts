@@ -6,7 +6,9 @@
 import { resyncAll } from './registry.js'
 import type { ConfigFormsFace, SettingsNamespaceView } from './rpc.js'
 
-/** Volatile fields the settings schema exposes (host `GitPanelService.Config`). */
+/** Volatile fields the panel writes outside the detail-page form (font stepper,
+ * flow toggle, workspace switch); the form itself writes everything the host
+ * declares, so this is an allow-list for this module, not the schema's set. */
 export type VolatileField =
   | 'markerStyle'
   | 'flowEnabled'

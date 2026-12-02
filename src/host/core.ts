@@ -59,6 +59,10 @@ export interface GitPanelConfig {
   readonly flowEnabled: boolean
   /** Where the panel is mounted: the view tab, the right sidebar, or both. */
   readonly placement: GitPanelPlacement
+  /** Hide the platform composer while the conversation Git tab is open
+   * (issue #171). Client presentation only: the client reads it from the
+   * settings mirror, so it never rides a session snapshot. */
+  readonly hideComposer: boolean
   /** Default diff layout the views open with (user can switch per-diff). */
   readonly defaultDiffView: DiffViewMode
   /** Changes-list presentation: flat rows or a directory tree. */
@@ -105,6 +109,7 @@ export const DEFAULT_CONFIG: GitPanelConfig = {
   markerStyle: 'pill',
   flowEnabled: true,
   placement: 'all',
+  hideComposer: false,
   defaultDiffView: 'unified',
   changesView: 'flat',
   graphStyle: 'parallel',
@@ -174,6 +179,7 @@ export function normalizeConfig(raw: unknown): GitPanelConfig {
       : readMarkerStyle(chosenStyle, 'pill'),
     flowEnabled: readBool(c.flowEnabled, DEFAULT_CONFIG.flowEnabled),
     placement: readPlacement(c.placement, DEFAULT_CONFIG.placement),
+    hideComposer: readBool(c.hideComposer, DEFAULT_CONFIG.hideComposer),
     defaultDiffView: readDiffView(c.defaultDiffView, DEFAULT_CONFIG.defaultDiffView),
     changesView: readChangesView(c.changesView, DEFAULT_CONFIG.changesView),
     graphStyle: readGraphStyle(c.graphStyle, DEFAULT_CONFIG.graphStyle),

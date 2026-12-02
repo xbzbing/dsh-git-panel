@@ -193,4 +193,20 @@ export const CSS = `
 @media (prefers-reduced-motion:reduce){
   .gp-sheet,.gp-sheet-backdrop,.gp-modal,.gp-modal-backdrop,.gp-zl-mask,.gp-files__html-mask,.gp-files__fs-backdrop,.gp-files__preview--full,.gp-diff--card,.gp-diff-backdrop{animation:none;transition:none}
 }
+
+/* The Git view tab may hide the platform composer (config hideComposer).
+ * The marker on <html> comes from composer-hide.ts; the panel must be mounted
+ * on the conversation surface (the sidebar's panel sits outside this
+ * scrollport) and only the scrollport's direct seat counts, never a composer
+ * nested in a card. Blocking composers keep the seat: approval, user question
+ * and plan review are the only way to answer a waiting agent.
+ *
+ * The space itself comes from the platform: hiding the seat makes its
+ * ResizeObserver publish --dsh-composer-height:0, which collapses .gp-body's
+ * bottom reserve in base.ts (the panel is height:100% either way). The
+ * composer-overlay contract already hides the width handles; do not restore
+ * them. ChatView measures the seat's top edge, so this must stay scoped to a
+ * mounted panel and never become a global display:none. An engine without
+ * :has() drops the rule and the switch silently does nothing. */
+html[data-gp-hide-composer] [data-conversation-scroll]:has([data-gp-host="conversation"]) > [data-composer-seat]:not(:has([data-approval-key],[data-plan-review-key],[data-question-key])){display:none}
 `

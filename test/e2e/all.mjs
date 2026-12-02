@@ -90,6 +90,10 @@ const RUNNERS = [
   // The plugin detail page's config form: section / field hierarchy and the
   // collapse contract.
   'config-sections',
+  // The Git tab's composer switch (issue #171): the settings-mirror
+  // marker, the hidden seat on a conversation mount, the blocking-composer
+  // guards, the live form write and the sidebar mount that must not hide it.
+  'composer-hide',
   // The tab bar's repository switcher: a workspace with nested checkouts must
   // route every request through the picked one (issue #83).
   'repo-switcher',

@@ -25,6 +25,7 @@ import { PillConfig } from './PillConfig.js'
 import { registerSidebarTab, sidebarRegistry } from './sidebar.js'
 import { mountGitMenus } from './menu-register.js'
 import { disposeMenuOwners } from './menu-owners.js'
+import { applyHideComposerFlag, readHideComposerFromConfig, resyncHideComposerFlag, watchHideComposer } from './composer-hide.js'
 import { mountState } from './placement.js'
 import { setChosenPlacement, setSidebarAvailable, effectivePlacement } from './placement-state.js'
 import { readPlacementFromConfig, watchPlacement } from './placement-config.js'
@@ -52,6 +53,15 @@ function apply(ctx: ClientCtx): void {
   // captured target names the panel instance that raised the gesture, and the
   // owner registry (menu-owners.ts) resolves back to it.
   mountGitMenus(ctx)
+
+  // The Git tab's composer switch: a marker on <html> that the
+  // stylesheet reads, set from the settings mirror before any panel exists and
+  // kept live when the profile is edited from the plugin detail page or
+  // another window. The marker is cleared with the plugin so a teardown does
+  // not leave a stale flag behind.
+  const doc = typeof document === 'undefined' ? undefined : document
+  applyHideComposerFlag(doc, readHideComposerFromConfig(ctx))
+  const stopWatchingComposer = watchHideComposer(ctx, (hidden) => { applyHideComposerFlag(doc, hidden) })
 
   ctx.effect(() => ctx.locale.register(NS, DICTIONARIES) ?? undefined, 'dsh-git-panel: dictionaries')
   const t = ctx.locale.bind(NS) as (key: GitKey, params?: Record<string, string | number>) => string
@@ -164,10 +174,18 @@ function apply(ctx: ClientCtx): void {
 
   // Refresh all controllers on connection reset; dispose slots + controllers on teardown.
   ctx.effect(() => {
-    const off = ctx.on('connection/reset', () => resyncAll())
+    const off = ctx.on('connection/reset', () => {
+      resyncAll()
+      // A reset can hand back a mirror whose value did not change, so the
+      // watcher stays quiet; re-assert the marker from what the mirror now says
+      // (and leave it alone when the mirror has no answer yet).
+      resyncHideComposerFlag(ctx, doc)
+    })
     return () => {
       if (typeof off === 'function') off()
       stopWatching()
+      stopWatchingComposer()
+      applyHideComposerFlag(doc, false)
       unmountTab()
       unmountSidebar()
       for (const d of disposers.splice(0)) { try { d() } catch { /* ignore */ } }

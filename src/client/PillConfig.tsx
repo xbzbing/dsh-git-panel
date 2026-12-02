@@ -11,6 +11,7 @@ import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, JSX } from 'react'
 import { Menu, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
 import { findNamespace, namespaceDeclares, resyncAfterWrite } from './config-write.js'
+import { HIDE_COMPOSER_FIELD, hideComposerFromValue } from './composer-hide.js'
 import { SuggestPromptConfig } from './SuggestPromptConfig.js'
 import { ChevronIcon, RepoIcon, ScreenIcon, SlidersIcon, SparkleIcon } from './icons.js'
 import { normalizePlacement } from './placement.js'
@@ -91,6 +92,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const [pendingMarker, setPendingMarker] = useState<MarkerStyle | null>(null)
   const [pendingLegacy, setPendingLegacy] = useState<boolean | null>(null)
   const [pendingPlacement, setPendingPlacement] = useState<GitPanelPlacement | null>(null)
+  const [pendingComposer, setPendingComposer] = useState<boolean | null>(null)
   const [pendingView, setPendingView] = useState<DiffView | null>(null)
   const [pendingChangesView, setPendingChangesView] = useState<ChangesViewMode | null>(null)
   const [pendingGraph, setPendingGraph] = useState<GraphStyle | null>(null)
@@ -172,6 +174,9 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const nsSchema = view?.namespaces.find((row) => row.ns === ns)?.schema
   const canPickAppearance = nsSchema !== undefined && namespaceDeclares(nsSchema, 'markerStyle')
   const canToggleLegacy = nsSchema !== undefined && namespaceDeclares(nsSchema, 'showInputPill')
+  // A host from before issue #171 declares no `hideComposer`: the row stays
+  // hidden rather than writing a field that host cannot store.
+  const canHideComposer = nsSchema !== undefined && namespaceDeclares(nsSchema, 'hideComposer')
   // The appearance may be absent on a host from before #165: then the old
   // boolean decides, so an "off" profile keeps reading as off. It is also
   // absent on a *migrated* profile — the host derives off from the legacy
@@ -185,6 +190,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // host, and the hint below says so instead of offering a dead option.
   const legacyShown = pendingLegacy ?? (snap?.value?.showInputPill !== false)
   const placement: GitPanelPlacement = pendingPlacement ?? normalizePlacement(snap?.value?.placement)
+  const hideComposer = pendingComposer ?? hideComposerFromValue(snap?.value?.[HIDE_COMPOSER_FIELD])
   const diffView: DiffView = pendingView ?? (snap?.value?.defaultDiffView === 'split' ? 'split' : 'unified')
   const changesView: ChangesViewMode = pendingChangesView ?? (snap?.value?.changesView === 'tree' ? 'tree' : 'flat')
   const graphStyle: GraphStyle = pendingGraph ?? (snap?.value?.graphStyle === 'compact' ? 'compact' : 'parallel')
@@ -312,6 +318,11 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     if (next === placement) return Promise.resolve()
     setPendingPlacement(next)
     return commitField('placement', next, () => setPendingPlacement(null))
+  }
+
+  const toggleHideComposer = (next: boolean): Promise<void> => {
+    setPendingComposer(next)
+    return commitField('hideComposer', next, () => setPendingComposer(null))
   }
 
   const setView = (next: DiffView): Promise<void> => {
@@ -671,6 +682,22 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
           (v) => t(v === 'all' ? 'cfg.placementAll' : v === 'tab' ? 'cfg.placementTab' : 'cfg.placementSidebar'), busy || snap?.writable === false)),
       h('p', { key: 'placehint', className: 'gp-cfg__hint' }, t('cfg.placementHint')),
     ]),
+    // Composer visibility belongs next to the mount choice: both set how the
+    // conversation tab hosts the panel. Absent on hosts that predate #171.
+    canHideComposer
+      ? field('composer', [
+        h('h3', { key: 'composertitle', className: 'gp-cfg__title' }, t('cfg.composerTitle')),
+        h('label', { key: 'composerrow', className: 'gp-cfg__row' }, [
+          h('input', {
+            key: 'switch', type: 'checkbox', role: 'switch', className: 'gp-cfg__switch',
+            checked: hideComposer, disabled: busy || snap?.writable === false,
+            onChange: (e: ChangeEvent<HTMLInputElement>) => { void toggleHideComposer(e.currentTarget.checked) },
+          }),
+          h('span', { key: 'text', className: 'gp-cfg__text' }, t('cfg.composerToggle')),
+        ]),
+        h('p', { key: 'composerhint', className: 'gp-cfg__hint' }, t('cfg.composerHint')),
+      ])
+      : null,
     field('pill', [
       h('h3', { key: 'title', className: 'gp-cfg__title' }, t('cfg.title')),
       // A host from before #165 has no `markerStyle` field: writing it would be
