@@ -46,7 +46,7 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 
 Git Flow 入口位于 Git 总览的分支列表，支持 Feature、Release、Hotfix 的开始、整合和完成；入口默认开启，可在「什么是 Git Flow」弹窗里关闭，并在插件设置中重新开启。它按 `develop`、`main` / `master` 以及 `feature/*`、`release/*`、`hotfix/*` 约定工作。完成操作会预览目标 branch、集成方式、tag、push 和删除步骤，并在写入前要求确认。
 
-开始对话框还提供「在 worktree 中创建」（仅当宿主声明 `capabilities.flowWorktree` 时显示，默认不勾选）：分支与检出会建在主检出的 `.agents/worktrees/<分支名>`，目录名规则与 dsh 的 worktree 池一致，当前检出保持原分支和未提交改动；勾选后表单会显示确切目录。多仓库会话（工作区目录不是仓库，或 `.code-workspace` 枢纽）里，落点锚定的是**当前选中的那个仓库**：对话框首行写明「将基于 `仓库` 的 `根基分支` 进行 Feature/Hotfix 开发」（仓库名取主检出目录名，不取当前检出的目录名；分支即当前选中的「根基」，两个标识各自用行内代码样式高亮），勾选 worktree 时再显示 `X/.agents/worktrees/<分支名>`，创建成功后面板重取仓库列表并直接切到新检出，标签页记录随之更新。finish 在第一次切换之前会证明落点分支与 `develop` 没有被别的检出占用，否则以 `flow-checkout-conflict` 在写入前拒绝并指出占用的检出。见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
+开始对话框还提供「在 worktree 中创建」（仅当宿主声明 `capabilities.flowWorktree` 时显示，默认不勾选）：分支与检出会建在主检出的 `.agents/worktrees/<分支名>`，目录名规则与 dsh 的 worktree 池一致，当前检出保持原分支和未提交改动；勾选后表单会显示确切目录；宿主还不能确定那个目录时（首次往该仓库创建、且主检出本身也拿不到）改为一句话说明落点规则，而不是给一条指错地方的路径。多仓库会话（工作区目录不是仓库，或 `.code-workspace` 枢纽）里，落点锚定的是**当前选中的那个仓库**：对话框首行写明「将基于 `仓库` 的 `根基分支` 进行 Feature/Hotfix 开发」（仓库名取主检出目录名，不取当前检出的目录名；分支即当前选中的「根基」，两个标识各自用行内代码样式高亮），勾选 worktree 时再显示 `X/.agents/worktrees/<分支名>`，创建成功后面板重取仓库列表并直接切到新检出，标签页记录随之更新。finish 在第一次切换之前会证明落点分支与 `develop` 没有被别的检出占用，否则以 `flow-checkout-conflict` 在写入前拒绝并指出占用的检出。见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
 Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面截图和从 Feature 到 Release / Hotfix 的完整案例。finish push 会包含 release / hotfix 的新 tag 和本次移动的长期 branch。多步操作失败可能返回 `flow-partial`，请先刷新并检查 branch、tag 和 remote，再按当前状态重试。release / hotfix 的 merge、tag 和 develop 回合并已完成时，host 可以识别状态并继续后续步骤。完整操作说明见 [Git Flow 使用帮助](docs/git-flow-user-guide.zh.md)，安全约束与实现边界见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
@@ -75,7 +75,7 @@ Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面
 面板以 DSH 进程的权限运行，安装前值得知道这些边界：
 
 - **Git 命令**：经宿主的 `subprocess` 服务以 argv 数组执行，不拼接 shell 字符串，工作目录锁定在仓库根，带超时与输出上限。不使用强制推送或重置；删除本地分支默认走安全删除（`-d`），只在确认框中再次勾选后才用 `-D`（squash 场景），或 Git Flow 完成时 `-d` 因上游落后拒绝、宿主先证明分支 tip 已在 HEAD 祖先链上再补 `-D`；删除远端分支必须勾选确认。合并与拣选只走 git 默认行为，冲突时自动中止并恢复到操作前状态。除「设置上游」、你确认的「发布」（`git push -u`）和从远端分支创建本地分支（`--track`）写入 tracking 配置外，不改动 git 配置。
-- **文件访问**：只读工作区内的文件（差异、文件浏览、AI 生成的输入），路径经校验并做 realpath 包含检查——软链指向仓库外一律拒绝，`.git` 不可浏览。走出工作区只有两种方式，都按 realpath 精确比对：会话自己仓库的 worktree 可以在任意位置直接切换，但要求该目录的 `.git` 回指本仓库的 `worktrees/` 记录（记录本身可被复制或手写，单凭 `git worktree list` 不算证据）；`.code-workspace` 列出的仓库则要先把 `codeWorkspace` 打开（默认关闭）。两类根都要先经 `git rev-parse --show-toplevel` 确认才成为切换器的一行，选中后文件浏览与编辑跟随到那个根，规则不变。
+- **文件访问**：只读工作区内的文件（差异、文件浏览、AI 生成的输入），路径经校验并做 realpath 包含检查——软链指向仓库外一律拒绝，`.git` 不可浏览。走出工作区只有三种方式，都按 realpath 精确比对：会话自己仓库的 worktree 可以在任意位置直接切换，但要求该目录的 `.git` 回指本仓库的 `worktrees/` 记录（记录本身可被复制或手写，单凭 `git worktree list` 不算证据）；`.code-workspace` 列出的仓库要先把 `codeWorkspace` 打开（默认关闭）；这些被认证的仓库**自己的 worktree family**（同一仓库的其它检出，位置可以在工作区之外）也经同一条规则放行——它不新增授权，家族里的每个目录仍要证明自己属于那个已被认证的仓库，且当设置关闭或文件不再列出该仓库时，整族一起消失。每个根都要先经 `git rev-parse --show-toplevel` 确认才成为切换器的一行，选中后文件浏览与编辑跟随到那个根，规则不变。
 - **写盘只有两处**：「放弃未跟踪条目」按确认删除工作区文件，条目本身是 Git 仓库时整批拒绝；文件浏览里编辑已有文件，限白名单后缀、单个不超过 2 MiB 且为 UTF-8，保存前比对版本、经临时文件原子替换，`.env` 等含密钥的变体也可编辑，可在配置里关闭。
 - **网络**：插件自身只发一个请求——`GET https://api.github.com/repos/<owner>/<repo>/releases/latest`，用于版本条上的「有新版本」提示（5 秒超时、进程内缓存）。`fetch` / `pull` / `push` / `publish` / `push --delete` 只在你点击后经 git 联网；「设置上游」不联网。凭据始终由 git 处理，插件不读取、不存储、不返回任何令牌。
 - **外部服务**：只有「AI 生成提交信息」会把 diff 和自定义规范发送给你在 DSH 中配置的模型供应商；查看提示词不调用模型，模型调用由宿主完成，插件不持有凭据。
