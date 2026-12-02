@@ -46,6 +46,12 @@ export interface ScannedRepo {
   readonly name: string
 }
 
+/** Missing path components prove absence; permission and I/O errors do not. */
+export function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 /** Windows path comparison is case-insensitive; POSIX is not. */
 export function samePath(a: string, b: string): boolean {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b

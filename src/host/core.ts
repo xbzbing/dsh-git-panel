@@ -8,7 +8,7 @@ import { commitFromFields, parseStatus, sumNumstat } from './parser.js'
 import { parseRemote } from './remote.js'
 import { snapshotFingerprint } from './snapshot-fingerprint.js'
 import { isSafeBranchName, isSafePath, isSafeRemoteName } from './validate.js'
-import { isOutwardSelector, isWithin, repoDirCertified, repoDirExternal, repoDirFor, scanRepos, samePath } from './repos.js'
+import { isMissingPathError, isOutwardSelector, isWithin, repoDirCertified, repoDirExternal, repoDirFor, scanRepos, samePath } from './repos.js'
 import { listWorkspaceFiles, scanCodeWorkspace } from './code-workspace.js'
 import type { CodeWorkspaceCacheEntry, CodeWorkspaceScan } from './code-workspace.js'
 import { checkoutGitDir, isOwnCheckout, parseWorktreePorcelain, worktreeCheckouts } from './worktrees.js'
@@ -522,13 +522,11 @@ export async function resolveBrowseRoot(
   return { ok: false, error: mapWorkspaceFailure(ws.failure) }
 }
 
-/** Run `git rev-parse --show-toplevel` in `dir` and return its realpath, or
- * null when git cannot answer. Used to confirm that a `.code-workspace` folder
- * really is a work-tree top. */
-async function gitToplevel(deps: SnapshotDeps, dir: string): Promise<string | null> {
+/** Preserve git's three outcomes through workspace-folder certification. */
+async function gitToplevel(deps: SnapshotDeps, dir: string): Promise<string | false | null> {
   const probe = await probeToplevel(deps, dir)
-  if (probe === null || probe === false) return null
-  return await deps.fs.realpath(probe).catch(() => probe)
+  if (probe === null || probe === false) return probe
+  return await deps.fs.realpath(probe).catch(() => null)
 }
 
 /** `git rev-parse --show-toplevel` in `dir`: the raw top, false when git
@@ -554,6 +552,7 @@ export async function sessionExternalRoots(
     cwd,
     codeWorkspace,
     deps.codeWorkspaceCache,
+    deps.signal,
   )
 }
 
@@ -598,8 +597,10 @@ async function refusalKind(
   certifiedAnswered: boolean,
 ): Promise<'definitive' | 'unverified'> {
   const origin = await deps.fs.realpath(cwd).catch(() => cwd)
-  const target = await deps.fs.realpath(resolve(origin, rel)).catch(() => null)
-  if (target === null || isWithin(origin, target)) return 'definitive'
+  const target = await deps.fs.realpath(resolve(origin, rel)).catch((error: unknown) => isMissingPathError(error) ? false as const : null)
+  deps.signal?.throwIfAborted()
+  if (target === null) return 'unverified'
+  if (target === false || isWithin(origin, target)) return 'definitive'
   if (allowListUnknown && isOutwardSelector(rel)) return 'unverified'
   if (certifiedAnswered) return 'definitive'
   return (await cwdHasRepository(deps, cwd)) === false ? 'definitive' : 'unverified'
@@ -684,10 +685,11 @@ export async function resolveWorkspace(
       const admitted = await repoDirExternal(deps.fs, cwd, rel, external.roots.map((root) => root.root))
       // The allow-list the workspace file would build is unavailable when the
       // setting names a file that is missing, unreadable (or still being
-      // written), or when several candidates leave the choice open. A folder
-      // that file certifies may still exist, so a refusal then is not evidence
+      // written), when several candidates leave the choice open, or a folder
+      // probe could not answer. A folder that file certifies may still exist,
+      // so a refusal then is not evidence
       // that the selector is gone - only that this door could not answer.
-      const allowListUnknown = external.state === 'missing' || external.state === 'invalid' || external.state === 'ambiguous'
+      const allowListUnknown = external.partial === true || external.state === 'missing' || external.state === 'invalid' || external.state === 'ambiguous'
       if (admitted.ok) start = admitted.dir
       else {
         const checkouts = await certifiedCheckouts(deps, cwd)
@@ -1031,6 +1033,7 @@ export async function listSessionRepos(
         // added as `kind: 'external'`, so "no external row" does not mean "the
         // file yielded nothing" (ADR-0035).
         ...(external.state === 'applied' ? { roots: external.roots.length } : {}),
+        ...(external.partial === true ? { partial: true } : {}),
       }
     }
   } else {
