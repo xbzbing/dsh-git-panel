@@ -112,7 +112,7 @@ A hotfix starts from the production line and is merged into both the production 
 
 The start form offers **Create in a worktree** (shown only when the host declares the capability, off by default):
 
-1. With it checked, the form shows that the branch will land in `.agents/worktrees/<branch name>` — and, in a session that can reach several repositories, which repository it belongs to. The form's header always names the repository and the current checkout branch (`<repository>/<branch>`), so a session sitting in a linked worktree does not mistake the checkout directory for the repository.
+1. With it checked, the form shows that the branch will land in `.agents/worktrees/<branch name>` — and, in a session that can reach several repositories, which repository it belongs to. The form's first line reads "Starting Feature development in `repo` from `base`": the repository is named after its primary checkout, the branch is the Base picker's current value, and each identifier is set as inline code — so a session sitting in a linked worktree does not mistake the checkout directory for the repository.
 2. The panel creates that directory and a linked worktree in the repository's primary checkout. The branch name is the directory name (`feature/payment` → `.agents/worktrees/feature/payment`), the same directory and naming rules dsh's own worktree pool uses.
 3. The current checkout keeps its branch and its uncommitted changes; the new checkout appears in the repository switcher at once and the panel selects it (remembering that choice), and the panel keeps following the session into it (`enter_worktree`) according to the follow setting.
 4. Publishing, the first-run `develop` creation and the failure rollback behave exactly as they do without the option.
