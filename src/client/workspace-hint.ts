@@ -13,7 +13,8 @@
  * fallback for a host that predates the field is tested without a browser.
  */
 import type { GitKey } from './locales.js'
-import type { WorkspaceInvalidReason } from './types.js'
+import { baseName } from './path-name.js'
+import type { GitRepoList, WorkspaceInvalidReason } from './types.js'
 
 /** Locale key for an `invalid` recognition.
  *
@@ -29,5 +30,34 @@ export function workspaceInvalidKey(reason: WorkspaceInvalidReason | undefined):
     case 'read': return 'repos.workspaceInvalidRead'
     case 'parse': return 'repos.workspaceInvalidParse'
     default: return 'repos.workspaceInvalid'
+  }
+}
+
+export interface WorkspaceHintMessage {
+  readonly key: GitKey
+  readonly params?: Record<string, string | number>
+  readonly warn: boolean
+  readonly action: 'enable' | 'retry' | null
+}
+
+/** One recognition message for the switcher and the files-only notice. */
+export function workspaceHintMessage(hint: GitRepoList['codeWorkspace'], failed = false): WorkspaceHintMessage | null {
+  if (failed) return { key: 'repos.workspaceEnableFailed', warn: true, action: null }
+  if (hint === undefined) return null
+  const file = hint.file === undefined ? '' : baseName(hint.file)
+  switch (hint.state) {
+    case 'available': {
+      const count = hint.count ?? (hint.file === undefined ? 0 : 1)
+      return count > 1
+        ? { key: 'repos.workspaceMany', params: { n: count }, warn: false, action: null }
+        : { key: 'repos.workspaceAvailable', params: { file }, warn: false, action: count === 1 ? 'enable' : null }
+    }
+    case 'missing': return { key: 'repos.workspaceMissing', params: { file }, warn: true, action: null }
+    case 'invalid': return { key: workspaceInvalidKey(hint.reason), params: { file }, warn: true, action: null }
+    case 'ambiguous': return { key: 'repos.workspaceAmbiguous', warn: true, action: null }
+    case 'applied':
+      if (hint.partial === true) return { key: 'repos.workspacePartial', warn: true, action: 'retry' }
+      return hint.roots === 0 ? { key: 'repos.workspaceEmpty', warn: true, action: null } : null
+    default: return null
   }
 }

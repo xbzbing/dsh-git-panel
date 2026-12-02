@@ -20,7 +20,7 @@ import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, publishShownSub
 import { OverviewTab } from './OverviewTab.js'
 import { ChangesTab } from './ChangesTab.js'
 import { FilesTab } from './FilesTab.js'
-import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch } from './repo-list.js'
+import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch, repoListIncomplete } from './repo-list.js'
 import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
@@ -30,8 +30,7 @@ import type { ActionReply } from './op-runner.js'
 import type { RepoChoice } from './repo-list.js'
 import type { GitKey } from './locales.js'
 import { opErrorText, renderConfirmModal } from './ops-modals.js'
-import { baseName } from './path-name.js'
-import { workspaceInvalidKey } from './workspace-hint.js'
+import { workspaceHintMessage } from './workspace-hint.js'
 import { discardUnsavedEdit, hasUnsavedEdit } from './edit-store.js'
 import { NoticeBar } from './notice.js'
 import { VersionBar } from './version-bar.js'
@@ -277,10 +276,10 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // (may a repair or a follow trust these rows), while `listAvailable` is the
   // display question (are there rows to show). A scan in flight makes the rows
   // non-authoritative without taking the switcher and the root dropdown away.
-  const { list: checkoutList, ready: listAuthoritative, refetch: refetchRepos } = useSessionCheckouts(sessionId, queryVisible, useProjection)
+  const { list: checkoutList, ready: listAuthoritative, working: checkoutWorking, refetch: refetchRepos } = useSessionCheckouts(sessionId, queryVisible, useProjection)
   const listAvailable = checkoutList !== null
   const repos = checkoutList?.repos ?? EMPTY_REPOS
-  const repoProbeFailed = checkoutList?.worktrees === 'failed'
+  const repoProbeFailed = repoListIncomplete(checkoutList)
   const repoWorkspace = checkoutList?.codeWorkspace
   const repoCwd = checkoutList?.cwd || null
   const [repoWorkspaceEnabling, setRepoWorkspaceEnabling] = useState(false)
@@ -803,7 +802,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (!hasSession(sessionId) || !filesOnly) return
     if (view.state !== 'error' || view.error.code !== 'not-a-git-repo') return
     if (repo !== '' || hasRepoPick(sessionId)) return
-    const target = autoPickRepo(repoRows, listAuthoritative, autoPickedSession.current === sessionId)
+    const target = autoPickRepo(repoRows, listAuthoritative && !repoProbeFailed, autoPickedSession.current === sessionId)
     if (target === null) return
     autoPickedSession.current = sessionId
     // A convenience pick, not the user's: it stays in memory, so a reload
@@ -811,7 +810,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     chooseRepo(target, false)
     // chooseRepo only reads state this effect already guards on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, listAuthoritative, filesOnly, view, repo, repoRows])
+  }, [sessionId, listAuthoritative, repoProbeFailed, filesOnly, view, repo, repoRows])
 
   // One shared list block: the overview's branch surface and the changes
   // column both dock it, so collapse state and the choice wiring stay in sync
@@ -878,6 +877,10 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
         setTimeout(refetchRepos, delay))
     })
   }
+  const retryWorkspace = (): void => {
+    if (repoWorkspaceEnabling || checkoutWorking) return
+    refetchRepos()
+  }
   const repositories = hasSession(sessionId)
     ? {
       choices: repoRows,
@@ -890,6 +893,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       onEnableWorkspace: hasConfigForms(ctx) ? enableWorkspace : undefined,
       workspaceEnabling: repoWorkspaceEnabling,
       workspaceFailed: repoWorkspaceFailed,
+      onRetryWorkspace: retryWorkspace,
+      workspaceWorking: checkoutWorking,
       query: repoQuery,
       onQueryChange: setRepoQuery,
     }
@@ -988,50 +993,20 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // anything is enabled, and a file that cannot be used has to explain the empty
   // list after (ADR-0035).
   const workspaceNotice = ((): JSX.Element | null => {
-    if (!filesOnly) return null
-    if (repoWorkspaceFailed) {
-      return h('div', { key: 'wsnotice', className: 'gp-notice gp-notice--warn' }, [
-        h('span', { key: 'tx', className: 'gp-notice__text' }, t('repos.workspaceEnableFailed')),
-      ])
-    }
-    if (repoWorkspace === undefined) return null
-    // `applied` is normally silent — the rows are the evidence — but a file that
-    // yielded no root at all leaves nothing to see, and a bare file browser
-    // reads as "this feature does nothing". The host reports how many roots the
-    // file produced; an older host sends no count, and claiming the empty state
-    // there would be a guess.
-    if (repoWorkspace.state === 'applied') {
-      if (repoWorkspace.roots !== 0) return null
-      return h('div', { key: 'wsnotice', className: 'gp-notice gp-notice--warn' }, [
-        h('span', { key: 'tx', className: 'gp-notice__text' }, t('repos.workspaceEmpty')),
-      ])
-    }
-    const name = repoWorkspace.file === undefined ? '' : baseName(repoWorkspace.file)
-    const count = repoWorkspace.count ?? (repoWorkspace.file === undefined ? 0 : 1)
-    // An unknown state is silence, not a guess: a future state must not be
-    // rendered as `ambiguous`, which would state a reason the host never gave.
-    let text: string
-    let canEnable = false
-    if (repoWorkspace.state === 'available') {
-      text = count > 1 ? t('repos.workspaceMany', { n: count }) : t('repos.workspaceAvailable', { file: name })
-      canEnable = count === 1 && hasConfigForms(ctx)
-    } else if (repoWorkspace.state === 'missing') {
-      text = t('repos.workspaceMissing', { file: name })
-    } else if (repoWorkspace.state === 'invalid') {
-      text = t(workspaceInvalidKey(repoWorkspace.reason), { file: name })
-    } else if (repoWorkspace.state === 'ambiguous') {
-      text = t('repos.workspaceAmbiguous')
-    } else {
-      return null
-    }
-    return h('div', { key: 'wsnotice', className: `gp-notice${repoWorkspace.state === 'available' ? '' : ' gp-notice--warn'}` }, [
-      h('span', { key: 'tx', className: 'gp-notice__text' }, text),
-      canEnable
+    // An unverified selected root has no Git panes to host the switcher hint.
+    // Keep its partial-scan retry visible above the error placeholder too.
+    if (!filesOnly && !(view.state === 'error' && repoWorkspace?.partial === true)) return null
+    const hint = workspaceHintMessage(repoWorkspace, repoWorkspaceFailed)
+    if (hint === null) return null
+    const action = hint.action === 'retry' ? retryWorkspace : hint.action === 'enable' && hasConfigForms(ctx) ? enableWorkspace : undefined
+    return h('div', { key: 'wsnotice', className: `gp-notice${hint.warn ? ' gp-notice--warn' : ''}` }, [
+      h('span', { key: 'tx', className: 'gp-notice__text', role: hint.warn ? 'status' : undefined }, t(hint.key, hint.params)),
+      action !== undefined
         ? h('button', {
           key: 'go', type: 'button', className: 'gp-notice__act',
-          disabled: repoWorkspaceEnabling,
-          onClick: enableWorkspace,
-        }, repoWorkspaceEnabling ? t('repos.workspaceEnabling') : t('repos.workspaceEnable'))
+          disabled: repoWorkspaceEnabling || checkoutWorking,
+          onClick: action,
+        }, hint.action === 'retry' ? t('repos.workspaceRetry') : repoWorkspaceEnabling ? t('repos.workspaceEnabling') : t('repos.workspaceEnable'))
         : null,
     ])
   })()

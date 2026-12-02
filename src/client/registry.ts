@@ -88,7 +88,7 @@ function failingRemote(): GitPanelRemote {
   return { snapshot: fail as never, run: fail as never, query: fail as never, suggest: fail as never, version: fail as never, openFile: fail as never, writeFile: fail as never }
 }
 
-const EMPTY_CHECKOUT: CheckoutState = { list: null, ready: false }
+const EMPTY_CHECKOUT: CheckoutState = { list: null, ready: false, working: false }
 const NO_LIST = (): CheckoutState => EMPTY_CHECKOUT
 const NO_SUBSCRIPTION = (): (() => void) => () => {}
 const NO_REFETCH = (): void => {}

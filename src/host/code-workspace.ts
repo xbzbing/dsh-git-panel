@@ -19,7 +19,7 @@
  * which rejects both a subdirectory of a repository and a bare path.
  */
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isOutwardSelector, isWithin, samePath } from './repos.js'
+import { isMissingPathError, isOutwardSelector, isWithin, samePath } from './repos.js'
 import type { WorkspaceInvalidReason } from './types.js'
 
 /** One folder entry from the workspace file. */
@@ -53,6 +53,8 @@ export interface CodeWorkspaceScan {
   /** `invalid` only: the check that refused the file (see
    * `WorkspaceInvalidReason`). */
   readonly reason?: WorkspaceInvalidReason
+  /** At least one folder could not be confirmed; never stored as a complete scan. */
+  readonly partial?: true
 }
 
 /** The filesystem face this module needs — a structural subset of the host's
@@ -346,8 +348,8 @@ export async function listWorkspaceFiles(fs: CodeWorkspaceFs, cwd: string): Prom
 }
 
 /**
- * Resolve one folder entry to an external root, or null when it does not name a
- * work-tree top outside the cwd.
+ * Resolve a folder to a root, false for a definitive refusal, or null when a
+ * filesystem/git probe could not answer.
  *
  * `toplevel` runs `git rev-parse --show-toplevel` in the directory (the host
  * supplies it; this module spawns nothing), and is consulted only after the
@@ -356,32 +358,39 @@ export async function listWorkspaceFiles(fs: CodeWorkspaceFs, cwd: string): Prom
  */
 async function resolveFolder(
   fs: CodeWorkspaceFs,
-  toplevel: (dir: string) => Promise<string | null>,
+  toplevel: (dir: string) => Promise<string | false | null>,
   cwdReal: string,
   workspaceDir: string,
   folder: WorkspaceFolder,
-): Promise<ExternalRoot | null> {
-  if (folder.path.includes('\0')) return null
+  signal?: AbortSignal,
+): Promise<ExternalRoot | false | null> {
+  signal?.throwIfAborted()
+  if (folder.path.includes('\0')) return false
   const absolute = isAbsolute(folder.path) ? folder.path : resolve(workspaceDir, folder.path)
-  const real = await fs.realpath(absolute).catch(() => null)
-  if (real === null) return null
+  const real = await fs.realpath(absolute).catch((error: unknown) => isMissingPathError(error) ? false as const : null)
+  signal?.throwIfAborted()
+  if (typeof real !== 'string') return real
   // Entry inside the cwd duplicates an existing row (the workspace repository
   // or a scanned checkout); the scan already owns that namespace.
-  if (samePath(real, cwdReal) || isWithin(cwdReal, real)) return null
-  if (basename(real) === '.git') return null
+  if (samePath(real, cwdReal) || isWithin(cwdReal, real)) return false
+  if (basename(real) === '.git') return false
   try {
     await fs.stat(join(real, '.git'))
-  } catch {
-    return null
+  } catch (error) {
+    signal?.throwIfAborted()
+    return isMissingPathError(error) ? false : null
   }
-  const top = await toplevel(real)
+  signal?.throwIfAborted()
+  const top = await toplevel(real).catch(() => null)
+  signal?.throwIfAborted()
   // A subdirectory of a repository resolves to its ancestor and is rejected
   // here; symlinks were already flattened by realpath.
-  if (top === null || !samePath(top, real)) return null
+  if (typeof top !== 'string') return top
+  if (!samePath(top, real)) return false
   const path = relative(cwdReal, real).split(sep).join(POSIX_SEP)
   // A folder on another Windows drive keeps an absolute path after `relative`,
   // which no door accepts; listing it would be a row that always fails.
-  if (isAbsolute(path) || !isOutwardSelector(path)) return null
+  if (isAbsolute(path) || !isOutwardSelector(path)) return false
   return { path, root: real, name: basename(real), ...(folder.label !== undefined ? { label: folder.label } : {}) }
 }
 
@@ -404,6 +413,11 @@ async function resolveFolder(
  * work-tree top) be probed again instead of staying invisible until the file
  * is edited or the plugin restarts.
  *
+ * Only fully answered scans enter the cache. Unanswered folder probes (including
+ * temporary filesystem failures) set `partial`; already certified roots stay
+ * usable, and the next request can retry without waiting for the TTL. Caller
+ * cancellation stops at await boundaries and before any shared-cache write.
+ *
  * The state answers "was the file recognised", independently of how many
  * folders it yielded: a parsed file with no checkouts is `applied`, not empty
  * by accident. An `invalid` answer also says which check refused the file
@@ -414,12 +428,15 @@ async function resolveFolder(
  */
 export async function scanCodeWorkspace(
   fs: CodeWorkspaceFs,
-  toplevel: (dir: string) => Promise<string | null>,
+  toplevel: (dir: string) => Promise<string | false | null>,
   cwd: string,
   setting: string,
   cache?: Map<string, CodeWorkspaceCacheEntry>,
+  signal?: AbortSignal,
 ): Promise<CodeWorkspaceScan> {
+  signal?.throwIfAborted()
   const located = await locateCodeWorkspace(fs, cwd, setting)
+  signal?.throwIfAborted()
   if (located.kind === 'none') return { file: null, roots: [] }
   if (located.kind === 'ambiguous') return { file: null, roots: [], state: 'ambiguous' }
   if (located.kind === 'invalid') {
@@ -439,12 +456,15 @@ export async function scanCodeWorkspace(
     stamp = `${info.mtimeMs}:${info.size}`
     size = info.size
   } catch {
+    signal?.throwIfAborted()
     return { file, roots: [], state: 'missing' }
   }
+  signal?.throwIfAborted()
   // The roots depend on the cwd too (entries inside it are dropped and `path`
   // is relative to it), so two sessions sharing one file must not share an
   // answer: the realpath'd cwd is part of the key.
   const cwdReal = await fs.realpath(cwd).catch(() => cwd)
+  signal?.throwIfAborted()
   const key = `${cwdReal}\u0000${file}\u0000${stamp}`
   const cached = cache?.get(key)
   if (cached !== undefined && Date.now() - cached.at < CODE_WORKSPACE_CACHE_TTL_MS) {
@@ -454,14 +474,22 @@ export async function scanCodeWorkspace(
     // else is caught again by the full rescan at expiry, which re-runs the
     // work-tree certification.
     const alive: ExternalRoot[] = []
+    let partial = false
     for (const root of cached.roots) {
-      const real = await fs.realpath(root.root).catch(() => null)
-      if (real !== null && samePath(real, root.root)) alive.push(root)
+      const real = await fs.realpath(root.root).catch((error: unknown) => isMissingPathError(error) ? false as const : null)
+      signal?.throwIfAborted()
+      // A temporary failure keeps the root listed (the gate still refuses it);
+      // only a path that now resolves somewhere else is gone.
+      if (real === null) {
+        partial = true
+        alive.push(root)
+      } else if (typeof real === 'string' && samePath(real, root.root)) alive.push(root)
     }
     // Keep the original `at`: healing must not extend the entry's life, or
     // repeated shrink events would keep pushing the rescan out.
-    if (alive.length !== cached.roots.length) cache?.set(key, { at: cached.at, roots: alive })
-    return { file, roots: alive, state: 'applied' }
+    // A temporary denial cannot erase a root another request may still certify.
+    if (!partial && alive.length !== cached.roots.length) cache?.set(key, { at: cached.at, roots: alive })
+    return { file, roots: alive, state: 'applied', ...(partial ? { partial: true } : {}) }
   }
   // The cap is enforced before the read: a hostile file must never enter
   // memory, and `info.size` already says how big it is. The post-read check
@@ -470,9 +498,11 @@ export async function scanCodeWorkspace(
   let text: string
   try {
     const raw = await fs.readFile(file)
+    signal?.throwIfAborted()
     if (raw.byteLength > CODE_WORKSPACE_MAX_BYTES) return { file, roots: [], state: 'invalid', reason: 'size' }
     text = Buffer.from(raw).toString('utf8')
   } catch {
+    signal?.throwIfAborted()
     return { file, roots: [], state: 'invalid', reason: 'read' }
   }
   const folders = parseWorkspaceFolders(text)
@@ -480,22 +510,25 @@ export async function scanCodeWorkspace(
   const workspaceDir = dirname(file)
   const seen = new Set<string>()
   const roots: ExternalRoot[] = []
+  let partial = false
   // The roots cap breaks on successes, so the attempt cap is what bounds the
   // work a file can demand: at most this many realpath + `.git` probes, and a
   // `rev-parse` only for the ones that pass them.
   for (const folder of folders.slice(0, CODE_WORKSPACE_MAX_ATTEMPTS)) {
     if (roots.length >= CODE_WORKSPACE_MAX_ROOTS) break
-    const root = await resolveFolder(fs, toplevel, cwdReal, workspaceDir, folder)
-    if (root === null) continue
+    const root = await resolveFolder(fs, toplevel, cwdReal, workspaceDir, folder, signal)
+    if (root === null) partial = true
+    if (root === null || root === false) continue
     const identity = process.platform === 'win32' ? root.root.toLowerCase() : root.root
     if (seen.has(identity)) continue
     seen.add(identity)
     roots.push(root)
   }
   roots.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  if (cache !== undefined) {
+  signal?.throwIfAborted()
+  if (cache !== undefined && !partial) {
     if (cache.size >= CODE_WORKSPACE_CACHE_MAX) cache.clear()
     cache.set(key, { at: Date.now(), roots })
   }
-  return { file, roots, state: 'applied' }
+  return { file, roots, state: 'applied', ...(partial ? { partial: true } : {}) }
 }

@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DICTIONARIES, workspaceInvalidKey } from '../../lib/testkit.mjs'
+import { DICTIONARIES, workspaceHintMessage, workspaceInvalidKey } from '../../lib/testkit.mjs'
 
 const REASONS = ['name', 'link', 'not-file', 'size', 'read', 'parse']
 
@@ -58,5 +58,33 @@ test('the file-naming messages take a {file} placeholder, the setting one does n
     'repos.workspaceInvalidParse',
   ]) {
     assert.ok(DICTIONARIES.zh[key].includes('{file}'), `${key} names the file`)
+  }
+})
+
+test('partial takes priority over the empty root count and offers read-only retry', () => {
+  for (const roots of [0, 1, undefined]) {
+    assert.deepEqual(workspaceHintMessage({ state: 'applied', roots, partial: true }), {
+      key: 'repos.workspacePartial', warn: true, action: 'retry',
+    })
+  }
+  assert.deepEqual(workspaceHintMessage({ state: 'applied', roots: 0 }), {
+    key: 'repos.workspaceEmpty', warn: true, action: null,
+  })
+  assert.equal(workspaceHintMessage({ state: 'applied', roots: 1 }), null)
+  assert.equal(workspaceHintMessage({ state: 'applied' }), null, 'an old host without a count makes no empty claim')
+  assert.equal(workspaceHintMessage(undefined), null)
+  assert.equal(workspaceHintMessage({ state: 'future' }), null, 'unknown states make no claim')
+})
+
+test('the shared message retains known invalid and enable states', () => {
+  assert.deepEqual(workspaceHintMessage({ state: 'invalid', reason: 'parse', file: '/w/lab.code-workspace' }), {
+    key: 'repos.workspaceInvalidParse', params: { file: 'lab.code-workspace' }, warn: true, action: null,
+  })
+  assert.equal(workspaceHintMessage({ state: 'available', file: '/w/lab.code-workspace' }).action, 'enable')
+  assert.equal(workspaceHintMessage({ state: 'available', count: 2 }).action, null)
+  assert.equal(workspaceHintMessage({ state: 'applied', partial: true }, true).key, 'repos.workspaceEnableFailed')
+  for (const dictionary of Object.values(DICTIONARIES)) {
+    assert.ok(dictionary['repos.workspacePartial'])
+    assert.ok(dictionary['repos.workspaceRetry'])
   }
 })

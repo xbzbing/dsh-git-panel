@@ -671,15 +671,18 @@ async function mount(repos, action, options = {}) {
         observed.failedProbeMove = { rows: rowStates(), stored: stored(), tags: tags(mark) }
         return { observed, calls }
       }
-      // The stored pick is refused without proof (unverified): the repair drops
-      // the selection and the same mount follows the session directory again.
+      // An unverified refusal keeps manual intent in memory and storage. Wait
+      // for an actual refused sample, then verify recovery never follows away.
       await until(() => listRows().some((row) => row.name === 'site' && row.active))
       observed.rejectedBefore = { rows: rowStates(), stored: stored() }
       const mark = calls.length
       fixture.snapshotError = { code: 'invalid-repo', cwd: '/mock', unverified: true }
-      await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
+      await until(() => tags(mark).includes('site'))
       await until(() => !switchingNow())
       await wait(200)
+      // The error placeholder temporarily replaces the panes, not the selection.
+      // Wait for the next healthy sample before comparing their visible rows.
+      await until(() => listRows().some((row) => row.name === 'site' && row.active))
       observed.rejectedAfter = { rows: rowStates(), stored: stored(), tags: tags(mark) }
       return { observed, calls }
     }

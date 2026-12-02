@@ -31,10 +31,10 @@ import { gitRunner, runGit } from './_git-fixture.mjs'
 
 const runner = gitRunner()
 
-/** `git rev-parse --show-toplevel` in `dir`, realpath'd; null when git fails. */
+/** `git rev-parse --show-toplevel` in `dir`; false when git rejects the directory. */
 async function toplevel(dir) {
   const res = await runner.run(['git', 'rev-parse', '--show-toplevel'], { cwd: dir })
-  if (res.exitCode !== 0) return null
+  if (res.exitCode !== 0) return false
   return realpathSync.native(res.stdout.trim())
 }
 
@@ -464,4 +464,103 @@ test('the fixture file is not modified by a scan', async () => {
   const original = readFileSync(join(hub, 'hub.code-workspace'), 'utf8')
   await scanCodeWorkspace(fs, toplevel, hub, 'auto')
   assert.equal(readFileSync(join(hub, 'hub.code-workspace'), 'utf8'), original)
+})
+
+function twoFolders(name) {
+  const file = `${name}.code-workspace`
+  writeWorkspace(file, JSON.stringify({ folders: [{ path: '../service-a' }, { path: '../service-b' }] }))
+  return file
+}
+
+test('an unanswered folder is partial, never cached, and the next healthy scan recovers', async () => {
+  const file = twoFolders('unanswered')
+  const cache = new Map()
+  const scan = await scanCodeWorkspace(fs, (dir) => dir === join(tmp, 'service-b') ? Promise.resolve(null) : toplevel(dir), hub, file, cache)
+  assert.equal(scan.state, 'applied')
+  assert.equal(scan.partial, true)
+  assert.deepEqual(scan.roots.map((root) => root.path), ['../service-a'])
+  assert.equal(cache.size, 0, 'unknown is not a negative cache entry')
+  const healthy = await scanCodeWorkspace(fs, toplevel, hub, file, cache)
+  assert.equal(healthy.partial, undefined)
+  assert.deepEqual(healthy.roots.map((root) => root.path), ['../service-a', '../service-b'])
+  assert.equal(cache.size, 1)
+})
+
+test('a definitive non-repository answer is cacheable and not partial', async () => {
+  const file = twoFolders('definitive')
+  const cache = new Map()
+  const scan = await scanCodeWorkspace(fs, (dir) => dir === join(tmp, 'service-b') ? Promise.resolve(false) : toplevel(dir), hub, file, cache)
+  assert.equal(scan.partial, undefined)
+  assert.deepEqual(scan.roots.map((root) => root.path), ['../service-a'])
+  assert.equal(cache.size, 1)
+})
+
+test('filesystem permission failures are unanswered, not missing folders', async () => {
+  const file = twoFolders('permissions')
+  const target = join(tmp, 'service-b')
+  for (const operation of ['realpath', 'stat']) {
+    const cache = new Map()
+    const guarded = {
+      ...fs,
+      [operation]: async (path) => {
+        if (path === (operation === 'stat' ? join(target, '.git') : target)) {
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+        }
+        return fs[operation](path)
+      },
+    }
+    const scan = await scanCodeWorkspace(guarded, toplevel, hub, file, cache)
+    assert.equal(scan.partial, true, operation)
+    assert.equal(cache.size, 0)
+    assert.deepEqual(scan.roots.map((root) => root.path), ['../service-a'])
+  }
+})
+
+test('an unanswered cached-root revalidation does not erase the cached certification', async () => {
+  const file = twoFolders('cached-permissions')
+  const cache = new Map()
+  await scanCodeWorkspace(fs, toplevel, hub, file, cache)
+  const entry = [...cache.values()][0]
+  const guarded = { ...fs, realpath: async (path) => {
+    if (path === join(tmp, 'service-b')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    return fs.realpath(path)
+  } }
+  const partial = await scanCodeWorkspace(guarded, toplevel, hub, file, cache)
+  assert.equal(partial.partial, true)
+  assert.deepEqual(partial.roots.map((root) => root.path), ['../service-a', '../service-b'], 'a temporary denial keeps the certified root listed')
+  assert.equal([...cache.values()][0], entry, 'partial revalidation must not shrink the shared cache')
+  const recovered = await scanCodeWorkspace(fs, async () => assert.fail('a cache hit must not spawn git'), hub, file, cache)
+  assert.deepEqual(recovered.roots.map((root) => root.path), ['../service-a', '../service-b'])
+  assert.equal(recovered.partial, undefined)
+})
+
+test('caller cancellation stops the scan before it writes the shared cache', async () => {
+  const file = twoFolders('cancelled')
+  const cache = new Map()
+  const controller = new AbortController()
+  await assert.rejects(scanCodeWorkspace(fs, async (dir) => {
+    const top = await toplevel(dir)
+    if (dir === join(tmp, 'service-b')) controller.abort()
+    return top
+  }, hub, file, cache, controller.signal), { name: 'AbortError' })
+  assert.equal(cache.size, 0)
+  const recovered = await scanCodeWorkspace(fs, toplevel, hub, file, cache)
+  assert.equal(recovered.roots.length, 2)
+})
+
+test('caller cancellation during cached-root revalidation cannot shrink the cache', async () => {
+  const file = twoFolders('cancelled-hit')
+  const cache = new Map()
+  await scanCodeWorkspace(fs, toplevel, hub, file, cache)
+  const entry = [...cache.values()][0]
+  const controller = new AbortController()
+  const guarded = { ...fs, realpath: async (path) => {
+    if (path === join(tmp, 'service-b')) {
+      controller.abort()
+      throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+    }
+    return fs.realpath(path)
+  } }
+  await assert.rejects(scanCodeWorkspace(guarded, toplevel, hub, file, cache, controller.signal), { name: 'AbortError' })
+  assert.equal([...cache.values()][0], entry)
 })

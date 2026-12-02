@@ -30,8 +30,7 @@ import { repoTipContent } from './repo-tip.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import { useRowSlider } from './row-slider.js'
 import { inertAttr } from './inert.js'
-import { baseName } from './path-name.js'
-import { workspaceInvalidKey } from './workspace-hint.js'
+import { workspaceHintMessage } from './workspace-hint.js'
 import { useHoverTip } from './tip.js'
 import { rtlPathText } from './rtl-path.js'
 import type { GitRepoList, GitSnapshot } from './types.js'
@@ -74,6 +73,9 @@ export interface RepositoriesHost {
    * and states the failure: a click that changes nothing reads as a dead
    * control otherwise. */
   readonly workspaceFailed?: boolean
+  /** Read-only discovery retry, available even without a settings service. */
+  readonly onRetryWorkspace?: () => void
+  readonly workspaceWorking?: boolean
   /** Live search text over the listed rows (issue #161). Owned by the panel so
    * it survives switching panes; an empty string shows the whole list. */
   readonly query?: string
@@ -100,11 +102,13 @@ interface ReposSectionProps {
   readonly onEnableWorkspace?: () => void
   readonly workspaceEnabling?: boolean
   readonly workspaceFailed?: boolean
+  readonly onRetryWorkspace?: () => void
+  readonly workspaceWorking?: boolean
   readonly query?: string
   readonly onQueryChange?: (query: string) => void
 }
 
-export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, query = '', onQueryChange }: ReposSectionProps): JSX.Element | null {
+export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange }: ReposSectionProps): JSX.Element | null {
   // One checkout is not a choice: a single row would only repeat the pill, and
   // the branch tree below already names it.
   const listId = useId()
@@ -164,44 +168,19 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // and offers the one-click switch; a configured but unusable file states why
   // instead of leaving the list unchanged without explanation (ADR-0035). It is
   // not a repository row — it cannot be chosen, only acted on.
-  const hintFile = workspaceHint?.file === undefined ? null : baseName(workspaceHint.file)
-  let hint: { readonly text: string; readonly action: boolean; readonly warn: boolean } | null = null
-  if (workspaceFailed) {
-    hint = { text: t('repos.workspaceEnableFailed'), action: false, warn: true }
-  } else if (workspaceHint !== undefined) {
-    if (workspaceHint.state === 'available') {
-      const count = workspaceHint.count ?? (workspaceHint.file === undefined ? 0 : 1)
-      hint = count > 1
-        ? { text: t('repos.workspaceMany', { n: count }), action: false, warn: false }
-        : { text: t('repos.workspaceAvailable', { file: hintFile ?? '' }), action: onEnableWorkspace !== undefined, warn: false }
-    } else if (workspaceHint.state === 'missing') {
-      hint = { text: t('repos.workspaceMissing', { file: hintFile ?? '' }), action: false, warn: true }
-    } else if (workspaceHint.state === 'invalid') {
-      hint = { text: t(workspaceInvalidKey(workspaceHint.reason), { file: hintFile ?? '' }), action: false, warn: true }
-    } else if (workspaceHint.state === 'ambiguous') {
-      hint = { text: t('repos.workspaceAmbiguous'), action: false, warn: true }
-    } else if (workspaceHint.state === 'applied' && workspaceHint.roots === 0) {
-      // Enabled, parsed, and the file produced no root at all. The count is the
-      // host's answer, not a guess from the rows: a root this list already
-      // carries (a worktree of the session's own repository) merges into that
-      // row instead of adding an `external` one, so the rows cannot tell "the
-      // file names nothing" from "the file names something already listed".
-      // An older host sends no count, and guessing there would state the wrong
-      // thing (ADR-0035).
-      hint = { text: t('repos.workspaceEmpty'), action: false, warn: true }
-    }
-  }
+  const hint = workspaceHintMessage(workspaceHint, workspaceFailed)
+  const hintAction = hint?.action === 'retry' ? onRetryWorkspace : hint?.action === 'enable' ? onEnableWorkspace : undefined
   const hintRow = hint === null
     ? null
     : h('div', { key: 'whint', className: `gp-repolist__hint${hint.warn ? ' gp-repolist__hint--warn' : ''}` }, [
       h(SparkleIcon, { key: 'ic', size: 13 }),
-      h('span', { key: 'tx', className: 'gp-repolist__hint-text' }, hint.text),
-      hint.action
+      h('span', { key: 'tx', className: 'gp-repolist__hint-text', role: hint.warn ? 'status' : undefined }, t(hint.key, hint.params)),
+      hintAction !== undefined
         ? h('button', {
           key: 'go', type: 'button', className: 'gp-repolist__hint-act',
-          disabled: workspaceEnabling,
-          onClick: () => { tip.hideTip(); onEnableWorkspace?.() },
-        }, workspaceEnabling ? t('repos.workspaceEnabling') : t('repos.workspaceEnable'))
+          disabled: workspaceEnabling || workspaceWorking,
+          onClick: () => { tip.hideTip(); hintAction() },
+        }, hint.action === 'retry' ? t('repos.workspaceRetry') : workspaceEnabling ? t('repos.workspaceEnabling') : t('repos.workspaceEnable'))
         : null,
     ])
   // A single checkout is not a choice — unless there is something to say about
