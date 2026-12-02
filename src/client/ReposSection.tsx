@@ -64,6 +64,8 @@ export interface RepositoriesHost {
    * means the setting is off but the cwd holds one: the block offers to turn it
    * on from the row instead of leaving the feature undiscoverable (ADR-0035). */
   readonly workspaceHint?: GitRepoList['codeWorkspace']
+  /** At least one worktree family is unknown; retry uses the shared discovery. */
+  readonly worktreesFailed?: boolean
   /** Turn the setting on for the plugin; absent when the settings service is
    * unreachable. The write is plugin-wide, which the row says in its text. */
   readonly onEnableWorkspace?: () => void
@@ -103,6 +105,7 @@ interface ReposSectionProps {
    * hover and offers nothing to act on. */
   readonly rowMenu?: (choice: RepoChoice) => Record<string, unknown>
   readonly workspaceHint?: GitRepoList['codeWorkspace']
+  readonly worktreesFailed?: boolean
   readonly onEnableWorkspace?: () => void
   readonly workspaceEnabling?: boolean
   readonly workspaceFailed?: boolean
@@ -113,7 +116,7 @@ interface ReposSectionProps {
   readonly truncated?: boolean
 }
 
-export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange, truncated = false }: ReposSectionProps): JSX.Element | null {
+export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, worktreesFailed = false, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange, truncated = false }: ReposSectionProps): JSX.Element | null {
   // One checkout is not a choice: a single row would only repeat the pill, and
   // the branch tree below already names it.
   const listId = useId()
@@ -173,7 +176,7 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // and offers the one-click switch; a configured but unusable file states why
   // instead of leaving the list unchanged without explanation (ADR-0035). It is
   // not a repository row — it cannot be chosen, only acted on.
-  const hint = workspaceHintMessage(workspaceHint, workspaceFailed)
+  const hint = workspaceHintMessage(workspaceHint, workspaceFailed, worktreesFailed)
   const hintAction = hint?.action === 'retry' ? onRetryWorkspace : hint?.action === 'enable' ? onEnableWorkspace : undefined
   const hintRow = hint === null
     ? null

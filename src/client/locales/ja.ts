@@ -162,6 +162,7 @@ export const ja: Record<GitKey, string> = {
   'repos.workspaceAmbiguous': 'ワークスペースファイルが複数あるため自動検出できません',
   'repos.workspaceEmpty': 'ワークスペースファイルは有効ですが、列挙されたフォルダーにリポジトリがありません',
   'repos.workspacePartial': '一部のフォルダーをまだ確認できていません',
+  'repos.worktreesFailed': '一部のチェックアウトをまだ確認できていません',
   'repos.workspaceRetry': '再試行',
   'repos.workspaceEnableFailed': '有効化に失敗しました: 設定が書き込まれていません。再試行するか、プラグイン設定で有効にしてください',
   'pill.unavailable': 'Git を利用できません',

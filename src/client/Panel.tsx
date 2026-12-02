@@ -281,6 +281,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const listAvailable = checkoutList !== null
   const repos = checkoutList?.repos ?? EMPTY_REPOS
   const repoProbeFailed = listProbeFailed(checkoutList)
+  const worktreesFailed = checkoutList?.worktrees === 'failed'
   const repoWorkspace = checkoutList?.codeWorkspace
   const repoCwd = checkoutList?.cwd || null
   const [repoWorkspaceEnabling, setRepoWorkspaceEnabling] = useState(false)
@@ -908,6 +909,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       onToggleCollapse: () => setReposCollapsed((v) => !v),
       rowMenu: repoRowMenu,
       workspaceHint: repoWorkspace,
+      worktreesFailed,
       onEnableWorkspace: hasConfigForms(ctx) ? enableWorkspace : undefined,
       workspaceEnabling: repoWorkspaceEnabling,
       workspaceFailed: repoWorkspaceFailed,
@@ -1022,9 +1024,9 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // list after (ADR-0035).
   const workspaceNotice = ((): JSX.Element | null => {
     // An unverified selected root has no Git panes to host the switcher hint.
-    // Keep its partial-scan retry visible above the error placeholder too.
-    if (!filesOnly && !(view.state === 'error' && repoWorkspace?.partial === true)) return null
-    const hint = workspaceHintMessage(repoWorkspace, repoWorkspaceFailed)
+    // Keep discovery retry visible above the error placeholder too.
+    if (!filesOnly && !(view.state === 'error' && repoProbeFailed)) return null
+    const hint = workspaceHintMessage(repoWorkspace, repoWorkspaceFailed, worktreesFailed)
     if (hint === null) return null
     const action = hint.action === 'retry' ? retryWorkspace : hint.action === 'enable' && hasConfigForms(ctx) ? enableWorkspace : undefined
     return h('div', { key: 'wsnotice', className: `gp-notice${hint.warn ? ' gp-notice--warn' : ''}` }, [

@@ -162,6 +162,7 @@ export const es: Record<GitKey, string> = {
   'repos.workspaceAmbiguous': 'Hay varios archivos de área de trabajo: la detección automática no puede elegir',
   'repos.workspaceEmpty': 'Archivo de área de trabajo activado, pero ninguna de sus carpetas es un repositorio',
   'repos.workspacePartial': 'Algunas carpetas aún no están confirmadas',
+  'repos.worktreesFailed': 'Algunos checkouts aún no están confirmados',
   'repos.workspaceRetry': 'Reintentar',
   'repos.workspaceEnableFailed': 'No se pudo activar: el ajuste no se escribió. Reinténtalo o actívalo en los ajustes del plugin',
   'pill.unavailable': 'Git no disponible',

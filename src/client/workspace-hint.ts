@@ -40,8 +40,11 @@ export interface WorkspaceHintMessage {
   readonly action: 'enable' | 'retry' | null
 }
 
-/** One recognition message for the switcher and the files-only notice. */
-export function workspaceHintMessage(hint: GitRepoList['codeWorkspace'], failed = false): WorkspaceHintMessage | null {
+/** One discovery message for the switcher and the files-only notice. */
+export function workspaceHintMessage(hint: GitRepoList['codeWorkspace'], failed = false, worktreesFailed = false): WorkspaceHintMessage | null {
+  // The shared retry reads both discovery sources. Keep it reachable while a
+  // family is unknown; the workspace-specific message returns after recovery.
+  if (worktreesFailed) return { key: 'repos.worktreesFailed', warn: true, action: 'retry' }
   if (failed) return { key: 'repos.workspaceEnableFailed', warn: true, action: null }
   if (hint === undefined) return null
   const file = hint.file === undefined ? '' : baseName(hint.file)

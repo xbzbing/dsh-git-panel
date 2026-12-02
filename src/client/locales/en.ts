@@ -162,6 +162,7 @@ export const en: Record<GitKey, string> = {
   'repos.workspaceAmbiguous': 'Several workspace files: auto-detect cannot choose',
   'repos.workspaceEmpty': 'Workspace file enabled, but none of its folders is a repository',
   'repos.workspacePartial': 'Some folders are not confirmed yet',
+  'repos.worktreesFailed': 'Some checkouts are not confirmed yet',
   'repos.workspaceRetry': 'Retry',
   'repos.workspaceEnableFailed': 'Could not turn it on: the setting was not written. Retry, or turn it on in the plugin settings',
   'pill.unavailable': 'Git unavailable',

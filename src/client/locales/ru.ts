@@ -162,6 +162,7 @@ export const ru: Record<GitKey, string> = {
   'repos.workspaceAmbiguous': 'Несколько файлов рабочей области: автоопределение не может выбрать',
   'repos.workspaceEmpty': 'Файл рабочей области включён, но ни одна из его папок не является репозиторием',
   'repos.workspacePartial': 'Некоторые папки пока не подтверждены',
+  'repos.worktreesFailed': 'Некоторые рабочие копии пока не подтверждены',
   'repos.workspaceRetry': 'Повторить',
   'repos.workspaceEnableFailed': 'Не удалось включить: настройка не записана. Повторите или включите её в настройках плагина',
   'pill.unavailable': 'Git недоступен',

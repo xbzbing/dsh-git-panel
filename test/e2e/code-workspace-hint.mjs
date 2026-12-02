@@ -59,6 +59,7 @@ const DICT = {
   'repos.workspaceAmbiguous': 'Several workspace files: auto-detect cannot choose',
   'repos.workspaceEmpty': 'Workspace file enabled, but none of its folders is a repository',
   'repos.workspacePartial': 'Some folders are not confirmed yet',
+  'repos.worktreesFailed': 'Some checkouts are not confirmed yet',
   'repos.workspaceRetry': 'Retry',
   'repos.workspaceEnableFailed': 'Could not turn it on: the setting was not written',
 }
@@ -74,7 +75,7 @@ const browser = await chromium.launch()
  * settings form answers, so a refused write can be driven. Both default to the
  * plain Git layout, which is what most scenarios want.
  */
-async function mount({ repos, repoWorkspace, withForm = true, snapshotError = null, writeResult = true, applyOnWrite = false, retryRecovery = false }) {
+async function mount({ repos, repoWorkspace, worktrees, withForm = true, snapshotError = null, writeResult = true, applyOnWrite = false, retryRecovery = false, retryFailures = 0 }) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 820 } })
   const errors = []
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message))
@@ -82,10 +83,11 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
   await page.goto(harness)
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
-  await page.evaluate(async ({ snap, listed, workspace, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, dict }) => {
+  await page.evaluate(async ({ snap, listed, workspace, worktrees, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, retryFailures, dict }) => {
     const { fixture, connection } = window.createGitPanelMock(snap)
     fixture.repos = listed
     if (workspace !== undefined) fixture.repoWorkspace = workspace
+    if (worktrees !== undefined) fixture.worktrees = worktrees
     // The mock replays this once and then falls back to the snapshot, which is
     // how a browser-only session (no checkout at the cwd) starts.
     if (snapshotError !== null) fixture.snapshotError = snapshotError
@@ -97,7 +99,9 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
         calls.push(1)
         if (retryRecovery && calls.length > 1) {
           await new Promise((r) => setTimeout(r, 150))
-          fixture.repoWorkspace = { state: 'applied', roots: 1 }
+          if (calls.length <= retryFailures + 1) throw new Error('offline')
+          if (workspace !== undefined) fixture.repoWorkspace = { state: 'applied', roots: 1 }
+          if (worktrees !== undefined) fixture.worktrees = 'ok'
           fixture.repos = [
             { path: '', root: '/mock/hub', name: 'hub', kind: 'workspace', role: 'main' },
             { path: '../service-a', root: '/mock/service-a', name: 'service-a', kind: 'external', role: 'repo', label: 'API' },
@@ -132,6 +136,7 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
     }
     const services = withForm ? { connection, configForms } : { connection }
     window.__gpRepoListCalls = () => calls.length
+    window.__gpSnapshotRepos = () => fixture.snapshotRepos
     window.__gpRegistered = {}
     const registered = window.__gpRegistered
     const ctx = {
@@ -151,7 +156,7 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
     window.ReactDOM.createRoot(document.getElementById('panel'))
       .render(view.component({ sessionId: 'sess-1' }))
     await new Promise((r) => setTimeout(r, 500))
-  }, { snap: SNAP, listed: repos, workspace: repoWorkspace, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, dict: DICT })
+  }, { snap: SNAP, listed: repos, workspace: repoWorkspace, worktrees, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, retryFailures, dict: DICT })
   return { page, errors }
 }
 
@@ -467,6 +472,56 @@ try {
       assert.deepEqual(errors, [], 'both display sites keep the console clean')
       await page.close()
     }
+  }
+
+  // No workspace file is needed to expose a failed family. Both Git panes
+  // forward the flag, including an otherwise-hidden 0/1-row collapsed block.
+  for (const repos of [[], [WORKSPACE]]) {
+    const { page, errors } = await mount({ repos, worktrees: 'failed', withForm: false, retryRecovery: true, retryFailures: 1 })
+    const hint = page.locator('.gp-repolist__hint:visible')
+    const act = page.locator('.gp-repolist__hint-act:visible')
+    for (const pane of ['overview', 'changes']) {
+      await page.click(`[role="tab"][id$="-${pane}"]`)
+      assert.match(await hint.textContent(), /Some checkouts are not confirmed yet/, `${pane} forwards the failed family`)
+      assert.equal(await hint.locator('..').locator('.gp-repolist__body').getAttribute('data-collapsed'), 'true')
+      assert.equal(await hint.locator('[role="status"]').count(), 1, 'warning is accessible outside the collapsed body')
+      assert.equal(await act.textContent(), 'Retry')
+    }
+    assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 1, 'changing panes starts no independent scan')
+    await act.focus()
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.gp-repolist__hint-act:not([hidden])')?.disabled === true)
+    await page.waitForFunction(() => window.__gpRepoListCalls() === 2 && [...document.querySelectorAll('.gp-repolist__hint-act')].every((el) => !el.disabled))
+    assert.match(await hint.textContent(), /not confirmed yet/, 'failed retry retains the warning and releases the action')
+    await act.click()
+    await page.waitForFunction(() => document.querySelector('.gp-repolist__hint') === null)
+    assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 3, 'each user retry uses one shared read')
+    assert.equal(await page.evaluate(() => (window.__gpWrites ?? []).length), 0, 'retry never writes plugin config')
+    assert.deepEqual(errors, [])
+    await page.close()
+  }
+
+  // The hub cannot auto-pick on an incomplete list, and a non-files-only error
+  // placeholder also has no Git pane in which to put the retry control.
+  for (const code of ['not-a-git-repo', 'invalid-repo']) {
+    const { page, errors } = await mount({
+      repos: [EXTERNAL], worktrees: 'failed', withForm: false,
+      snapshotError: { code, cwd: '/mock/hub', ...(code === 'invalid-repo' ? { unverified: true } : {}) },
+      retryRecovery: true,
+    })
+    const notice = page.locator('.gp-notice--warn')
+    assert.match(await notice.textContent(), /Some checkouts are not confirmed yet/, `${code} exposes failed-family retry`)
+    assert.equal(await notice.locator('[role="status"]').count(), 1)
+    assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 1)
+    assert.deepEqual(await page.evaluate(() => window.__gpSnapshotRepos()), [''], 'failure does not auto-pick a confirmed but unrelated root')
+    await notice.locator('.gp-notice__act').focus()
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.gp-notice__act')?.disabled === true)
+    await page.waitForFunction(() => document.querySelector('.gp-notice--warn') === null)
+    assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 2)
+    assert.equal(await page.evaluate(() => (window.__gpWrites ?? []).length), 0)
+    assert.deepEqual(errors, [])
+    await page.close()
   }
 
   console.log('code-workspace-hint: all assertions passed')

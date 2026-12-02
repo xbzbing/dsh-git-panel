@@ -163,6 +163,7 @@ export const zh = {
   'repos.workspaceAmbiguous': '有多个工作区文件，自动发现无法选择',
   'repos.workspaceEmpty': '工作区文件已启用，但列出的目录都不是仓库',
   'repos.workspacePartial': '部分目录暂未确认',
+  'repos.worktreesFailed': '部分检出暂未确认',
   'repos.workspaceRetry': '重试',
   'repos.workspaceEnableFailed': '开启失败：设置没有写入，请重试，或在插件配置里手动开启',
   // pill

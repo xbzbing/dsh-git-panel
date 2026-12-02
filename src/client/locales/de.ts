@@ -162,6 +162,7 @@ export const de: Record<GitKey, string> = {
   'repos.workspaceAmbiguous': 'Mehrere Arbeitsbereichsdateien: automatische Erkennung kann nicht wählen',
   'repos.workspaceEmpty': 'Arbeitsbereichsdatei aktiviert, aber keiner ihrer Ordner ist ein Repository',
   'repos.workspacePartial': 'Einige Ordner sind noch nicht bestätigt',
+  'repos.worktreesFailed': 'Einige Checkouts sind noch nicht bestätigt',
   'repos.workspaceRetry': 'Erneut versuchen',
   'repos.workspaceEnableFailed': 'Aktivierung fehlgeschlagen: die Einstellung wurde nicht geschrieben. Erneut versuchen oder in den Plugin-Einstellungen aktivieren',
   'pill.unavailable': 'Git nicht verfügbar',
