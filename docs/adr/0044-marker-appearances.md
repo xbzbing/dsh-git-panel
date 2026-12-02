@@ -22,7 +22,7 @@
 - `off` 不渲染标记，改在 Git 标签旁显示状态圆点（沿用旧行为）；`pill` 是原来的胶囊，类和形态都不变。唯一例外是 `invalid-repo` / `timeout` / `cancelled` 的降级标签，见 Consequences。
 - `color` 去掉描边、底色、999px 圆角与固定 28px 高度，保留仓库名的 business 色与分支的绿 / 橙；`plain` 再把这些配色换成中性色。
 - 四个档位共用同一个 `<button>`，外观只体现为修饰类（`.gp-pill--text`、`.gp-pill--{color,plain}`）。点击跳转、悬停提示与右键菜单都挂在这个按钮上，不能按档位分叉——否则「文本档是纯文字」会被读成「不可交互」。
-- 文本档的 hover 底色是 `--dsw-alias-interactive-bg-hover`，由 padding 预留盒模型（宽档 4px 8px、窄档 2px 6px），hover 不产生位移；窄档补 24px 最小高度（WCAG 2.5.8）。
+- 文本档的 hover 底色是 `--dsw-alias-interactive-bg-hover`，盒模型对齐输入栏的平台 chip（28px 高、左右各 8px、`--dsw-radius-sm`），只有 `(hover: hover)` 才响应，hover 不产生位移；窄档沿用同一高度与内距，不缩成图标大小的方块。
 - 窄栏（`compact`）沿宽度折叠：`color` = 图标 + 状态圆点，`plain` = 仅图标。
 
 ### 2. `markerStyle` 在 schema 里没有默认值
