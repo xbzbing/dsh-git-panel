@@ -828,10 +828,12 @@ export interface GitRepoEntry {
    * are repositories of their own (their family is their own). */
   readonly anchorPath?: string
   /** Absolute realpath of the primary work tree of the repository this row
-   * belongs to, when the host probed that repository's worktrees. A Git Flow
-   * start with `worktree` creates its checkout under the primary's pool, so the
-   * dialog names that directory instead of guessing from the selected row.
-   * Absent on older hosts and whenever the worktree probe did not answer. */
+   * belongs to, when the host could name it: the row is that primary, or git
+   * could resolve the repository's common git dir. A Git Flow start with
+   * `worktree` creates its checkout under the primary's pool, so the dialog
+   * names that directory instead of guessing from the selected row. Absent on
+   * older hosts, and on a linked checkout whose primary could not be resolved —
+   * the dialog then omits that line rather than name the checkout's directory. */
   readonly primaryRoot?: string
 }
 
@@ -864,12 +866,13 @@ export interface GitRepoList {
    * are not counted against its cap. */
   readonly repos: readonly GitRepoEntry[]
   /** Whether the worktree probe answered. `failed` = git could not list or
-   * certify the repository's checkouts, or could not resolve the workspace
-   * repository itself (timeout, cancelled, git missing) while the probe was
-   * on, so a checkout missing from `repos` (or marked `uncertified`) may still
-   * exist and must not be read as gone. `ok` also covers a probe that did not
-   * run because the setting turned it off or the cwd belongs to no repository.
-   * Absent on older hosts. */
+   * certify **one of the listed repositories'** checkouts, or could not resolve
+   * the workspace repository itself (timeout, cancelled, git missing), so a
+   * checkout missing from `repos` (or marked `uncertified`) may still exist and
+   * must not be read as gone. `ok` also covers a probe that did not run: the
+   * setting turned it off, the cwd belongs to no repository, or a repository had
+   * no pool to probe. Rows the total ceiling could not carry are reported by
+   * `worktreesTruncated` instead. Absent on older hosts. */
   readonly worktrees?: 'ok' | 'failed'
   /** The list stopped at the worktree row ceiling (`REPO_WORKTREE_ROWS_MAX`,
    * 128) and there are more rows than it carries. Unlike `worktrees: 'failed'`
