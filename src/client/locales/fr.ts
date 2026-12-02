@@ -642,6 +642,7 @@ export const fr: Record<GitKey, string> = {
   'cfg.markerPlain': 'Texte simple',
   'cfg.markerLegacyToggle': 'Afficher le marqueur de la barre de saisie (ancien réglage)',
   'cfg.markerLegacyHint': 'Ce host est antérieur aux quatre apparences : seul l’affichage du marqueur se règle ici. Le texte en couleur et le texte simple exigent la même version côté host et client (réinstallez le plugin ou redémarrez dsh).',
+  'cfg.markerMigratedHint': 'Tant qu’aucune apparence n’est choisie, l’ancien réglage décide : si le marqueur était désactivé, « Capsule » s’affiche ici — choisissez une fois pour le fixer.',
   'cfg.hint': 'La capsule est le marqueur arrondi avec bordure ; le texte en couleur retire la bordure et le fond mais garde les couleurs du dépôt et de la branche ; le texte simple utilise des couleurs neutres. Le texte en couleur et le texte simple affichent une icône avant le libellé (les pages de branche utilisent l’icône de branche, la page des fichiers celle du dépôt) et se réduisent à cette icône quand la place manque, avec un point d’état pour le texte en couleur. Désactivé, un point d’état apparaît à côté de l’onglet Git à la place. Les modifications enregistrées s’appliquent immédiatement.',
   'cfg.diffTitle': 'Vue des différences par défaut',
   'cfg.diffHint': 'Choisissez la disposition d’ouverture des différences : unifiée sur une seule colonne, ou côte à côte. Vous pouvez toujours changer pour chaque fichier. Les modifications enregistrées s’appliquent immédiatement.',

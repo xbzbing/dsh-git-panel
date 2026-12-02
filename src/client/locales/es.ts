@@ -642,6 +642,7 @@ export const es: Record<GitKey, string> = {
   'cfg.markerPlain': 'Texto simple',
   'cfg.markerLegacyToggle': 'Mostrar el marcador de la barra de entrada (ajuste antiguo)',
   'cfg.markerLegacyHint': 'Este host es anterior a las cuatro apariencias: aquí solo se puede activar o desactivar el marcador. El texto con color y el texto simple requieren la misma versión en host y client (reinstale el plugin o reinicie dsh).',
+  'cfg.markerMigratedHint': 'Hasta elegir una apariencia decide el interruptor antiguo: si el marcador estaba desactivado, aquí aparece «Cápsula»; elige una vez para fijarla.',
   'cfg.hint': 'La cápsula es el marcador redondeado con borde; el texto con color quita el borde y el fondo pero conserva los colores del repositorio y de la rama; el texto simple usa colores neutros. El texto con color y el simple muestran un icono antes de la etiqueta (las páginas de rama usan el icono de rama, la de archivos el de repositorio) y se pliegan a ese icono cuando falta espacio, con un punto de estado para el texto con color. Desactivado, aparece en su lugar un punto de estado junto a la pestaña Git. Los cambios guardados se aplican de inmediato.',
   'cfg.diffTitle': 'Vista de diferencias predeterminada',
   'cfg.diffHint': 'Elija el diseño con el que se abren las diferencias: unificada es una sola columna en línea; en paralelo, lado a lado. Puede seguir cambiándolo en cada diferencia. Los cambios guardados se aplican de inmediato.',

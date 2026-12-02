@@ -641,6 +641,7 @@ export const en: Record<GitKey, string> = {
   'cfg.markerPlain': 'Plain text',
   'cfg.markerLegacyToggle': 'Show the input-bar marker (legacy setting)',
   'cfg.markerLegacyHint': 'This host predates the four appearances: only the marker can be switched here. Colour and plain text need the host and client on the same version (reinstall the plugin or restart dsh).',
+  'cfg.markerMigratedHint': 'Until an appearance is picked the old switch still decides: a profile that had the marker off shows “Capsule” here — pick once to pin it.',
   'cfg.hint': 'Capsule is the bordered, fully rounded marker; colour text drops the border and fill but keeps the repo and branch colours; plain text uses neutral colours. Colour and plain text show an icon before the label (branch pages use the branch icon, the files page the repository icon) and collapse to that icon in a narrow space, with a status dot for colour text. Off replaces it with a status dot beside the Git tab. Saved changes apply immediately.',
   'cfg.diffTitle': 'Default diff view',
   'cfg.diffHint': 'Choose the layout diffs open with: unified is a single inline column, split is side-by-side. You can still switch per diff. Saved changes apply immediately.',

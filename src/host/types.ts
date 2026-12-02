@@ -49,22 +49,24 @@ export type FontDelta = -1 | 0 | 1
  */
 export type GitPanelPlacement = 'all' | 'tab' | 'sidebar'
 
+/** Every appearance, in the settings form's order. The single value list for
+ * both halves: the union below, the schema factory, the wire decoders and the
+ * form all derive from it, so a new appearance cannot be added to one and
+ * forgotten in another. */
+export const MARKER_STYLES = ['off', 'pill', 'color', 'plain'] as const
+
 /**
  * Input-bar marker appearance (issue #165): `off` hides it (the Git tab keeps
  * its status dot), `pill` is the bordered capsule, `color` drops the capsule
  * chrome but keeps the repo/branch colours, `plain` drops the colours too.
  * Only `color` / `plain` render the leading context icon.
  */
-export type MarkerStyle = 'off' | 'pill' | 'color' | 'plain'
-
-/** Every appearance, in the settings form's order. The single value list for
- * both halves: the schema factory, the wire decoders and the form all read it,
- * so a new appearance cannot be added to one and forgotten in another. */
-export const MARKER_STYLES: readonly MarkerStyle[] = ['off', 'pill', 'color', 'plain']
+export type MarkerStyle = (typeof MARKER_STYLES)[number]
 
 /** Narrow an arbitrary wire/profile value to a known appearance. */
+const MARKER_STYLE_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_STYLES)
 export function isMarkerStyle(value: unknown): value is MarkerStyle {
-  return value === 'off' || value === 'pill' || value === 'color' || value === 'plain'
+  return MARKER_STYLE_SET.has(value)
 }
 
 /**

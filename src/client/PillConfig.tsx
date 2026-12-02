@@ -692,6 +692,14 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
           }),
           h('span', { key: 'text', className: 'gp-cfg__text' }, t('cfg.markerLegacyToggle')),
         ]),
+      // The mirror has no `markerStyle` until a profile picks an appearance:
+      // fresh, or migrated (the host derives `off` from the old boolean and
+      // never writes the field). The capsule shown above is a fallback, not the
+      // live value; say so once, and picking writes the field so the line goes
+      // away.
+      loaded && canPickAppearance && snap?.value?.markerStyle === undefined
+        ? h('p', { key: 'migrated', className: 'gp-cfg__hint' }, t('cfg.markerMigratedHint'))
+        : null,
       h('p', { key: 'hint', className: 'gp-cfg__hint' },
         t(canPickAppearance || !canToggleLegacy ? 'cfg.hint' : 'cfg.markerLegacyHint')),
     ]),

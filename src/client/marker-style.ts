@@ -17,9 +17,19 @@
  */
 import { isMarkerStyle, type MarkerStyle } from './types.js'
 
+/** Whether each appearance renders text rather than the capsule. A Record (not
+ * a comparison chain) so a new appearance must be classified: the compiler
+ * refuses a `MarkerStyle` member that is missing here. */
+const TEXT_MARKERS: Readonly<Record<MarkerStyle, boolean>> = {
+  off: false,
+  pill: false,
+  color: true,
+  plain: true,
+}
+
 /** The appearances that render text instead of the capsule. */
 export function isTextMarker(style: MarkerStyle): boolean {
-  return style === 'color' || style === 'plain'
+  return TEXT_MARKERS[style]
 }
 
 /**
