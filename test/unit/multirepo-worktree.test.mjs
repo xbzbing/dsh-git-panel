@@ -19,8 +19,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG, listSessionRepos, normalizeConfig, resolveWorkspace, runFlowAction, snapshotForSession } from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
+import { canAddressCheckout } from '../../lib/host/core.js'
 import { gitRunner, runGit } from './_git-fixture.mjs'
 import { linkOrSkip } from './_fs-helpers.mjs'
+import { flowRepoContext } from '../../lib/testkit.mjs'
 
 const SID = 'multi-repo'
 
@@ -192,10 +194,11 @@ test('a nested family that cannot be read marks the list incomplete instead of d
     await runGit(broken, ['worktree', 'add', '-q', '-b', 'feature/x', join(broken, '.agents', 'worktrees', 'feature', 'x')])
     const config = normalizeConfig({})
     const base = gitRunner()
+    let failFamily = true
     const deps = {
       ...depsAt(cwd, {
         run: async (argv, options) => {
-          if (argv[1] === 'worktree' && argv[2] === 'list' && options.cwd === broken) {
+          if (failFamily && argv[1] === 'worktree' && argv[2] === 'list' && options.cwd === broken) {
             return { exitCode: null, stdout: '', stderr: '', cancelled: false, timedOut: true }
           }
           return base.run(argv, options)
@@ -207,6 +210,16 @@ test('a nested family that cannot be read marks the list incomplete instead of d
     assert.equal(listed.value.worktrees, 'failed', 'a family nobody managed to read is unknown, not absent')
     assert.equal(listed.value.repos.some((entry) => entry.path === 'repo-b/.agents/worktrees/feature/x'), false)
     assert.equal(listed.value.repos.some((entry) => entry.path === 'repo-b'), true, 'the repository row stays')
+    assert.equal(listed.value.repos.some((entry) => entry.path === 'repo-a'), true, 'the healthy repository stays too')
+    failFamily = false
+    const retried = await listSessionRepos(deps, SID, true, undefined, config.codeWorkspace)
+    assert.equal(retried.ok, true)
+    assert.equal(retried.value.worktrees, 'ok', 'a retry can recover with the same shared caches')
+    const recovered = retried.value.repos.find((entry) => entry.path === 'repo-b/.agents/worktrees/feature/x')
+    assert.ok(recovered, 'the recovered family appears')
+    assert.equal(recovered.disabled, undefined)
+    const resolved = await resolveWorkspace(deps, SID, recovered.path, config.codeWorkspace)
+    assert.equal(resolved.ok, true, JSON.stringify(resolved))
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -636,6 +649,159 @@ test('a start drops the certification window so the new checkout is selectable a
     assert.equal(started.ok, true, JSON.stringify(started))
     assert.equal(deps.worktreeCache.size, 0, 'the window is dropped, not patched')
     assert.equal((await resolveWorkspace(deps, SID, started.createdCheckout.selector, 'auto')).ok, true)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a certified linked anchor can create its primary pool for the first time', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-first-pool-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd)
+    const primary = realpathSync.native(await repoAt(join(base, 'main-a')))
+    const linked = join(base, 'main-a-wt')
+    await runGit(primary, ['worktree', 'add', '-q', '-b', 'topic', linked])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../main-a-wt' }] }))
+    const config = normalizeConfig({ codeWorkspace: 'auto' })
+    const deps = depsAt(cwd)
+    assert.equal(existsSync(join(primary, '.agents', 'worktrees')), false, 'the first start must create the pool')
+    // List before the first pool exists: the pool gate must not make the first
+    // start fail because no worktree has ever been created below the primary.
+    const before = await listSessionRepos(deps, SID, true, undefined, config.codeWorkspace)
+    assert.equal(before.ok, true)
+    assert.deepEqual(before.value.repos.map((row) => row.path), ['../main-a-wt'])
+
+    const started = await runFlowAction(deps, config, {
+      sessionId: SID, repo: '../main-a-wt',
+      action: { kind: 'flow-start', flow: 'feature', branch: 'feature/first', base: 'main', worktree: true },
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    assert.equal(started.createdCheckout?.selector, '../main-a/.agents/worktrees/feature/first')
+    assert.equal(started.snapshot.branch, 'topic', 'the certified anchor keeps its checkout')
+    const after = await listSessionRepos(deps, SID, true, undefined, config.codeWorkspace)
+    const row = rowsOf(after).find((entry) => entry.path === started.createdCheckout.selector)
+    assert.ok(row, 'the first created worktree is listed')
+    assert.equal(row.anchorPath, '../main-a-wt')
+    assert.equal(row.primaryRoot, primary)
+    assert.equal(row.disabled, undefined)
+    const resolved = await resolveWorkspace(deps, SID, row.path, config.codeWorkspace)
+    assert.equal(resolved.ok, true, JSON.stringify(resolved))
+    const sample = await snapshotForSession(deps, config, SID, { repo: row.path })
+    assert.equal(sample.ok, true, JSON.stringify(sample))
+    assert.equal(sample.value.branch, 'feature/first')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a certified linked anchor proves only its own primary, not arbitrary external paths', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-primary-proof-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd)
+    const primary = realpathSync.native(await repoAt(join(base, 'main-a')))
+    const other = realpathSync.native(await repoAt(join(base, 'other', 'main-a')))
+    await runGit(primary, ['worktree', 'add', '-q', '-b', 'topic', join(base, 'main-a-wt')])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../main-a-wt' }] }))
+    const child = join(primary, 'plain-directory')
+    mkdirSync(child)
+    const deps = depsAt(cwd)
+    assert.equal(await canAddressCheckout(deps, cwd, 'auto', primary), true, 'the certified linked root proves its primary')
+    assert.equal(await canAddressCheckout(deps, cwd, 'auto', other), false, 'another repository with the same basename is not owned')
+    assert.equal(await canAddressCheckout(deps, cwd, 'auto', child), false, 'a subdirectory is not a primary checkout')
+    assert.equal(await canAddressCheckout(deps, cwd, 'off', primary), false, 'disabling certification withdraws that proof')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a certified linked anchor still refuses a primary pool symlinked outside its repository', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-primary-pool-escape-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd)
+    const primary = realpathSync.native(await repoAt(join(base, 'main-a')))
+    await runGit(primary, ['worktree', 'add', '-q', '-b', 'topic', join(base, 'main-a-wt')])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../main-a-wt' }] }))
+    const outside = join(base, 'outside')
+    mkdirSync(outside)
+    if (!linkOrSkip(t, outside, join(primary, '.agents'), 'dir')) return
+    const started = await runFlowAction(depsAt(cwd), normalizeConfig({ codeWorkspace: 'auto' }), {
+      sessionId: SID, repo: '../main-a-wt',
+      action: { kind: 'flow-start', flow: 'feature', branch: 'feature/escape', base: 'main', worktree: true },
+    })
+    assert.equal(started.ok, false, JSON.stringify(started))
+    assert.equal(started.error.code, 'invalid-path', 'a reachable primary does not authorize an escaping pool')
+    assert.deepEqual(readdirSync(outside), [], 'nothing is written outside the repository')
+    for (const ref of ['refs/heads/develop', 'refs/heads/feature/escape']) {
+      const exists = await runGit(primary, ['rev-parse', '--verify', '--quiet', ref]).then(() => true, () => false)
+      assert.equal(exists, false, 'the refusal leaves no branch: ' + ref)
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+for (const nested of [false, true]) {
+  test(`a worktree start clears a prior inward refusal (${nested ? 'nested repository' : 'session repository'})`, async () => {
+    const base = mkdtempSync(join(tmpdir(), 'gp-multi-inward-neg-'))
+    try {
+      const cwd = nested ? base : realpathSync.native(await repoAt(base))
+      if (nested) await repoAt(join(cwd, 'repo-a'))
+      const repo = nested ? 'repo-a' : ''
+      const selector = repo === '' ? '.agents/worktrees/feature/login' : `${repo}/.agents/worktrees/feature/login`
+      const deps = depsAt(cwd)
+      const config = normalizeConfig({})
+      const refused = await resolveWorkspace(deps, SID, selector)
+      assert.equal(refused.ok, false, 'the checkout does not yet exist')
+      assert.equal(refused.failure.error.code, 'invalid-repo')
+      assert.equal(deps.rootNegCache.size, 1, 'warm the inward negative cache with this selector')
+      const refusedKey = [...deps.rootNegCache.keys()][0]
+
+      const started = await runFlowAction(deps, config, {
+        sessionId: SID, repo,
+        action: { kind: 'flow-start', flow: 'feature', branch: 'feature/login', base: 'main', worktree: true },
+      })
+      assert.equal(started.ok, true, JSON.stringify(started))
+      assert.equal(started.createdCheckout?.selector, selector, 'the action announces the previously refused selector')
+      assert.equal(deps.rootNegCache.size, 0, 'creation invalidates inward refusals as well as family membership')
+      const listed = await listSessionRepos(deps, SID, true)
+      const row = rowsOf(listed).find((row) => row.path === selector)
+      assert.ok(row, 'the new checkout is listed')
+      assert.equal(row.disabled, undefined)
+      // Resolve before the 15 s window ends, with the same deps a real click
+      // uses; a fresh family list cannot invalidate a refusal on its own.
+      const resolved = await resolveWorkspace(deps, SID, selector)
+      assert.equal(resolved.ok, true, 'the created checkout must not read the earlier refusal: ' + JSON.stringify(resolved))
+      // Listing a hub may cache a new refusal for its non-repository cwd. That
+      // unrelated key is legitimate; only this checkout's old key must stay gone.
+      assert.equal(deps.rootNegCache.has(refusedKey), false)
+      const sample = await snapshotForSession(deps, config, SID, { repo: selector })
+      assert.equal(sample.ok, true, JSON.stringify(sample))
+      assert.equal(sample.value.checkoutRole, 'linked')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+}
+
+test('a linked session with detection disabled does not invent a Git Flow repository context', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-unknown-role-'))
+  try {
+    const primary = realpathSync.native(await repoAt(join(base, 'repo-a')))
+    const linked = join(primary, '.agents', 'worktrees', 'feat', 'multirepo-worktree')
+    await runGit(primary, ['worktree', 'add', '-q', '-b', 'topic', linked])
+    const deps = depsAt(linked)
+    const disabled = await listSessionRepos(deps, SID, false)
+    assert.equal(disabled.ok, true)
+    assert.equal(disabled.value.repos[0].role, undefined)
+    assert.equal(disabled.value.repos[0].primaryRoot, undefined)
+    assert.equal(flowRepoContext(disabled.value.repos, ''), null,
+      'the directory name is not evidence of the repository name or pool prefix')
+    const detected = await listSessionRepos(deps, SID, true)
+    assert.equal(detected.ok, true)
+    assert.deepEqual(flowRepoContext(detected.value.repos, ''), { name: 'repo-a', poolBase: primary })
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

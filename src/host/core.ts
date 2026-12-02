@@ -688,7 +688,7 @@ export async function resolveWorkspace(
   // A selector that leaves the cwd is certified by a `.code-workspace` file the
   // user can edit, so a cached positive answer could outlive the entry that
   // justified it (`rootCache` has no TTL). Those selectors skip the positive
-  // cache; the short-lived negative one still applies.
+  // cache. The short-lived negative cache is also only for inward selectors.
   if (!outward) {
     const cached = deps.rootCache?.get(key)
     if (cached !== undefined) return { ok: true, root: cached }
@@ -1164,11 +1164,17 @@ export async function canAddressCheckout(
   const base = await deps.fs.realpath(cwd).catch(() => cwd)
   const real = await deps.fs.realpath(path).catch(() => path)
   if (isWithin(base, real)) return true
-  // The anchor itself is reachable before it has any worktree: on a first
-  // `worktree` start the pool does not exist yet, so no family describes it.
+  // The certified anchor and its primary are reachable before the first pool
+  // exists. A workspace file may name a linked checkout, so exact membership
+  // alone misses the primary. Prove its own `.git` points at that anchor's
+  // common dir, as the certified family does, without requiring a pool first.
   if (codeWorkspace !== 'off') {
     const external = await sessionExternalRoots(deps, cwd, codeWorkspace)
     if (external.roots.some((root) => samePath(root.root, real))) return true
+    for (const root of external.roots) {
+      const common = await gitCommonDir(deps, root.root)
+      if (common !== null && await isOwnCheckout(deps.fs, common, real, true)) return true
+    }
   }
   const reachable = await admittedCheckouts(deps, cwd, codeWorkspace)
   return reachable.checkouts.some((entry) => samePath(entry.root, real))

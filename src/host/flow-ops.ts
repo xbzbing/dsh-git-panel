@@ -396,12 +396,12 @@ async function ensurePoolIgnored(deps: SnapshotDeps, pool: string): Promise<void
   }
 }
 
-/** The certified checkout set (ADR-0035) is keyed by path and re-verifies what
- * it already holds, so a checkout this request just added or removed is absent
- * from it until the window ends. Dropping it costs one re-certification and
- * makes the new row selectable on the first click. */
+/** Creation/removal changes both family membership and earlier selector
+ * refusals. Drop both windows so a just-created checkout can be selected on
+ * the first click, even if its inward selector was refused before it existed. */
 function invalidateCheckoutCertCache(deps: SnapshotDeps): void {
   deps.worktreeCache?.clear()
+  deps.rootNegCache?.clear()
 }
 
 /** The pool location a `worktree` start will write to, proved before anything
