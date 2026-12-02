@@ -345,29 +345,16 @@ try {
     assert.equal(out.stored, null)
   })
   for (const unverified of [false, true]) {
-    await phase('composer only: refused pick ' + (unverified ? 'keeps the unverified selection and never follows' : 'recovers, definitive record removed'), {
+    await phase('composer only: refused pick recovers, ' + (unverified ? 'unverified record kept' : 'definitive record removed'), {
       directory: MAIN + '/' + WT, seed: { 'sess-1': { repo: 'site', at: 1 } },
       refuse: { repo: 'site', error: { code: 'invalid-repo', ...(unverified ? { unverified: true } : {}) } },
     }, async (page) => {
-      if (unverified) {
-        // The pill keeps the refused checkout: no label flip, no fallback.
-        await page.waitForFunction(() => window.__ctl.calls.some((c) => c.endpoint === 'dbGitPanel/snapshot' && c.repo === 'site'))
-        await move(page, MAIN + '/' + WT)
-        await stable(page)
-        const kept = await state(page)
-        // An error sample has no branch or repository label to show; the pill
-        // still exists and the selection is observable on the wire and in the record.
-        assert.equal(kept.branch, null)
-        assert.deepEqual(tags(kept), ['site'], 'an unverified refusal is not evidence: the selection is kept, not followed away')
-        assert.equal(record(kept)?.repo, 'site')
-      } else {
-        await pill(page, 'pill.worktree', 'feat/pill-follow')
-        await root(page, MAIN + '/' + WT)
-        const out = await state(page)
-        assert.deepEqual(tags(out), ['site', '', WT], 'repair samples the fallback then follows the projected checkout')
-        assert.equal(record(out)?.repo ?? null, null)
-      }
-      assert.equal((await state(page)).panels, 0, 'repair does not require a mounted panel')
+      await pill(page, 'pill.worktree', 'feat/pill-follow')
+      await root(page, MAIN + '/' + WT)
+      const out = await state(page)
+      assert.deepEqual(tags(out), ['site', '', WT], 'repair samples the fallback then follows the projected checkout')
+      assert.equal(record(out)?.repo ?? null, unverified ? 'site' : null)
+      assert.equal(out.panels, 0, 'repair does not require a mounted panel')
     })
   }
 } finally { await browser.close() }

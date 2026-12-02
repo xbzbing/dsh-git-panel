@@ -238,11 +238,11 @@ try {
   })
 
   // ── the sample's verdict ─────────────────────────────────────────────────
-  await phase('an unverified refusal keeps the selected checkout and the record', async () => {
+  await phase('an unverified refusal falls back for this load and keeps the record', async () => {
     const out = await load({ seed: SITE, refuse: { code: 'invalid-repo', cwd: '/mock/workspace', unverified: true } })
     assert.equal(out.error, undefined, out.error)
     assert.equal(out.tags[0], 'site')
-    assert.ok(out.tags.every((tag) => tag === 'site'), 'an unanswered sample cannot cause a default-checkout request')
+    assert.equal(out.tags.at(-1), '', 'an unanswered sample falls back without pretending the checkout is gone')
     assert.equal(out.record?.repo, 'site', 'the next load tries the pick again')
   })
 

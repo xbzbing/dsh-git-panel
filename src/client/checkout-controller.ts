@@ -189,8 +189,6 @@ export class CheckoutController {
             repos: Array.isArray(listed.repos) ? listed.repos : [],
             cwd: typeof listed.cwd === 'string' ? listed.cwd : '',
           }, true)
-          // Publishing can synchronously invalidate or dispose this owner.
-          if (!this.disposed && generation === this.generation) this.refreshConfirmedPick(listed)
         })
         .catch(() => { /* A failed read is not evidence against a remembered pick. */ })
         .finally(() => {
@@ -203,18 +201,6 @@ export class CheckoutController {
     })
   }
 
-  /** A successful retry can heal the retained error view without changing its
-   * selector or waiting for the next snapshot poll. Still-unconfirmed roots do
-   * not create a retry loop. */
-  private refreshConfirmedPick(list: GitRepoList): void {
-    if (repoListIncomplete(list)) return
-    const repo = selectedRepo(this.sessionId)
-    const view = this.git.getSnapshot()
-    if (view.state === 'error' && view.error.code === 'invalid-repo' && view.error.unverified === true
-      && this.git.sampledRepo() === repo && listVerdict(list.repos, repo) === 'keep') {
-      void this.git.refresh()
-    }
-  }
 
   private cancelRead(notify = true): void {
     this.generation += 1

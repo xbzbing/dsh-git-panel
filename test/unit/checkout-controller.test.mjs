@@ -36,7 +36,6 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
   const listeners = new Set()
   const queryListeners = new Set()
   const switches = []
-  const refreshes = []
   const requests = []
   const git = {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
@@ -46,7 +45,6 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
     getRepo: () => repo,
     sampledRepo: () => sampled,
     setRepo(path) { repo = path; switches.push(path); return Promise.resolve() },
-    refresh() { refreshes.push(repo); return Promise.resolve() },
   }
   const remote = {
     query(request, signal) {
@@ -74,7 +72,7 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
     for (const listener of [...queryListeners]) listener()
   }
   return {
-    sessionId, checkout, git, requests, switches, refreshes, storage,
+    sessionId, checkout, git, requests, switches, storage,
     observe: (owner, directory, active = true, discover = true) => checkout.observe(owner, active, directory, discover),
     pick: (path) => selectRepo(sessionId, path),
     get selected() { return selectedRepo(sessionId) },
@@ -307,7 +305,7 @@ test('failed worktree probing neither follows a covering parent nor prunes manua
 })
 
 for (const order of ['snapshot-first', 'list-first']) {
-  test(`partial workspace discovery preserves a matching unverified pick (${order})`, async (t) => {
+  test(`partial list and an unverified refusal fall back for this load without forgetting (${order})`, async (t) => {
     const f = setup(t), panel = Symbol('panel')
     f.pick(SITE.path)
     f.observe(panel, A.root)
@@ -315,17 +313,14 @@ for (const order of ['snapshot-first', 'list-first']) {
     if (order === 'snapshot-first') fail()
     await f.answer(0, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1, partial: true } })
     if (order === 'list-first') fail()
-    assert.equal(f.selected, SITE.path, 'neither answer is evidence for a fallback')
-    assert.equal(f.git.getRepo(), SITE.path)
-    assert.equal(f.record.repo, SITE.path, 'manual intent remains persisted')
-    assert.deepEqual(f.switches, [SITE.path], 'no transient default/own-worktree sample')
+    assert.notEqual(f.selected, SITE.path, 'an unverified refusal falls back for this load')
+    assert.equal(f.record.repo, SITE.path, 'the record survives for the next load')
     for (let i = 0; i < 5; i++) f.observe(panel, A.root)
     await drain()
-    assert.equal(f.requests.length, 1, 'partial discovery does not poll or retry itself')
+    assert.equal(f.requests.length, 1, 'neither answer starts a retry loop')
     f.checkout.refetch()
     await f.answer(1, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1 } })
-    assert.notEqual(f.selected, SITE.path, 'a complete missing row still repairs memory')
-    assert.equal(f.record.repo, SITE.path, 'a missing row alone does not forget storage')
+    assert.equal(f.requests.length, 2, 'only the explicit retry reads the list again')
   })
 }
 
@@ -341,20 +336,6 @@ test('partial workspace discovery cannot follow a covering parent and explicit r
   f.checkout.refetch()
   await f.answer(2, [...ROWS, C], { codeWorkspace: { state: 'applied', roots: 1 } })
   assert.equal(f.selected, C.path, 'one explicit shared refetch completes recovery')
-})
-
-test('a healthy discovery retry resamples a retained unverified selection once', async (t) => {
-  const f = setup(t), panel = Symbol('panel')
-  f.pick(SITE.path)
-  f.observe(panel, A.root)
-  f.publish({ state: 'error', error: { code: 'invalid-repo', unverified: true } }, SITE.path)
-  await f.answer(0, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1, partial: true } })
-  assert.deepEqual(f.refreshes, [], 'an unanswered list cannot start repeated snapshot retries')
-  f.checkout.refetch()
-  await f.answer(1)
-  assert.deepEqual(f.refreshes, [SITE.path])
-  assert.equal(f.selected, SITE.path)
-  assert.equal(f.record.repo, SITE.path)
 })
 
 test('adopting the first configuration sample does not repeat the discovery', async (t) => {

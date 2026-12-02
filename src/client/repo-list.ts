@@ -344,12 +344,12 @@ export function listVerdict(repos: readonly GitRepoEntry[], selector: string): P
 
 /**
  * A failed sample's verdict on the selected repository. Only a refusal git
- * answered forgets the pick; an `unverified` refusal keeps memory and storage
- * until discovery can answer. Missing git falls back without deleting it. Every
+ * answered forgets the pick; an `unverified` refusal falls back for this load
+ * without deleting the record. Missing git falls back without deleting it. Every
  * other failure (timeout, cancel, transport) says nothing about the selector.
  */
 export function sampleVerdict(error: { readonly code: string; readonly unverified?: true }): PickVerdict {
-  if (error.code === 'invalid-repo') return error.unverified === true ? 'keep' : 'forget'
+  if (error.code === 'invalid-repo') return error.unverified === true ? 'drop' : 'forget'
   if (error.code === 'git-unavailable') return 'drop'
   return 'keep'
 }

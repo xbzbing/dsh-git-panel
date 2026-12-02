@@ -305,7 +305,7 @@ test('the list keeps, drops or forgets a remembered selector', async () => {
 test('a failed sample forgets the pick only on a refusal git answered', async () => {
   const { sampleVerdict } = await fresh()
   assert.equal(sampleVerdict({ code: 'invalid-repo' }), 'forget')
-  assert.equal(sampleVerdict({ code: 'invalid-repo', unverified: true }), 'keep', 'an unanswered probe cannot move the in-memory selection either')
+  assert.equal(sampleVerdict({ code: 'invalid-repo', unverified: true }), 'drop', 'an unanswered probe falls back for this load but keeps the record')
   assert.equal(sampleVerdict({ code: 'git-unavailable', detail: 'x' }), 'drop')
   assert.equal(sampleVerdict({ code: 'timeout' }), 'keep')
   assert.equal(sampleVerdict({ code: 'transport' }), 'keep')
