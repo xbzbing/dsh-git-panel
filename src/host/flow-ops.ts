@@ -19,12 +19,12 @@
  * nothing happened would be false.
  */
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { gitCommonDir, mapWorkspaceFailure, readWorktreeInfos, resolveWorkspace, runCommand, snapshotForSession, type GitPanelConfig, type SnapshotDeps } from './core.js'
+import { canAddressCheckout, gitCommonDir, mapWorkspaceFailure, readWorktreeInfos, resolveSessionCwd, resolveWorkspace, runCommand, snapshotForSession, type GitPanelConfig, type SnapshotDeps } from './core.js'
 import { classifyActionFailure, splitRemoteTrackingRef } from './actions.js'
 import { isSafeBranchName, isSafeRemoteName } from './validate.js'
 import { isWithin, samePath } from './repos.js'
 import { FLOW_WORKTREE_POOL } from './types.js'
-import type { FlowKind, FlowStrategy, GitAction, GitActionRequest, GitActionResult, GitErrorCode } from './types.js'
+import type { FlowKind, FlowStrategy, GitAction, GitActionRequest, GitActionResult, GitCreatedCheckout, GitErrorCode } from './types.js'
 
 /** The three actions this module runs. */
 export type FlowAction = Extract<GitAction, { kind: 'flow-start' | 'flow-finish' | 'flow-integrate' }>
@@ -433,12 +433,27 @@ function invalidateCheckoutCertCache(deps: SnapshotDeps): void {
  */
 async function createFlowWorktree(
   deps: SnapshotDeps,
+  config: GitPanelConfig,
+  request: GitActionRequest,
   root: string,
   branch: string,
   base: string,
 ): Promise<{ readonly ok: true; readonly destination: string } | Failure> {
   const primary = await primaryWorkTree(deps, root)
   if (!primary.ok) return primary
+  // The pool sits under the *primary* checkout, which is not necessarily
+  // something this session can list: a nested repository may itself be a linked
+  // worktree of a repository elsewhere, and then no row could lead back to the
+  // checkout this start is about to create — the same "success, nothing appeared"
+  // this feature exists to remove. Refuse before writing anything instead.
+  const cwd = await resolveSessionCwd(deps, request.sessionId)
+  if (!cwd.ok) return { ok: false, error: mapWorkspaceFailure(cwd.failure) }
+  if (!(await canAddressCheckout(deps, cwd.cwd, config.codeWorkspace, primary.path))) {
+    return fail(
+      'flow-worktree-unreachable',
+      `the repository's primary checkout is outside this session's repositories, so the worktree it would create could not be listed: ${primary.path}`,
+    )
+  }
   const destination = worktreePathFor(primary.path, branch)
   if (destination === null) return fail('invalid-name', `the branch cannot become a worktree path: ${branch}`)
   // The pool is where the checkout lands, so it is a write path: a `.agents`
@@ -615,10 +630,43 @@ async function integrate(
 async function snapshotResult(
   deps: SnapshotDeps, config: GitPanelConfig, request: GitActionRequest, output: string,
   failureCode: GitErrorCode = 'git-error',
+  createdCheckout?: GitCreatedCheckout,
 ): Promise<GitActionResult> {
   const snapshot = await snapshotForSession(deps, config, request.sessionId, { repo: request.repo })
   if (!snapshot.ok) return fail(failureCode, 'snapshot after action failed')
-  return { ok: true, snapshot: snapshot.value, output }
+  return { ok: true, snapshot: snapshot.value, output, ...(createdCheckout !== undefined ? { createdCheckout } : {}) }
+}
+
+/**
+ * Describe a checkout this request created as the selector the client already
+ * uses for it. The dialog cannot work it out on its own: the pool sits under the
+ * repository's *primary* checkout, which is not the selected row when that row
+ * is a linked worktree, and it is outside the cwd for a repository a
+ * `.code-workspace` file certifies.
+ */
+/**
+ * Describe a checkout this action created as the selector the list will carry.
+ *
+ * The list spells rows from their real path (`worktreeCheckouts` realpaths every
+ * record), so a pool that is a symlink — legal when it points inside its own
+ * repository — would otherwise be announced under the link spelling, and the
+ * switcher would select a selector no row has.
+ */
+async function createdCheckoutOf(
+  deps: SnapshotDeps,
+  sessionId: string,
+  root: string,
+  branch: string,
+): Promise<GitCreatedCheckout> {
+  const cwd = await resolveSessionCwd(deps, sessionId)
+  if (!cwd.ok) return { root, branch }
+  const base = await deps.fs.realpath(cwd.cwd).catch(() => cwd.cwd)
+  const real = await deps.fs.realpath(root).catch(() => root)
+  const rel = relative(base, real)
+  // `relative` cannot express another Windows drive, and a checkout is never the
+  // cwd itself; both stay root-only. POSIX separators keep it a wire path.
+  if (rel === '' || isAbsolute(rel)) return { root, branch }
+  return { root, branch, selector: rel.split(sep).join('/') }
 }
 
 /** `flow-start`: create the flow branch (and `develop` on the first feature
@@ -673,7 +721,7 @@ async function startFlow(
   let worktree: { readonly ok: true; readonly destination: string } | Failure | null = null
   let output = ''
   if (action.worktree === true) {
-    worktree = await createFlowWorktree(deps, root, action.branch, effectiveBase)
+    worktree = await createFlowWorktree(deps, config, request, root, action.branch, effectiveBase)
     if (!worktree.ok) {
       // Do not leave the repository changed behind a reported failure: the
       // `develop` branch this action created is the only thing to undo.
@@ -699,6 +747,12 @@ async function startFlow(
     }
     return fail('git-error', `created flow branch has no commit: ${action.branch}`)
   }
+  // The checkout exists from here on; only a rollback removes it. Describe it
+  // once, before the publish branch, so a success that also pushed still tells
+  // the client where to land.
+  const created = worktree !== null && worktree.ok
+    ? await createdCheckoutOf(deps, request.sessionId, worktree.destination, action.branch)
+    : undefined
   if (action.pushRemote !== undefined) {
     // `-u` is the same publish contract as the Publish button: the remote
     // branch is created and becomes the new branch's upstream, so a later
@@ -719,12 +773,13 @@ async function startFlow(
         : await rollbackStartedBranch(deps, root, action.branch, { name: start.name, oid: startOid.oid }, createdBranchOid.oid, createdDevelop)
       return rolledBack ? pushed : partial(pushed)
     }
-    return snapshotResult(deps, config, request, pushed.stdout, 'flow-partial')
+    return snapshotResult(deps, config, request, pushed.stdout, 'flow-partial', created)
   }
   return snapshotResult(
     deps, config, request,
     worktree !== null && worktree.ok ? worktree.destination : output,
     'flow-partial',
+    created,
   )
 }
 

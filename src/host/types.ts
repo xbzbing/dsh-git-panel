@@ -637,6 +637,10 @@ export type GitErrorCode =
   // already moved — so the host proves it first. Nothing was changed; the
   // message names the branch and the checkout holding it.
   | 'flow-checkout-conflict'
+  /** `flow-start` with `worktree` refused: the repository's primary checkout is
+   * outside every repository this session reaches, so its pool could not be
+   * listed again. Nothing was written. */
+  | 'flow-worktree-unreachable'
   // Deleting a branch git still considers checked out: the current branch, or
   // one checked out in another worktree of the same repository. Deleting it
   // there would leave that worktree without its HEAD, so git refuses.
@@ -725,8 +729,28 @@ export type GitErrorCode =
   | 'write-denied'
   | 'write-failed'
 
+/** A checkout an action just created, so the client can select it without
+ * re-deriving where the host put it (a flow worktree lands under the
+ * repository's primary checkout, which the client cannot see when the selected
+ * row is a linked worktree, and outside the cwd for an external repository). */
+export interface GitCreatedCheckout {
+  /** cwd-relative selector for the new checkout; absent when `relative` cannot
+   * express it (another Windows drive), in which case the client only refreshes
+   * the list. */
+  readonly selector?: string
+  /** Absolute realpath of the new checkout. */
+  readonly root: string
+  readonly branch: string
+}
+
 export type GitActionResult =
-  | { readonly ok: true; readonly snapshot: GitSnapshot; readonly output?: string }
+  | {
+    readonly ok: true
+    readonly snapshot: GitSnapshot
+    readonly output?: string
+    /** Set by `flow-start` with `worktree`: the checkout this request created. */
+    readonly createdCheckout?: GitCreatedCheckout
+  }
   | { readonly ok: false; readonly error: { readonly code: GitErrorCode; readonly message?: string } }
 
 export interface GitActionRequest {
@@ -797,6 +821,18 @@ export interface GitRepoEntry {
   readonly disabled?: 'outside' | 'uncertified' | 'stale'
   /** git's `locked` flag on this worktree (display only). */
   readonly locked?: boolean
+  /** Selector of the repository this row is a checkout of: '' for the cwd's own
+   * repository, otherwise that repository's row path. A worktree row repeats it
+   * so the client can name the repository a Git Flow start will run in without
+   * parsing the checkout's own path. Absent on older hosts, and on rows that
+   * are repositories of their own (their family is their own). */
+  readonly anchorPath?: string
+  /** Absolute realpath of the primary work tree of the repository this row
+   * belongs to, when the host probed that repository's worktrees. A Git Flow
+   * start with `worktree` creates its checkout under the primary's pool, so the
+   * dialog names that directory instead of guessing from the selected row.
+   * Absent on older hosts and whenever the worktree probe did not answer. */
+  readonly primaryRoot?: string
 }
 
 /** Why a configured `.code-workspace` file is unusable (`state: 'invalid'`).
@@ -818,11 +854,14 @@ export interface GitRepoList {
    * ones by path, then the roots a `.code-workspace` file certifies. Empty
    * outside any repository with nothing to scan or certify.
    *
-   * The list has two independent ceilings: `repoLimit` (default 50, user
-   * configurable 10–100) bounds the repositories the worktree probe and the
-   * filesystem scan find, and the workspace file adds at most
-   * `CODE_WORKSPACE_MAX_ROOTS` (50) certified roots on top of it — they are not
-   * probed by that scan, so they are not counted against its cap. */
+   * The list has two independent ceilings, one per kind of row: `repoLimit`
+   * (default 50, user configurable 10–100) bounds the repository rows — the
+   * cwd's own repository and the repositories the filesystem scan finds — and
+   * 128 worktree rows are listed under them in total. A checkout is not a
+   * repository, so a repository with many of them does not use up the scan's
+   * slots. The workspace file adds at most `CODE_WORKSPACE_MAX_ROOTS` (50)
+   * certified roots on top of that: they are not probed by that scan, so they
+   * are not counted against its cap. */
   readonly repos: readonly GitRepoEntry[]
   /** Whether the worktree probe answered. `failed` = git could not list or
    * certify the repository's checkouts, or could not resolve the workspace
