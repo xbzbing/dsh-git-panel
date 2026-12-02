@@ -46,7 +46,7 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 
 Git Flow 入口位于 Git 总览的分支列表，支持 Feature、Release、Hotfix 的开始、整合和完成；入口默认开启，可在「什么是 Git Flow」弹窗里关闭，并在插件设置中重新开启。它按 `develop`、`main` / `master` 以及 `feature/*`、`release/*`、`hotfix/*` 约定工作。完成操作会预览目标 branch、集成方式、tag、push 和删除步骤，并在写入前要求确认。
 
-开始对话框还提供「在 worktree 中创建」（仅当宿主声明 `capabilities.flowWorktree` 时显示，默认不勾选）：分支与检出会建在主检出的 `.agents/worktrees/<分支名>`，目录名规则与 dsh 的 worktree 池一致，当前检出保持原分支和未提交改动；勾选后表单会显示确切目录。finish 在第一次切换之前会证明落点分支与 `develop` 没有被别的检出占用，否则以 `flow-checkout-conflict` 在写入前拒绝并指出占用的检出。见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
+开始对话框还提供「在 worktree 中创建」（仅当宿主声明 `capabilities.flowWorktree` 时显示，默认不勾选）：分支与检出会建在主检出的 `.agents/worktrees/<分支名>`，目录名规则与 dsh 的 worktree 池一致，当前检出保持原分支和未提交改动；勾选后表单会显示确切目录。多仓库会话（工作区目录不是仓库，或 `.code-workspace` 枢纽）里，落点锚定的是**当前选中的那个仓库**：对话框会写明「将在仓库 X 中创建」与 `X/.agents/worktrees/<分支名>`，创建成功后面板重取仓库列表并直接切到新检出，标签页记录随之更新。finish 在第一次切换之前会证明落点分支与 `develop` 没有被别的检出占用，否则以 `flow-checkout-conflict` 在写入前拒绝并指出占用的检出。见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
 Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面截图和从 Feature 到 Release / Hotfix 的完整案例。finish push 会包含 release / hotfix 的新 tag 和本次移动的长期 branch。多步操作失败可能返回 `flow-partial`，请先刷新并检查 branch、tag 和 remote，再按当前状态重试。release / hotfix 的 merge、tag 和 develop 回合并已完成时，host 可以识别状态并继续后续步骤。完整操作说明见 [Git Flow 使用帮助](docs/git-flow-user-guide.zh.md)，安全约束与实现边界见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
@@ -66,7 +66,7 @@ Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面
 
 - folder 的 `path` 可以相对工作区文件，也可以写绝对路径。它要经 realpath 落在会话目录之外，且 `git rev-parse --show-toplevel` 正好等于该目录，才会成为一行；子目录、普通目录、以及指回会话目录的 folder 都会被跳过（后者已经由扫描列出，不重复成行）。
 - `folders[].name` 就是那一行的显示名；一次最多 50 个根，超出的忽略。
-- 外部根只把 folder 自己当作一行，不展开它自己的 worktree。
+- 外部根以 folder 自己为一行，并展开它自己的 worktree：Git Flow 的「在 worktree 中创建」落在**该仓库**的 `.agents/worktrees/<分支名>`，不展开就没有行通向它。展开不新增授权——根仍要先由工作区文件认证，家族里每条检出仍要证明自己属于那个仓库；把设置关掉，根与家族一起消失。
 - 会话目录里有工作区文件而设置仍是「关闭」时，仓库切换器顶部就地提示（工作目录不是仓库时，提示落在文件浏览的通知条），点一次即开启。这是插件级设置，开启后对所有会话生效；提示本身不改变任何行为。
 - 文件用不了时会说清是哪一项检查拒绝的：名字不合法、软链指向目录外、同名目录占位、文件过大、读不出来，或内容不是工作区文件——最常见的是 `folders` 某项缺 `path`；JSONC 的注释与尾逗号是支持的。
 

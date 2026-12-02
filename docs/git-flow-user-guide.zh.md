@@ -112,9 +112,9 @@ Hotfix 应从当前生产主线开始，完成后会同时进入主线和 develo
 
 开始对话框提供「在 worktree 中创建」（宿主声明了对应能力时才显示，默认不勾选）：
 
-1. 勾选后，表单会显示分支将落在 `.agents/worktrees/<分支名>`。
+1. 勾选后，表单会显示分支将落在 `.agents/worktrees/<分支名>`；多仓库会话里还会写明它属于哪个仓库（`<仓库>/ .agents/worktrees/<分支名>`）。
 2. 面板在仓库主检出创建该目录与 linked worktree，分支名即目录名（`feature/payment` → `.agents/worktrees/feature/payment`），与 dsh 的 worktree 池同目录、同命名规则。
-3. 当前检出保持原分支与未提交改动；新检出会立刻出现在仓库切换器里，会话进入后（`enter_worktree`）面板按跟随设置自动切换过去。
+3. 当前检出保持原分支与未提交改动；面板会自己切到新检出（并记住这个选择），会话进入后（`enter_worktree`）面板按跟随设置继续跟着走。
 4. 是否推送、首次创建 `develop`、失败回滚等行为与不勾选时完全一致。
 
 池目录首次创建时会带上自忽略的 `.gitignore`（内容为 `*`），因此 `.agents/` 不会出现在变更列表里；若仓库已有 `.agents/worktrees` 但缺这个文件，面板不会替你补写。目录名固定为 `.agents/worktrees`（dsh worktree 服务的默认 `directory`）：如果你把那个设置改成了别的目录，面板仍写这里，`enter_worktree` 按名字就找不到它。若另一个检出正占着 finish 要切换的分支（flow 分支本身、落点分支或 `develop`），完成会在写入前以 `flow-checkout-conflict` 拒绝，并指出占用它的检出——因此从 worktree 开始的分支，请在那个检出里完成（面板会跟随会话切换过去）。目录被删掉但 worktree 记录还在时，git 仍拒绝检出该分支，提示里会让你先 `git worktree prune`。
@@ -203,4 +203,4 @@ Git Flow 入口默认开启。如果不使用这套分支模型，可以在「�
 - 不提供冲突编辑器。
 - 不提供 force push。
 - 入口和行为以当前仓库的 branch convention 为基础，不自动读取 `gitflow.*` 配置。
-- 开始可以在主检出的 `.agents/worktrees` 创建 linked worktree（见 [ADR-0037](adr/0037-git-flow-operations.md)）；finish 会先证明要切换的分支没有被别的检出占用，否则以 `flow-checkout-conflict` 拒绝。
+- 开始可以在**选中仓库**主检出的 `.agents/worktrees` 创建 linked worktree（见 [ADR-0037](adr/0037-git-flow-operations.md)）；工作区里有多个仓库、或 cwd 不是仓库（`.code-workspace` 枢纽）时，落点跟着当前选中的仓库走，动作结果会带回新检出的选择器，面板因此能直接切过去。finish 会先证明要切换的分支没有被别的检出占用，否则以 `flow-checkout-conflict` 拒绝。

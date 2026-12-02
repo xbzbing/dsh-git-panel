@@ -1,6 +1,6 @@
 # ADR-0035：工作区文件的可发现性与 cwd 外 worktree 的可选性
 
-- 状态：Accepted（2026-11-13）；认证判据、缓存语义与 `uncertified` 行由同日修订补齐（身份校验取代「记录即证据」）
+- 状态：Accepted（2026-11-13）；认证判据、缓存语义与 `uncertified` 行由同日修订补齐（身份校验取代「记录即证据」）；2026-12-02 修订：认证集合按 **anchor**（会话可及的每个仓库根）展开，列表与门共用同一套 family（issue #162）
 - 相关：issue #125、PR #122、ADR-0030、`src/host/core.ts`（`listSessionRepos`、`certifiedCheckouts`、`buildCheckouts`）、`src/host/repos.ts`（`repoDirCertified`）、`src/host/code-workspace.ts`（`listWorkspaceFiles`）、`src/host/worktrees.ts`、`src/client/PillConfig.tsx`、`src/client/ReposSection.tsx`、`src/client/Panel.tsx`
 
 ## Context
@@ -29,9 +29,11 @@ issue #125 报告：`.code-workspace` 功能本身按设计工作，但**没有�
 - 写配置后客户端显式重取 `repo-list`（写的是插件级 setting，host 会重建服务，一次读取可能仍拿到旧值，因此安排两次读取）。
 - `applied` 带 `partial: true` 时显示「部分目录暂未确认」及「重试」，即使已有根或零个根也不改用空仓库提示。`partial` 来自未应答的探测，不比较 folder 数与根数（去重、cwd 内条目和非仓库目录本来就会被过滤）。重试只调用共享检出控制器的 `repo-list`，不写配置、不要求设置服务；在途时禁用，失败后可再试。不新增轮询或绕过取消的自动重试。
 
-### 2. `repoDirCertified` 接受会话自己仓库的**每一个** checkout，但按身份判定
+### 2. `repoDirCertified` 接受会话可及的**每个 anchor** 的每一个 checkout，但按身份判定
 
-第三道门原先只认主工作树（一个目录），现在认该仓库的全部 checkout。**「记录存在」不等于「这个仓库拥有它」**：`git worktree list` 只是回放 `.git/worktrees/<id>/gitdir` 里写的路径，那是一份普通可写文件，不回链校验。两条实测过的路都证明不能直接信记录：手写一条 `gitdir` 指向另一个仓库的 `.git`，那个目录会被报成「本仓库的 worktree」；把一个带 worktree 的仓库整目录 `cp -R`（tar 解包、备份恢复同理），副本的记录仍写着原机绝对路径，副本就会声称别人的 checkout 是自己的。克隆确实带不出记录，但「只有 `git worktree add` 会产生记录」不成立。
+第三道门原先只认主工作树（一个目录），现在认每个 anchor 的全部 checkout。**「记录存在」不等于「这个仓库拥有它」**：`git worktree list` 只是回放 `.git/worktrees/<id>/gitdir` 里写的路径，那是一份普通可写文件，不回链校验。两条实测过的路都证明不能直接信记录：手写一条 `gitdir` 指向另一个仓库的 `.git`，那个目录会被报成「本仓库的 worktree」；把一个带 worktree 的仓库整目录 `cp -R`（tar 解包、备份恢复同理），副本的记录仍写着原机绝对路径，副本就会声称别人的 checkout 是自己的。克隆确实带不出记录，但「只有 `git worktree add` 会产生记录」不成立。
+
+**anchor** 是已经被另一道门认可的仓库根：cwd 自己（或包住 cwd）的仓库、cwd 内扫描出的仓库、`.code-workspace` 认证的外部根（ADR-0030）。认证集合是这些 anchor 各自 family 的并集，因此信任链是 `cwd →（既有的包含 / allow-list 精确匹配）anchor →（`isOwnCheckout` 归属证明）checkout`：新增的只有第二跳，一个路径要先被用户已经打开的方式点名，才谈得上拥有它的检出。nest 在 cwd 里的 checkout 不经过这道门——`repoDirFor` 的 realpath 包含就够了。
 
 因此认证改由身份决定（`isOwnCheckout` / `checkoutGitDir`，不额外起进程）：
 
@@ -39,19 +41,30 @@ issue #125 报告：`.code-workspace` 功能本身按设计工作，但**没有�
 - 链接工作树的 `.git` 必须是文件，其 `gitdir:` 指向 `<common-dir>/worktrees/` 下的一条记录；
 - 不合格的记录不进入认证集合，选择器因此被拒；`repo-list` 里对应的行标 `disabled: 'uncertified'`（行与门同源，见下）。
 - 判定其余部分不变：向外选择器、`../` 形态、realpath 与集合成员精确相等、非 `.git`、拒绝绝对路径；另外拒绝带 `:` 的选择器——`C:..\..\x` 是盘符相对路径，`isAbsolute` 抓不到而 `resolve` 会把它重定基到进程当前盘，真实路径与选择器指的不是同一个目录。
-- **缓存存身份而非路径**：条目是 `{root, gitdir, primary}` 加上 `commonDir`，每次命中重新校验一遍（一次 `stat` + 一次 `readFile`，不起进程），所以「同一路径在 15 秒窗口内被换成另一个仓库」会被当场丢弃并重扫，而不是因为字符串相同就放行。TTL 15 秒（`WORKTREE_CERT_CACHE_MS`），条目上限 32 个 cwd（`WORKTREE_CERT_CACHE_MAX`，超出整表清空，与 `.code-workspace` 扫描缓存一致）。
+- **缓存存身份而非路径**：条目是 `{root, gitdir, primary, commonDir}`，身份**逐条**携带（一个集合可以横跨多个仓库），每次命中重新校验一遍（一次 `stat` + 一次 `readFile`，不起进程），所以「同一路径在 15 秒窗口内被换成另一个仓库」会被当场丢弃并重扫，而不是因为字符串相同就放行。TTL 15 秒（`WORKTREE_CERT_CACHE_MS`），条目上限 32 个（cwd, `codeWorkspace`）组合（`WORKTREE_CERT_CACHE_MAX`，超出整表清空，与 `.code-workspace` 扫描缓存一致）；设置变了就换了 key，外部那一半不会沿用旧文件给出的认证。
 - **失败不缓存**：`git worktree list` 被取消/超时与「仓库没有 worktree」必须区分——前者返回 `null`、不写缓存、也不写负缓存。一次被打断的请求（切仓库、关面板）不该让这一类行在整个窗口内都点不动。
 - **未命中重读一次**：集合拒绝某选择器时，先丢掉缓存按新记录再算一次，仍拒绝才报 `invalid-repo` 并写 15 秒负缓存。否则 `git worktree add` 之后的第一次点击会撞上「行已经出现、门还拿着旧集合」。
 - 认证集合上限 64 条（`WORKTREE_CERT_MAX`），bare 记录、目录已不存在的记录不进入集合；**列表的行也按同一集合决定可选性**（`worktreeCheckouts` 接收该集合），所以第 65 条及之后的行显示为 `uncertified` 而不是「可选但点了报错」。
 - `worktrees.ts` 只对**没有相对选择器**的 checkout 保留 `disabled: 'outside'`：Windows 上跨盘符的 worktree 在 `relative` 之后仍是绝对路径，三道门都会拒绝，行留下并说明原因。
 
-### 3. 外部根保持扁平
+### 3. 每个 anchor 展开自己的 family，展开只由池触发
 
-由工作区文件引入的仓库各占一行，**不**展开它自己的 worktree。ADR-0030 原先写的「外部仓库的 worktree 家族在选中该仓库之后才可见」与实现不符，也不再实施：`repo-list` 是 cwd 作用域的，展开所有外部根的家族会是每个外部根一次 `git worktree list`（上限 50 个根、30 秒一次轮询），而需要它的用户已经把要用的根写进了 `folders[]`。ADR-0030 的相应段落已按此修正。
+由工作区文件引入的仓库各占一行，**并且**展开它自己的 worktree family。2026-11-13 的修订曾明确不展开，理由是成本：`repo-list` 是 cwd 作用域的，展开全部外部根的家族要为每个根各起一次 `git worktree list`。issue #162 把这条取舍推翻了——Git Flow 的 `worktree` 落点是**该仓库**的 `.agents/worktrees/<分支名>`，不展开就没有任何一行通向它，用户看到的是「勾了 worktree、提示成功、列表没变化、再点一次报 branch exists」。
+
+成本用两道闸收住，而不是回到不展开：
+
+- **池探针**：cwd 自己的仓库仍然无条件读记录（手工 `git worktree add` 到任何位置的 checkout 都是可操作的行，这是本节前半段的既有契约）；其它 anchor 先 `stat` 它的 `.agents/worktrees`，没有池就用一次 stat 结案，不起进程。本功能的第一个 worktree 会创建池，所以行出现在创建之后的那次重取里。
+- **总行数上限**：一次列表最多 `REPO_WORKTREE_ROWS_MAX`（128）条 worktree 行，按 anchor 顺序分配；被截断时整份列表标 `worktrees: 'failed'`——「还有，但没读完」，客户端因此不修剪记忆的选择（ADR-0038）。worktree 行不占 `repoLimit`（存储库数量上限）的名额：那个上限只约束**仓库行**（cwd 自己的仓库与扫描出的嵌套仓库），检出不是仓库。早先按「worktree 行先占名额」实现时，主仓库只要有十个 worktree，嵌套仓库就被整个挤出列表——一个上限管了两类行，正是多仓库会话最不该出现的退化。
+
+行的可选性仍由**门实际会放行的集合**决定，这是本节的硬约束（列表承诺可选、点了却报 `invalid-repo` 正是 issue #162 的形态）：nest 在 cwd 内的 checkout 走 `repoDirFor`；cwd 之外的只有第三道门的成员可选。第三道门的集合只并**它覆盖的 anchor**——cwd 自己的仓库与工作区文件认证的外部根。扫描出的嵌套仓库由包含关系认可，但「包含一个目录」不是「对它的 worktree 可能指向的另一棵目录树的授权」，所以嵌套 anchor 家族里逃出 cwd 的 checkout 一律标 `disabled: 'uncertified'`，列出行与原因而不是许诺一次会被拒的切换；它们在 cwd 内的 checkout 照旧可选。工作区文件关掉，外部 anchor 及其整个 family 一起消失——展开不新增授权，只让已授权的根可操作。
+
+配套的写入侧约束：`flow-start` 的 `worktree` 落点在**主检出**的池里，而主检出不一定是本会话能列出的目录（嵌套 anchor 自己就是别处仓库的 linked worktree 时如此）。因此在创建之前先用 `canAddressCheckout` 判定「这个池是否落在本会话可达的范围内」——cwd 之内，或第三道门集合里的一个 checkout——不可达就报 `flow-worktree-unreachable` 且什么都不写，而不是创建出一个列表永远指不回去的检出。
 
 ## Consequences
 
-- 正面：issue #125 的两条诉求（可发现、有控件）都在默认 `off` 下满足；用户从「知道配置键」变成「点一下」。cwd 外的工作树不再出现在列表里却不可选，行与门的判据只剩一条：`realpath ∈ cwd ∪ 已验证归属的 checkout 集合 ∪ 工作区文件的 allow-list`，且这个集合同时决定行的可选性。
+- 正面：issue #125 的两条诉求（可发现、有控件）都在默认 `off` 下满足；用户从「知道配置键」变成「点一下」。cwd 外的工作树不再出现在列表里却不可选，行与门的判据只剩一条：`realpath ∈ cwd ∪ 已验证归属的 checkout 集合（每个 anchor 的 family） ∪ 工作区文件的 allow-list`，且这个集合同时决定行的可选性。
+- 正面（2026-12-02）：多仓库会话里 Git Flow 的 `worktree` 真正闭环——分支建在目标仓库的主检出池里，行出现在该仓库下面（带 `anchorPath` / `primaryRoot`），点击即可进入，完成后还能在同一面板里 finish（issue #162）。
+- 代价（2026-12-02）：有池的 anchor 每个多一次 `git worktree list`（并发执行）；列表行数上界从「仓库数」变成「仓库数 + 每个仓库的 worktree」，因此有了 `REPO_WORKTREE_ROWS_MAX`，截断时列表自报不完整。嵌套仓库的 worktree 若被手工建到 cwd 之外，它只能是一行 `uncertified` 而不可选——换取的是「列表说可选」与「门放行」永远同一答案。
 - 代价：`off` 时只要 cwd 里有工作区文件就会显示一行提示，用户即使是有意关闭也会看到它——提示不可关闭，这是有意的（它就是本 ADR 要修的那个沉默）。若要更强的「别再提示我」，需要一个新的显式状态，本期不做。
 - 行为变更：已有用户（`detectCheckouts` 默认开）会突然多出若干**可选**的 cwd 外 worktree 行。这是 ADR 之内的放宽，但对外是可见变化，发布说明必须写明。
 - 写入面随之扩大：选中 cwd 外 worktree 后，文件编辑落在那里。编辑边界（白名单后缀、2 MiB、UTF-8 往返、`baseSha256` 比对、原子替换）不变，只有「选中的根」变了。

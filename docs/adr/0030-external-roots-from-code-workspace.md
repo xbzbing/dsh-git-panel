@@ -1,6 +1,6 @@
 # ADR-0030：由 `.code-workspace` 文件认证工作区外的仓库根
 
-- 状态：Accepted（2026-11-10）；`off` 的提示方式与 cwd 外 worktree 的判据由 ADR-0035 修订
+- 状态：Accepted（2026-11-10）；`off` 的提示方式与 cwd 外 worktree 的判据由 ADR-0035 修订；2026-12-02 由 ADR-0035 再度修订：外部根作为 anchor 展开自己的 worktree family（issue #162）
 - 相关：issue #121、ADR-0006、ADR-0024、`src/host/code-workspace.ts`、`src/host/repos.ts`、`src/host/core.ts`、`src/host/queries.ts`
 
 ## Context
@@ -34,7 +34,7 @@
 - 代价：workspace 文件成为第二个认证来源，而它是 cwd 内的一个普通文件。两种来源都成立：agent 可以改写它；cwd 通常是刚克隆下来的仓库，因此**提交在仓库里的 `*.code-workspace` 也能做到这件事**——`folders: [{ "path": "../.." }]` 或更上几层，就能把任何一个上层 git 检出拉进列表，行看起来和别的仓库行没有区别，而 `allowFileEdit` 默认是开的，点一下就能按编辑白名单写进那个目录。控制点仍然是：功能默认关闭（不跟随 `detectCheckouts`）、行标记为 external、每个根必须通过 `git rev-parse --show-toplevel`。这是显式接受的取舍，也是默认 `off` 而非跟随 `detectCheckouts` 的原因。曾考虑但本期不做的加固：`auto` 只接受 git 未跟踪的文件（显式命名仍然放行）、只接受 cwd 的兄弟目录、在行内提示里同时显示来源文件——都留作后续。
 - 一次扫描最多**尝试**前 `CODE_WORKSPACE_MAX_ATTEMPTS`（200）个 folder 条目并最多**产出** `CODE_WORKSPACE_MAX_ROOTS`（50）个根：产出上限只数成功者，若不给尝试设上限，一个 1 MiB 的文件里上万个条目会各付一次 realpath 与 `.git` 预探针，其中带着 `.git` 条目的还会各起一次 `git rev-parse`。`repo-list` 缓存未命中（含 60 秒 TTL 到期后的重扫）都受这两条上限约束；`.git` 文件系统预探针（ADR-0005 的「锁仓库根、有界输出」不变，只是不启进程）让「folder 指向普通目录」的常见情况零进程。
 - 列表因此有两个互不相关的上限：文件系统扫描受 `repoLimit`（默认 50，用户可在 10–100 之间配置）约束，workspace 文件在它之上再加最多 `CODE_WORKSPACE_MAX_ROOTS`（50）个已认证的根——这些根不经过扫描、不该占扫描的名额。代价是一次 `repo-list` 最多 `repoLimit` + 50 行（默认 100，上限 150）。
-- 外部仓库只以一行独立根进入列表，**不**展开它自己的 worktree（ADR-0035 修订）：`repo-list` 是 cwd 作用域的，展开全部外部根的家族要在每次轮询里为每个根各起一次 `git worktree list`；需要某个 worktree 时在 `folders[]` 里点名即可。
+- 外部仓库以一行独立根进入列表，**并**展开它自己的 worktree family（ADR-0035 2026-12-02 修订）：Git Flow 的 `worktree` 落点在该仓库的 `.agents/worktrees/<分支名>`，不展开就没有行通向它。展开不新增授权——外部根仍要先由本文件认证，家族里的每条 checkout 仍要证明自己属于该仓库；池不存在时一次 `stat` 结案，不为此起进程。需要更强隔离时把设置关掉，根与它的家族一起消失。
 - 刻意不复刻 VS Code 的「缺失文件夹仍保留为带警告的行」：这个列表是仓库列表，不是文件树，不是 checkout 的文件夹没有行可放。识别状态已经说明文件是否可用，不需要为此新增行类型。
 - 只读端点之外没有任何新写入面：`writeFile` 仍是唯一写文件的端点，其 realpath 包含检查现在以选中的根为准。
 - 需要同 PR 更新的文档：`README.md` / `README.en.md` 的权限与边界一节（「不在工作区外读文件」的措辞）、配置项说明、`AGENTS.md` 的安全不变量（两道门变三道门）。ADR-0024 不被取代，只修正适用范围。
