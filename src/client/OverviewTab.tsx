@@ -1181,9 +1181,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       initialName,
       remoteName,
       worktreeSupported: snapshot.capabilities?.flowWorktree === true,
-      ...(flowRepo !== undefined
-        ? { repoName: flowRepo.name, repoBranch: flowRepo.branch, worktreeBase: flowRepo.poolBase }
-        : {}),
+      ...(flowRepo !== undefined ? { repoName: flowRepo.name, worktreeBase: flowRepo.poolBase } : {}),
       remoteBranches: flowRemoteNames,
       busy: flowBusy,
       error: opError,

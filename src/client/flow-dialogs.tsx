@@ -25,6 +25,7 @@ import {
   type FlowFinishRequest, type FlowFinishTargets, type FlowKind,
   type FlowStartRequest, type FlowStrategy,
 } from './flow.js'
+import { splitInlineCode } from './inline-code.js'
 
 /** The convention's own vocabulary: these stay English in every UI, as in the
  * reference flow editor (`Feature 名称`), because they name branch prefixes. */
@@ -82,14 +83,11 @@ export interface FlowStartArgs {
    * offer creating the branch as a worktree (an older host would read the
    * field as absent and switch this checkout instead). */
   readonly worktreeSupported?: boolean
-  /** The repository this start runs in, by display name (the anchor's, not the
-   * selected checkout's). Named in the form and in the worktree hint, so the
-   * destination is not a guess. Absent when the list could not name it. */
+  /** The repository this start runs in: the primary checkout's directory name
+   * (or the workspace file's label), never the linked checkout the session sits
+   * in. Named in the form's first line, so the destination is not a guess.
+   * Absent when the list does not carry the selected row. */
   readonly repoName?: string
-  /** The branch of the anchor's own checkout: the form reads
-   * `<repository>/<branch>`, so a session sitting in a linked worktree still
-   * says which repository and which checkout it starts from. */
-  readonly repoBranch?: string | null
   /** Selector prefix of the repository's primary checkout, used to spell the
    * worktree path (`''` = the cwd itself, an absolute path = a primary the list
    * named by path). Null/absent keeps the repository-relative wording. */
@@ -113,7 +111,7 @@ export function renderFlowStartModal(args: FlowStartArgs): JSX.Element | null {
   return h(FlowStartModal, args)
 }
 
-function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, repoBranch, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
+function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
   const [name, setName] = useState(initialName)
   const [base, setBase] = useState(defaultBase)
   // Publishing the new branch is the expected end of a start, so the option is
@@ -164,11 +162,15 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     t,
     body: [
       h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.start.heading', { kind: KIND_SLUG[flow] })),
-      repoName !== undefined && repoName !== ''
+      // The repository and the base the new branch is cut from, each as its own
+      // inline `code` chip: a linked worktree session's own directory name is
+      // not the repository, and the current checkout is not the base.
+      repoName !== undefined && repoName !== '' && base !== ''
         ? h('div', { key: 'repo', className: 'gp-flow__repo' },
-          repoBranch !== undefined && repoBranch !== null && repoBranch !== ''
-            ? t('flow.start.repoBranch', { repo: repoName, branch: repoBranch })
-            : t('flow.start.repo', { repo: repoName }))
+          splitInlineCode(t('flow.start.repoScope', { repo: repoName, base, kind: KIND_LABEL[flow] }))
+            .map((run, index) => run.code
+              ? h('code', { key: `c${index}`, className: 'gp-flow__code' }, run.text)
+              : run.text))
         : null,
       h('div', { key: 'txt', className: 'gp-modal__confirmtext' }, intro),
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName, remoteBranches, t }),

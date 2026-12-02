@@ -9,8 +9,6 @@
  *    row of a session sitting in a linked worktree *is* that worktree, so its own
  *    name is the checkout's directory (`multirepo-worktree`) and not the
  *    repository it belongs to (`dsh-git-panel`).
- *  - the **branch** is the picked row's own branch, so the form can say which
- *    checkout of that repository the start is raised from.
  *  - the **path prefix** is what a reader must put in front of
  *    `.agents/worktrees/<branch>` to get a selector that resolves. When the
  *    anchor's row *is* its repository's primary checkout that selector addresses
@@ -26,9 +24,6 @@ export interface FlowRepoContext {
   /** The repository's display name: `folders[].name` first, else the primary
    * checkout's directory (never a linked checkout's). */
   readonly name: string
-  /** The branch the anchor's own checkout has, or null for a detached HEAD or a
-   * host that did not report one. */
-  readonly branch: string | null
   /** Prefix for the worktree path: '' means the cwd itself, an absolute path
    * means the primary checkout the list named, and null means "cannot say". */
   readonly poolBase: string | null
@@ -69,19 +64,16 @@ export function flowRepoContext(
     : ''
   const name = anchor.label ?? (primaryName !== '' ? primaryName : anchor.name)
   if (name === '') return null
-  // The row the user picked is the checkout the start runs in, so its branch is
-  // the one to print — a family row names that linked checkout, not the anchor.
-  const branch = typeof row.branch === 'string' && row.branch !== '' ? row.branch : null
   // The pool lives under the primary checkout. When the anchor row *is* that
   // primary, its own selector is the shortest correct prefix (`''` for the cwd
   // itself). A different primary is described absolutely: its relative form is
   // not derivable here, and a wrong relative prefix is worse than a long one.
   if (anchor.primaryRoot !== undefined && anchor.primaryRoot !== anchor.root) {
-    return { name, branch, poolBase: anchor.primaryRoot }
+    return { name, poolBase: anchor.primaryRoot }
   }
   // No probe answered. A repository of its own is its own primary; a linked
   // worktree is not, and guessing its parent is how a hint sends people to the
   // wrong directory.
-  if (anchor.role === 'linked') return { name, branch, poolBase: null }
-  return { name, branch, poolBase: anchor.path }
+  if (anchor.role === 'linked') return { name, poolBase: null }
+  return { name, poolBase: anchor.path }
 }

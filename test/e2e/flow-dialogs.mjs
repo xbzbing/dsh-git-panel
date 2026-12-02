@@ -646,8 +646,10 @@ const startChecks = worktreePage.locator('.gp-modal--flow .gp-modal__check')
 assert.equal(await startChecks.count(), 2, 'a host that declares flowWorktree offers the worktree choice')
 assert.equal((await startChecks.nth(1).textContent()).trim(), '在 worktree 中创建')
 assert.equal((await worktreePage.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
-  '将在仓库 demo/feature/login 中创建。',
-  'the form names the repository and the checkout the start is raised from')
+  '将基于 demo 的 develop 分支进行 Feature 开发。',
+  'the form names the repository and the base the new branch is cut from')
+assert.deepEqual(await worktreePage.locator('.gp-modal--flow .gp-flow__code').allTextContents(), ['demo', 'develop'],
+  'repository and base are separate inline-code chips, not one name')
 const worktreeHint = worktreePage.locator('.gp-modal--flow .gp-modal__hint')
 assert.equal(await worktreeHint.count(), 0, 'the directory hint appears only with the choice on')
 await startChecks.nth(1).locator('input').check()
@@ -700,16 +702,18 @@ const inWorktree = await openPanel(
 )
 await pickEntry(inWorktree, '开始 Feature')
 assert.equal((await inWorktree.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
-  '将在仓库 dsh-git-panel/feat/multirepo-worktree 中创建。',
-  'a session inside a worktree names the repository and the branch it sits on')
-const repoLine = await inWorktree.locator('.gp-modal--flow .gp-flow__repo').evaluate((el) => {
+  '将基于 dsh-git-panel 的 develop 分支进行 Feature 开发。',
+  'a session inside a worktree names the repository and the base, not its own checkout')
+assert.deepEqual(await inWorktree.locator('.gp-modal--flow .gp-flow__code').allTextContents(), ['dsh-git-panel', 'develop'],
+  'the two identifiers are their own chips')
+const repoLine = await inWorktree.locator('.gp-modal--flow .gp-flow__code').first().evaluate((el) => {
   const style = getComputedStyle(el)
   // The border and background colours come from theme variables the harness does
   // not define; the monospace face and the box are what the page can pin here.
   return { mono: /mono/i.test(style.fontFamily), radius: style.borderRadius, padding: style.paddingLeft }
 })
-assert.deepEqual(repoLine, { mono: true, radius: '6px', padding: '8px' },
-  'the identifier line is a set-off monospace block, not a plain grey sentence')
+assert.deepEqual(repoLine, { mono: true, radius: '4px', padding: '6px' },
+  'each identifier reads as inline code, set off from the sentence')
 const inWorktreeChecks = inWorktree.locator('.gp-modal--flow .gp-modal__check')
 await inWorktreeChecks.nth(1).locator('input').check()
 await inWorktree.locator('.gp-modal--flow .gp-flow__field input').fill('test')
