@@ -640,6 +640,8 @@ export const pt: Record<GitKey, string> = {
   'cfg.markerPill': 'Cápsula',
   'cfg.markerColor': 'Texto colorido',
   'cfg.markerPlain': 'Texto simples',
+  'cfg.markerLegacyToggle': 'Mostrar o marcador da barra de entrada (ajuste antigo)',
+  'cfg.markerLegacyHint': 'Este host é anterior às quatro aparências: aqui só é possível ligar ou desligar o marcador. Texto colorido e texto simples exigem host e client na mesma versão (reinstale o plugin ou reinicie o dsh).',
   'cfg.hint': 'A cápsula é o marcador arredondado com borda; o texto colorido remove a borda e o fundo, mas mantém as cores do repositório e da branch; o texto simples usa cores neutras. Texto colorido e texto simples mostram um ícone antes do rótulo (as páginas de branch usam o ícone de branch, a de arquivos o de repositório) e recolhem para esse ícone quando falta espaço, com um ponto de status no texto colorido. Desativado, um ponto de status aparece ao lado da guia Git. As alterações salvas entram em vigor imediatamente.',
   'cfg.diffTitle': 'Exibição padrão das diferenças',
   'cfg.diffHint': 'Escolha o layout com que as diferenças abrem: unificado é uma única coluna embutida, lado a lado mostra as versões em paralelo. Você ainda pode alternar em cada diferença. As alterações salvas entram em vigor imediatamente.',

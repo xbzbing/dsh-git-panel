@@ -44,28 +44,33 @@ test('an unknown value does not invent an appearance', () => {
   assert.equal(readMarkerStyle({ get: () => 'off' }, undefined), 'pill', 'volatile refs are the host schema\'s job, not the wire decoder\'s')
 })
 
-test('the shown sub-tab follows the panel whose page changed', () => {
+test('the shown sub-tab follows the mount surface whose page changed', () => {
+  // Owners are mount surfaces, not component instances: a tab switch remounts
+  // the panel, and a fresh instance must not take the marker back onto the page
+  // it happened to open on.
   const session = 's-shown'
-  const a = Symbol('panel-a')
-  const b = Symbol('panel-b')
   assert.equal(shownSubTab(session), null)
 
-  publishShownSubTab(session, a, 'overview')
+  publishShownSubTab(session, 'conversation', 'overview')
   assert.equal(shownSubTab(session), 'overview')
 
-  publishShownSubTab(session, b, 'files')
+  publishShownSubTab(session, 'sidebar', 'files')
   assert.equal(shownSubTab(session), 'files', 'the newest page wins')
 
-  // A remount on the page it already showed is not news: it must not steal the
-  // marker back from the other panel.
-  publishShownSubTab(session, a, 'overview')
-  assert.equal(shownSubTab(session), 'files')
+  // The same surface re-publishing the page it already showed — a re-render, or
+  // a remount on the page it left — is not news.
+  publishShownSubTab(session, 'conversation', 'overview')
+  assert.equal(shownSubTab(session), 'files', 'a remount on the same page does not steal the marker')
+
+  // Driving that surface to another page does.
+  publishShownSubTab(session, 'conversation', 'changes')
+  assert.equal(shownSubTab(session), 'changes')
 })
 
 test('the shown sub-tab notifies subscribers and hands over on unmount', () => {
   const session = 's-notify'
-  const a = Symbol('panel-a')
-  const b = Symbol('panel-b')
+  const a = 'conversation'
+  const b = 'sidebar'
   let calls = 0
   const off = subscribeShownSubTab(session, () => { calls++ })
 

@@ -55,6 +55,21 @@ export function findNamespace(namespaces: readonly SettingsNamespaceView[]): str
 }
 
 /**
+ * Whether a namespace's schema declares `field`.
+ *
+ * The settings host publishes the *volatile* projection of the plugin schema
+ * (`volatileForm`), so this answers "can the form write that field on this
+ * host?" — a non-volatile field of ours is absent even though the host reads
+ * it. `markerStyle` and the pre-#165 `showInputPill` are exactly that pair:
+ * which one is present says which half is running.
+ */
+export function namespaceDeclares(schema: unknown, field: string): boolean {
+  const dict = (schema as { dict?: Record<string, unknown> } | undefined)?.dict
+  if (dict !== undefined && field in dict) return true
+  return JSON.stringify(schema ?? null).includes(`"${field}"`)
+}
+
+/**
  * Set one field through the settings form, then resync so the pill/tab-dot
  * reflect it without waiting for the next poll.
  *

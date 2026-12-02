@@ -640,6 +640,8 @@ export const de: Record<GitKey, string> = {
   'cfg.markerPill': 'Kapsel',
   'cfg.markerColor': 'Farbiger Text',
   'cfg.markerPlain': 'Einfacher Text',
+  'cfg.markerLegacyToggle': 'Markierung in der Eingabeleiste anzeigen (alte Einstellung)',
+  'cfg.markerLegacyHint': 'Dieser Host ist älter als die vier Darstellungen: Hier lässt sich nur die Markierung ein- und ausschalten. Farbiger und einfacher Text setzen Host und Client in derselben Version voraus (Plugin neu installieren oder dsh neu starten).',
   'cfg.hint': 'Die Kapsel ist die abgerundete Markierung mit Rahmen; farbiger Text entfernt Rahmen und Füllung, behält aber die Farben von Repository und Branch; einfacher Text verwendet neutrale Farben. Farbiger und einfacher Text zeigen ein Symbol vor der Beschriftung (Branch-Seiten das Branch-Symbol, die Dateiseite das Repository-Symbol) und schrumpfen bei wenig Platz auf dieses Symbol, farbiger Text zusätzlich mit Statuspunkt. Aus ersetzt die Markierung durch einen Statuspunkt neben der Git-Registerkarte. Gespeicherte Änderungen gelten sofort.',
   'cfg.diffTitle': 'Standardansicht für Unterschiede',
   'cfg.diffHint': 'Wähle das Layout, in dem Unterschiede geöffnet werden: Inline ist eine einzelne Spalte, Nebeneinander zeigt beide Seiten parallel. Du kannst pro Ansicht weiterhin umschalten. Gespeicherte Änderungen gelten sofort.',

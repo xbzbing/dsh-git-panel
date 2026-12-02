@@ -20,10 +20,15 @@ const subscribers = new Map<string, Set<(tab: SubTab) => void>>()
 // it. The input-bar marker's text appearances pick their glyph from it (branch
 // for the git pages, repository for the file browser). Several panels can be
 // mounted for one session (view tab + right sidebar), so each owner keeps its
-// own record and the marker follows the one whose tab last changed: a panel
-// that merely remounts on the same tab does not steal the marker.
-const shown = new Map<string, Map<symbol, SubTab>>()
-const shownLast = new Map<string, symbol>()
+// own record and the marker follows the one whose tab last changed.
+//
+// An owner is the mount surface (`conversation` / `sidebar`), not the component
+// instance: a hidden page is kept mounted and a tab switch remounts the panel,
+// so a per-instance token would let every remount steal the marker on whatever
+// page the panel happened to open on — the marker must follow the page a surface
+// was last *driven* to, not the fact that it re-mounted there.
+const shown = new Map<string, Map<string, SubTab>>()
+const shownLast = new Map<string, string>()
 const shownSubs = new Map<string, Set<() => void>>()
 
 /** Record a sub-tab request; deliver to live subscribers, else hold it pending. */
@@ -45,11 +50,11 @@ export function takeSubTab(sessionId: string): SubTab | null {
 }
 
 /** Publish the sub-tab a mounted panel is showing under `owner`. */
-export function publishShownSubTab(sessionId: string, owner: symbol, tab: SubTab): void {
+export function publishShownSubTab(sessionId: string, owner: string, tab: SubTab): void {
   let per = shown.get(sessionId)
   if (per === undefined) { per = new Map(); shown.set(sessionId, per) }
-  // An unchanged value is a re-render, not news: a panel that remounts on the
-  // page it left keeps the marker where it was.
+  // An unchanged value is a re-render (or a remount on the page the surface
+  // left), not news: it keeps the marker where it was.
   if (per.get(owner) === tab) return
   per.set(owner, tab)
   shownLast.set(sessionId, owner)
@@ -57,7 +62,7 @@ export function publishShownSubTab(sessionId: string, owner: symbol, tab: SubTab
 }
 
 /** Drop `owner`'s shown sub-tab (panel unmount). Other owners are untouched. */
-export function clearShownSubTab(sessionId: string, owner: symbol): void {
+export function clearShownSubTab(sessionId: string, owner: string): void {
   const per = shown.get(sessionId)
   if (per === undefined || !per.delete(owner)) return
   if (per.size === 0) {

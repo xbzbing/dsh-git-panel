@@ -10,7 +10,7 @@
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, JSX } from 'react'
 import { Menu, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
-import { findNamespace, resyncAfterWrite } from './config-write.js'
+import { findNamespace, namespaceDeclares, resyncAfterWrite } from './config-write.js'
 import { SuggestPromptConfig } from './SuggestPromptConfig.js'
 import { ChevronIcon, RepoIcon, ScreenIcon, SlidersIcon, SparkleIcon } from './icons.js'
 import { normalizePlacement } from './placement.js'
@@ -89,6 +89,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [pendingMarker, setPendingMarker] = useState<MarkerStyle | null>(null)
+  const [pendingLegacy, setPendingLegacy] = useState<boolean | null>(null)
   const [pendingPlacement, setPendingPlacement] = useState<GitPanelPlacement | null>(null)
   const [pendingView, setPendingView] = useState<DiffView | null>(null)
   const [pendingChangesView, setPendingChangesView] = useState<ChangesViewMode | null>(null)
@@ -163,6 +164,14 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const snap = form?.getSnapshot()
   const loaded = form !== undefined && snap !== undefined && snap.status === 'ready'
   const mirrorStatus = mirror?.getSnapshot().status
+  // Which half is running: the settings host publishes the volatile projection
+  // of the plugin schema, so `markerStyle` present means a host from #165 on.
+  // Without it the selector must not write a field that host never declared —
+  // a client bundle can be refreshed on its own while the host stays installed
+  // (AGENTS「工作约定」), so this window is real, not hypothetical.
+  const nsSchema = view?.namespaces.find((row) => row.ns === ns)?.schema
+  const canPickAppearance = nsSchema !== undefined && namespaceDeclares(nsSchema, 'markerStyle')
+  const canToggleLegacy = nsSchema !== undefined && namespaceDeclares(nsSchema, 'showInputPill')
   // The appearance may be absent on a host from before #165: then the old
   // boolean decides, so an "off" profile keeps reading as off. It is also
   // absent on a *migrated* profile — the host derives off from the legacy
@@ -171,6 +180,10 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // compensates: a choice has to be writable even when it equals what the
   // fallback displays, or such a profile could never leave `off`.
   const markerStyle: MarkerStyle = pendingMarker ?? readMarkerStyle(snap?.value?.markerStyle, snap?.value?.showInputPill)
+  // Legacy two-state fallback: bound to the field that host actually declares,
+  // so the choice is not silently dropped. Text appearances need the matching
+  // host, and the hint below says so instead of offering a dead option.
+  const legacyShown = pendingLegacy ?? (snap?.value?.showInputPill !== false)
   const placement: GitPanelPlacement = pendingPlacement ?? normalizePlacement(snap?.value?.placement)
   const diffView: DiffView = pendingView ?? (snap?.value?.defaultDiffView === 'split' ? 'split' : 'unified')
   const changesView: ChangesViewMode = pendingChangesView ?? (snap?.value?.changesView === 'tree' ? 'tree' : 'flat')
@@ -282,6 +295,12 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     if (next === markerStyle && snap?.value?.markerStyle !== undefined) return Promise.resolve()
     setPendingMarker(next)
     return commitField('markerStyle', next, () => setPendingMarker(null))
+  }
+
+  const setLegacyShown = (next: boolean): Promise<void> => {
+    if (next === legacyShown) return Promise.resolve()
+    setPendingLegacy(next)
+    return commitField('showInputPill', next, () => setPendingLegacy(null))
   }
 
   const toggleFlow = (next: boolean): Promise<void> => {
@@ -654,13 +673,27 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     ]),
     field('pill', [
       h('h3', { key: 'title', className: 'gp-cfg__title' }, t('cfg.title')),
-      h('div', {
-        key: 'markerseg', className: 'gp-seg gp-cfg__seg', role: 'group',
-        'aria-label': t('cfg.title'),
-      }, segButtons<MarkerStyle>([...MARKER_STYLES], markerStyle, (v) => { void setMarkerStyle(v) },
-        (v) => t(MARKER_LABEL_KEYS[v]),
-        busy || snap?.writable === false)),
-      h('p', { key: 'hint', className: 'gp-cfg__hint' }, t('cfg.hint')),
+      // A host from before #165 has no `markerStyle` field: writing it would be
+      // rejected or silently dropped. Offer the switch that host understands,
+      // and say why the two text appearances are missing rather than showing a
+      // selector whose choices cannot take effect.
+      canPickAppearance || !canToggleLegacy
+        ? h('div', {
+          key: 'markerseg', className: 'gp-seg gp-cfg__seg', role: 'group',
+          'aria-label': t('cfg.title'),
+        }, segButtons<MarkerStyle>([...MARKER_STYLES], markerStyle, (v) => { void setMarkerStyle(v) },
+          (v) => t(MARKER_LABEL_KEYS[v]),
+          busy || snap?.writable === false || !canPickAppearance))
+        : h('label', { key: 'legacyrow', className: 'gp-cfg__row' }, [
+          h('input', {
+            key: 'switch', type: 'checkbox', role: 'switch', className: 'gp-cfg__switch',
+            checked: legacyShown, disabled: busy || snap?.writable === false,
+            onChange: (e: ChangeEvent<HTMLInputElement>) => { void setLegacyShown(e.currentTarget.checked) },
+          }),
+          h('span', { key: 'text', className: 'gp-cfg__text' }, t('cfg.markerLegacyToggle')),
+        ]),
+      h('p', { key: 'hint', className: 'gp-cfg__hint' },
+        t(canPickAppearance || !canToggleLegacy ? 'cfg.hint' : 'cfg.markerLegacyHint')),
     ]),
     field('edit', [
       h('h3', { key: 'edittitle', className: 'gp-cfg__title' }, t('cfg.fileEditTitle')),

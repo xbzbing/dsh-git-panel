@@ -87,6 +87,7 @@ try {
       locale: { register: () => () => {}, bind: () => (key) => key },
     }
     window.__getLoaded().apply(ctx)
+    window.__gpConn = connection
     await new Promise((r) => setTimeout(r, 300))
     const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
     window.ReactDOM.createRoot(document.getElementById('panel')).render(registered[key]({ t: (k) => k }))
@@ -232,6 +233,75 @@ try {
   await page.waitForTimeout(120)
   const markerWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'markerStyle').at(-1)?.[1] ?? null)
   assert.equal(markerWrite, 'color', 'picking colour text writes markerStyle: color')
+
+  // A host from before #165 declares only the boolean: the selector must fall
+  // back to the switch that host understands instead of writing a field it
+  // never declared, and say why the two text appearances are missing.
+  const legacyMarker = await page.evaluate(async () => {
+    const registered = {}
+    const writes = []
+    const value = { showInputPill: false, placement: 'all' }
+    const configForms = {
+      describe: () => ({
+        getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { showInputPill: {}, placement: {} } }, value }] }, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        ensure: async () => {},
+      }),
+      get: () => ({
+        getSnapshot: () => ({ status: 'ready', value, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        set: async (field, next) => { writes.push([field, next]); value[field] = next; return true },
+      }),
+    }
+    const services = { connection: window.__gpConn, configForms }
+    const ctx = {
+      get: (k) => services[k],
+      effect: (cb) => { try { cb() } catch { /* ignore */ } },
+      on: () => () => {},
+      inject: (_d, cb) => cb(ctx),
+      slots: {
+        inject: (_n, p) => p(),
+        register: (reg, component) => {
+          const key = reg.key === undefined ? reg.name : `${reg.name}::${reg.key}`
+          registered[key] = component
+          return () => { delete registered[key] }
+        },
+      },
+      locale: { register: () => () => {}, bind: () => (key) => key },
+    }
+    window.__getLoaded().apply(ctx)
+    await new Promise((r) => setTimeout(r, 200))
+    const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    window.ReactDOM.createRoot(host).render(registered[key]({ t: (k) => k }))
+    await new Promise((r) => setTimeout(r, 500))
+    const title = [...host.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    const read = () => {
+      const sw = field?.querySelector('input[role="switch"]')
+      return {
+        switch: sw !== null && sw !== undefined,
+        checked: sw?.checked ?? null,
+        segButtons: field?.querySelectorAll('.gp-seg__btn').length ?? -1,
+        hint: (field?.querySelector('.gp-cfg__hint')?.textContent ?? '').trim(),
+        label: (field?.querySelector('.gp-cfg__text')?.textContent ?? '').trim(),
+      }
+    }
+    const before = read()
+    field?.querySelector('input[role="switch"]')?.click()
+    await new Promise((r) => setTimeout(r, 150))
+    return { before, writes: writes.slice(), after: read() }
+  })
+  assert.deepEqual(legacyMarker.before, {
+    switch: true,
+    checked: false,
+    segButtons: 0,
+    hint: 'cfg.markerLegacyHint',
+    label: 'cfg.markerLegacyToggle',
+  }, 'a pre-#165 host gets the switch it can write, with a reason for the missing text styles')
+  assert.deepEqual(legacyMarker.writes, [['showInputPill', true]], 'the legacy switch writes the field that host declares')
+  assert.equal(legacyMarker.after.checked, true)
 
   // The session-follow switch (ADR-0041) lives in the repositories section: on
   // by default, its own key and hint, and it writes its own config field.

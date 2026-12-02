@@ -153,7 +153,7 @@ export class GitController {
           this.pollMs = NO_CWD_POLL_MS
           this.setView({ state: 'no-cwd' })
         } else if (result.error.code === 'not-a-git-repo') {
-          const e = result.error as { cwd?: string; showInputPill?: boolean; markerStyle?: MarkerStyle }
+          const e = result.error as { cwd?: string; showInputPill?: boolean }
           this.setView({ state: 'error', error: { code: 'not-a-git-repo', ...(e.cwd ? { cwd: e.cwd } : {}), ...(e.showInputPill !== undefined ? { showInputPill: e.showInputPill } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         } else if ((result.error.code as string) === 'transport') {
           // The connection to the host broke (restart, proxy, dropped link).
