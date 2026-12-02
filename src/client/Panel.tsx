@@ -20,7 +20,7 @@ import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, publishShownSub
 import { OverviewTab } from './OverviewTab.js'
 import { ChangesTab } from './ChangesTab.js'
 import { FilesTab } from './FilesTab.js'
-import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch, repoListIncomplete } from './repo-list.js'
+import { autoPickRepo, filesRootRows, gitRepoForFilesRoot, listVerdict, repoChoices, repoChoicesWithBranch, repoProbeFailed as listProbeFailed } from './repo-list.js'
 import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
@@ -280,7 +280,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const { list: checkoutList, ready: listAuthoritative, working: checkoutWorking, refetch: refetchRepos } = useSessionCheckouts(sessionId, queryVisible, useProjection)
   const listAvailable = checkoutList !== null
   const repos = checkoutList?.repos ?? EMPTY_REPOS
-  const repoProbeFailed = repoListIncomplete(checkoutList)
+  const repoProbeFailed = listProbeFailed(checkoutList)
   const repoWorkspace = checkoutList?.codeWorkspace
   const repoCwd = checkoutList?.cwd || null
   const [repoWorkspaceEnabling, setRepoWorkspaceEnabling] = useState(false)
@@ -910,6 +910,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       workspaceWorking: checkoutWorking,
       query: repoQuery,
       onQueryChange: setRepoQuery,
+      truncated: checkoutList?.worktreesTruncated === true,
     }
     : undefined
 

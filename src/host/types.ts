@@ -871,6 +871,13 @@ export interface GitRepoList {
    * run because the setting turned it off or the cwd belongs to no repository.
    * Absent on older hosts. */
   readonly worktrees?: 'ok' | 'failed'
+  /** The list stopped at the worktree row ceiling (`REPO_WORKTREE_ROWS_MAX`,
+   * 128) and there are more rows than it carries. Unlike `worktrees: 'failed'`
+   * this is not a failed probe — git answered and the rows are authoritative as
+   * far as they go — so a remembered pick still must not be pruned on it, while
+   * follow and the first-mount auto-pick keep working. Absent on older hosts and
+   * when the list fit. */
+  readonly worktreesTruncated?: boolean
   /**
    * Recognition state of the session's `.code-workspace` file (ADR-0030,
    * ADR-0035). Absent when the setting is `off` and the cwd holds no candidate

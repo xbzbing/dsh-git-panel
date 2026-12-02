@@ -298,7 +298,9 @@ test('a worktree start refuses a pool this session could never list again', asyn
     })
     assert.equal(started.ok, false, JSON.stringify(started))
     assert.equal(started.error.code, 'flow-worktree-unreachable')
-    assert.match(started.error.message ?? '', /could not be listed/)
+    // The message is the primary the session cannot list: the dialog names it,
+    // which is what tells the user where to open the session instead.
+    assert.match(started.error.message ?? '', /main-a$/)
     // Nothing was written: no branch, no checkout, and the `develop` a first
     // feature start would have created is rolled back.
     const branchMissing = await runGit(main, ['rev-parse', '--verify', '--quiet', 'refs/heads/feature/x']).then(() => false, () => true)
@@ -400,5 +402,36 @@ test('a pool symlinked into another repository is refused as well', async (t) =>
     assert.deepEqual(readdirSync(join(b, 'shared')), [], 'the sibling repository stays untouched')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('a certified checkout stays selectable when a nested anchor listed it first', async () => {
+  // The same repository can be reached two ways: `repo-a` sits inside the cwd
+  // (a nested anchor), and its checkout created beside the cwd is named by the
+  // workspace file (an external anchor). Anchors are emitted workspace → nested
+  // → external, so the nested family lists that outside checkout first — and a
+  // nested anchor cannot certify its escapes. The external anchor can, and the
+  // list must let the selectable answer win: a grey row the door admits is the
+  // one disagreement this feature exists to remove.
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-upgrade-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd, { recursive: true })
+    const repo = await repoAt(join(cwd, 'repo-a'))
+    // The pool is what makes a non-cwd anchor's family probed at all: without it
+    // the nested anchor contributes no rows and the conflict never arises.
+    mkdirSync(join(repo, '.agents', 'worktrees'), { recursive: true })
+    const outside = join(base, 'outside-wt')
+    await runGit(repo, ['worktree', 'add', '-q', '-b', 'feature/outside', outside])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../outside-wt' }] }))
+    const config = normalizeConfig({ codeWorkspace: 'auto' })
+
+    const rows = await assertListAndDoorAgree(cwd, config)
+    const row = rows.find((entry) => entry.path === '../outside-wt')
+    assert.ok(row, 'the checkout is a row: ' + JSON.stringify(rows.map((entry) => entry.path)))
+    assert.equal(row.disabled, undefined, 'the certifying anchor makes it selectable, whatever listed it first')
+    assert.equal(row.kind, 'external', 'the row is the certified root, not the nested family escape')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
   }
 })

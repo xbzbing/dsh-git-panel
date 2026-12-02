@@ -975,9 +975,11 @@ async function buildCheckouts(
  * A record is not evidence on its own — git replays the path written in
  * `.git/worktrees/<id>/gitdir`, a plain writable file — so membership is
  * decided by `isOwnCheckout`, and the cache re-verifies it on every hit. A
- * failed read is never cached, `fresh` skips the cache read (used after a
- * refusal, so a `git worktree add` from moments ago is not punished for a whole
- * window), and `infos` lets the list path share the records it already read.
+ * failed read is never cached, `fresh` skips both cache reads — this union's and
+ * the external half's own entry, which is keyed separately so a hub session does
+ * not pay for it — (used after a refusal, so a `git worktree add` from moments
+ * ago is not punished for a whole window), and `infos` lets the list path share
+ * the records it already read.
  */
 async function admittedCheckouts(
   deps: SnapshotDeps,
@@ -1004,7 +1006,7 @@ async function admittedCheckouts(
   const own = ownInfos !== null ? await ownCheckouts(deps, cwd, ownInfos) : null
   const external = codeWorkspace === 'off'
     ? { checkouts: [], answered: true }
-    : await externalCheckouts(deps, cwd, codeWorkspace)
+    : await externalCheckouts(deps, cwd, codeWorkspace, options.fresh === true)
   const answered = own !== null && external.answered
   const checkouts: WorktreeCertCheckout[] = []
   for (const checkout of [...(own ?? []), ...external.checkouts]) {
@@ -1065,12 +1067,17 @@ async function externalCheckouts(
   deps: SnapshotDeps,
   cwd: string,
   codeWorkspace: string,
+  fresh = false,
 ): Promise<{ readonly checkouts: readonly WorktreeCertCheckout[]; readonly answered: boolean }> {
   // Its own entry: the answer depends on the workspace file and on each root's
   // records, not on whether the cwd is a repository, so it stays cacheable even
   // when the union above cannot be (a hub's own half is legitimately unknown).
+  // A `fresh` read skips it as well: the list re-reads records on every request,
+  // so a checkout the user just added to a certified repository would otherwise
+  // show as selectable while this window still refused it — the exact
+  // "row says yes, door says no" the whole family model exists to remove.
   const key = (await deps.fs.realpath(cwd).catch(() => cwd)) + '\u0000ext\u0000' + codeWorkspace
-  const cached = deps.worktreeCache?.get(key)
+  const cached = fresh ? undefined : deps.worktreeCache?.get(key)
   if (cached !== undefined && Date.now() - cached.at < WORKTREE_CERT_CACHE_MS && (await stillOwned(deps, cached))) {
     return { checkouts: cached.checkouts, answered: true }
   }
@@ -1140,13 +1147,14 @@ export async function listSessionRepos(
   // a workspace of many projects should not pay for them in series. The row
   // order still comes from `plan.anchors`, never from the completion order.
   await Promise.all(plan.anchors.map((anchor) => plan.familyFor(anchor)))
-  const { repos, answered } = await emitRepoRows(plan, (root) => workspaceLabel(state.external, root))
+  const { repos, answered, truncated } = await emitRepoRows(plan, (root) => workspaceLabel(state.external, root))
   return {
     ok: true,
     value: {
       cwd,
       repos,
       worktrees: answered ? 'ok' : 'failed',
+      ...(truncated ? { worktreesTruncated: true } : {}),
       ...(state.recognition !== undefined ? { codeWorkspace: state.recognition } : {}),
     },
   }
@@ -1328,15 +1336,29 @@ async function collectAnchors(
 async function emitRepoRows(
   plan: AnchorPlan,
   labelFor: (root: string) => string | undefined,
-): Promise<{ readonly repos: readonly GitRepoEntry[]; readonly answered: boolean }> {
+): Promise<{ readonly repos: readonly GitRepoEntry[]; readonly answered: boolean; readonly truncated: boolean }> {
   const repos: GitRepoEntry[] = []
-  const seen = new Set<string>()
+  const emitted = new Map<string, number>()
   let familyBudget = REPO_WORKTREE_ROWS_MAX
   let answered = plan.answered
+  let truncated = false
+  // Anchors are emitted in switcher order (workspace → nested → external). The
+  // same repository can be reached through two of them — a nested anchor whose
+  // checkout is also certified by the workspace file — and then its outside
+  // checkouts appear first under the nested anchor, where they cannot be
+  // certified and are listed `uncertified`. The later anchor proves them
+  // selectable, and a grey row the door admits is the one disagreement the list
+  // must not keep: upgrade that row in place (position included) instead of
+  // dropping the selectable duplicate. A selectable row is never downgraded.
   const pushRow = (entry: GitRepoEntry): boolean => {
     const key = rootKey(entry.root)
-    if (seen.has(key)) return false
-    seen.add(key)
+    const at = emitted.get(key)
+    if (at !== undefined) {
+      const existing = repos[at]!
+      if (existing.disabled !== undefined && entry.disabled === undefined) repos[at] = entry
+      return false
+    }
+    emitted.set(key, repos.length)
     repos.push(entry)
     return true
   }
@@ -1373,8 +1395,11 @@ async function emitRepoRows(
     for (const row of [...family.rows].sort(bySelectabilityThenPath)) {
       if (familyBudget <= 0) {
         // Rows this list cannot carry are unknown, not absent: the client must
-        // not prune a remembered pick on a truncated answer (ADR-0038).
-        answered = false
+        // not prune a remembered pick on a truncated answer (ADR-0038). It is
+        // not a failed probe though — git answered, the list just stopped — so
+        // the truncation travels separately and leaves follow and the
+        // first-mount auto-pick alone.
+        truncated = true
         break
       }
       // The workspace file may name this very checkout (a worktree of the
@@ -1397,7 +1422,7 @@ async function emitRepoRows(
       if (added) familyBudget -= 1
     }
   }
-  return { repos, answered }
+  return { repos, answered, truncated }
 }
 
 /** Run one git command; a spawn-level failure returns { failure }.

@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoPickRepo, repoListIncomplete, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
+import { autoPickRepo, repoListIncomplete, repoProbeFailed, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
 
 /** A scan entry; only the fields the list reads. */
 function entry(path, name, kind) {
@@ -368,4 +368,26 @@ test('one incomplete-list predicate guards partial workspace discovery and faile
   }
   assert.equal(repoListIncomplete(null), false)
   assert.equal(repoListIncomplete(undefined), false)
+})
+
+test('a truncated list keeps picks but does not read as a failed probe', () => {
+  const failed = { cwd: '/w', repos: [], worktrees: 'failed' }
+  const truncated = { cwd: '/w', repos: [], worktrees: 'ok', worktreesTruncated: true }
+  const partial = { cwd: '/w', repos: [], codeWorkspace: { state: 'applied', roots: 1, partial: true } }
+  const complete = { cwd: '/w', repos: [] }
+  // "There may be more rows" is one answer for the pick repair: a remembered
+  // selector missing here is not proof it is gone.
+  for (const list of [failed, truncated, partial]) {
+    assert.equal(repoListIncomplete(list), true, JSON.stringify(list))
+  }
+  assert.equal(repoListIncomplete(complete), false)
+  // Following the session's checkout and the first-mount auto-pick ask a
+  // different question: did the probe fail? A list cut at its row ceiling still
+  // names the rows it carries, so it must not silently switch those off.
+  assert.equal(repoProbeFailed(failed), true)
+  assert.equal(repoProbeFailed(partial), true)
+  assert.equal(repoProbeFailed(truncated), false)
+  assert.equal(repoProbeFailed(complete), false)
+  assert.equal(repoListIncomplete(null), false)
+  assert.equal(repoProbeFailed(undefined), false)
 })

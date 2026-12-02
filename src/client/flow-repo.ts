@@ -68,12 +68,14 @@ export function flowRepoContext(
   // primary, its own selector is the shortest correct prefix (`''` for the cwd
   // itself). A different primary is described absolutely: its relative form is
   // not derivable here, and a wrong relative prefix is worse than a long one.
-  if (anchor.primaryRoot !== undefined && anchor.primaryRoot !== anchor.root) {
-    return { name, poolBase: anchor.primaryRoot }
+  if (anchor.primaryRoot !== undefined) {
+    return { name, poolBase: anchor.primaryRoot === anchor.root ? anchor.path : anchor.primaryRoot }
   }
-  // No probe answered. A repository of its own is its own primary; a linked
-  // worktree is not, and guessing its parent is how a hint sends people to the
-  // wrong directory.
-  if (anchor.role === 'linked') return { name, poolBase: null }
-  return { name, poolBase: anchor.path }
+  // No probe answered (an older host, or a family read that failed). Only the
+  // cwd's own row is then provably its repository's primary: every other anchor
+  // might itself be a linked checkout, and printing its selector as the pool
+  // prefix is how the dialog points at `<worktree>/.agents/worktrees/…` while
+  // the host writes to the real primary.
+  if (anchor.kind === 'workspace' && anchor.role !== 'linked') return { name, poolBase: anchor.path }
+  return { name, poolBase: null }
 }

@@ -11,8 +11,20 @@
  */
 import type { GitRepoEntry, GitRepoList } from './types.js'
 
-/** Unanswered discovery is not evidence against a remembered selector. */
+/** Unanswered discovery is not evidence against a remembered selector: a
+ * failed probe, an unanswered workspace folder, or a list that stopped at the
+ * worktree row ceiling all mean "there may be more rows", so a remembered pick
+ * missing from this answer must not be pruned (ADR-0038). */
 export function repoListIncomplete(list: GitRepoList | null | undefined): boolean {
+  return list?.worktrees === 'failed' || list?.worktreesTruncated === true || list?.codeWorkspace?.partial === true
+}
+
+/** Whether the probe itself failed, as opposed to merely being cut short. Only
+ * this rules out following the session's checkout or auto-picking one on the
+ * first mount: a truncated list still names the checkouts it does carry, and
+ * treating "there are 129 worktrees" as "git did not answer" turned both off
+ * silently. */
+export function repoProbeFailed(list: GitRepoList | null | undefined): boolean {
   return list?.worktrees === 'failed' || list?.codeWorkspace?.partial === true
 }
 

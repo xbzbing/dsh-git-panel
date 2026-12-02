@@ -449,10 +449,10 @@ async function createFlowWorktree(
   const cwd = await resolveSessionCwd(deps, request.sessionId)
   if (!cwd.ok) return { ok: false, error: mapWorkspaceFailure(cwd.failure) }
   if (!(await canAddressCheckout(deps, cwd.cwd, config.codeWorkspace, primary.path))) {
-    return fail(
-      'flow-worktree-unreachable',
-      `the repository's primary checkout is outside this session's repositories, so the worktree it would create could not be listed: ${primary.path}`,
-    )
+    // The message is the primary checkout this session could not list: the
+    // dialog's sentence wraps it, and that path is what tells the user which
+    // repository to open the session in.
+    return fail('flow-worktree-unreachable', primary.path)
   }
   const destination = worktreePathFor(primary.path, branch)
   if (destination === null) return fail('invalid-name', `the branch cannot become a worktree path: ${branch}`)
@@ -637,13 +637,6 @@ async function snapshotResult(
   return { ok: true, snapshot: snapshot.value, output, ...(createdCheckout !== undefined ? { createdCheckout } : {}) }
 }
 
-/**
- * Describe a checkout this request created as the selector the client already
- * uses for it. The dialog cannot work it out on its own: the pool sits under the
- * repository's *primary* checkout, which is not the selected row when that row
- * is a linked worktree, and it is outside the cwd for a repository a
- * `.code-workspace` file certifies.
- */
 /**
  * Describe a checkout this action created as the selector the list will carry.
  *

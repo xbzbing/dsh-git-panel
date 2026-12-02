@@ -80,6 +80,10 @@ export interface RepositoriesHost {
    * it survives switching panes; an empty string shows the whole list. */
   readonly query?: string
   readonly onQueryChange?: (query: string) => void
+  /** The host stopped at the worktree row ceiling: rows beyond it exist and are
+   * not in this list. Stated in the block, because "some checkouts are missing"
+   * is exactly what a switcher must not leave unexplained. */
+  readonly truncated?: boolean
 }
 
 interface ReposSectionProps {
@@ -106,9 +110,10 @@ interface ReposSectionProps {
   readonly workspaceWorking?: boolean
   readonly query?: string
   readonly onQueryChange?: (query: string) => void
+  readonly truncated?: boolean
 }
 
-export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange }: ReposSectionProps): JSX.Element | null {
+export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange, truncated = false }: ReposSectionProps): JSX.Element | null {
   // One checkout is not a choice: a single row would only repeat the pill, and
   // the branch tree below already names it.
   const listId = useId()
@@ -505,7 +510,12 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // the block in a single frame. The rows stay mounted while folded — the
   // transition needs their real height — so the folded body also leaves the
   // tab order and the accessibility tree.
-  const fold = h('div', { key: 'fold', className: 'gp-repolist__fold' }, [rootLine, searchRow, list])
+  // The ceiling is the host's, and rows past it are missing rather than absent:
+  // saying so keeps a remembered checkout from reading as "gone".
+  const truncatedNote = truncated
+    ? h('div', { key: 'truncated', className: 'gp-repolist__note' }, t('repos.truncated'))
+    : null
+  const fold = h('div', { key: 'fold', className: 'gp-repolist__fold' }, [rootLine, searchRow, list, truncatedNote])
   return h('div', { className: 'gp-repolist' }, [
     head,
     // Outside the fold on purpose: the block boots collapsed, and an offer

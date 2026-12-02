@@ -360,8 +360,9 @@ test('a flow start names the repository its pool belongs to, and spells the path
     // The cwd's own repository; the anchor row is the primary, so the pool is
     // addressed relative to the cwd.
     { path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main', primaryRoot: '/w/repo' },
-    // A nested repository whose worktree family is listed under it.
-    { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo' },
+    // A nested repository whose worktree family is listed under it. Its primary
+    // is itself, which the host names for a row it read records for.
+    { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo', primaryRoot: '/w/lib-a' },
     { path: 'lib-a/.agents/worktrees/feature/x', root: '/w/lib-a/.agents/worktrees/feature/x', name: 'feature/x', kind: 'nested', role: 'linked', branch: 'feature/x', anchorPath: 'lib-a', primaryRoot: '/w/lib-a' },
     // An external root: its selector is the workspace-file path.
     { path: '../projects/ext', root: '/p/ext', name: 'ext-dir', kind: 'external', role: 'repo', label: 'API', primaryRoot: '/p/ext' },
@@ -378,6 +379,17 @@ test('a flow start names the repository its pool belongs to, and spells the path
   assert.deepEqual(flowRepoContext(rows, '../projects/ext'), { name: 'API', poolBase: '../projects/ext' },
     'an external root is named by its workspace label and spelled by its selector')
   assert.equal(flowRepoContext(rows, 'nope'), null, 'a row the list does not carry says nothing')
+  // An older host (or a family read that failed) reports no primary. A repository
+  // whose row is not provably its own primary then gets no path prefix: guessing
+  // it is how the dialog spells `<worktree>/.agents/worktrees/…` while the host
+  // writes to the real primary.
+  const older = [
+    { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo' },
+    { path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' },
+  ]
+  assert.deepEqual(flowRepoContext(older, 'lib-a'), { name: 'dir-a', poolBase: null })
+  assert.deepEqual(flowRepoContext(older, ''), { name: 'repo', poolBase: '' },
+    'the cwd row is provably its own repository, so the empty selector still addresses the pool')
 })
 
 test('a session inside a linked worktree names the repository, not its own directory', () => {
