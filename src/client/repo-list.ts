@@ -9,7 +9,12 @@
  * repositories of the workspace) and the label rules are unit-tested instead
  * of living in render code.
  */
-import type { GitRepoEntry } from './types.js'
+import type { GitRepoEntry, GitRepoList } from './types.js'
+
+/** Unanswered discovery is not evidence against a remembered selector. */
+export function repoListIncomplete(list: GitRepoList | null | undefined): boolean {
+  return list?.worktrees === 'failed' || list?.codeWorkspace?.partial === true
+}
 
 export interface RepoChoice {
   /** Request tag for the host: '' is the session cwd itself. */
@@ -339,12 +344,12 @@ export function listVerdict(repos: readonly GitRepoEntry[], selector: string): P
 
 /**
  * A failed sample's verdict on the selected repository. Only a refusal git
- * answered forgets the pick; an `unverified` refusal (git could not read the
- * worktree records) and a missing git fall back without deleting it. Every
+ * answered forgets the pick; an `unverified` refusal keeps memory and storage
+ * until discovery can answer. Missing git falls back without deleting it. Every
  * other failure (timeout, cancel, transport) says nothing about the selector.
  */
 export function sampleVerdict(error: { readonly code: string; readonly unverified?: true }): PickVerdict {
-  if (error.code === 'invalid-repo') return error.unverified === true ? 'drop' : 'forget'
+  if (error.code === 'invalid-repo') return error.unverified === true ? 'keep' : 'forget'
   if (error.code === 'git-unavailable') return 'drop'
   return 'keep'
 }

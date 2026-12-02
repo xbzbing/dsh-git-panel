@@ -5,7 +5,7 @@
  */
 import type { GitController } from './controller.js'
 import { planFollow, type FollowPlanState } from './follow-checkout.js'
-import { listVerdict, sampleVerdict } from './repo-list.js'
+import { listVerdict, repoListIncomplete, sampleVerdict } from './repo-list.js'
 import { clearRepoPick, followRepo, hasRepoPick, repoPickRevision, selectedRepo, subscribeRepoSelection } from './repo-select.js'
 import { queryAs, type GitPanelRemote } from './rpc.js'
 import { REPO_LIMITS, type GitRepoList } from './types.js'
@@ -20,6 +20,7 @@ export interface CheckoutState {
   readonly list: GitRepoList | null
   /** Only the current successful read is evidence; cached rows stay visible. */
   readonly ready: boolean
+  readonly working: boolean
 }
 
 interface CheckoutConfig {
@@ -35,7 +36,7 @@ let latestConfig: CheckoutConfig | undefined
 const liveCheckouts = new Set<CheckoutController>()
 
 export class CheckoutController {
-  private snapshot: CheckoutState = { list: null, ready: false }
+  private snapshot: CheckoutState = { list: null, ready: false, working: false }
   private readonly listeners = new Set<() => void>()
   private readonly observers = new Map<symbol, Observer>()
   private active = false
@@ -83,7 +84,7 @@ export class CheckoutController {
   }
 
   private publish(list: GitRepoList | null, ready: boolean): void {
-    this.snapshot = { list, ready }
+    this.snapshot = { list, ready, working: this.reading }
     for (const listener of [...this.listeners]) listener()
   }
 
@@ -162,8 +163,9 @@ export class CheckoutController {
   /** Explicit invalidation also serves the workspace-file enable action. */
   refetch = (): void => {
     if (this.disposed || !this.active) return
-    this.cancelRead()
+    this.cancelRead(false)
     this.reading = true
+    this.publish(this.snapshot.list, false)
     if (this.readQueued) return
     this.readQueued = true
     // Multiple surfaces invalidating in one commit share one request.
@@ -179,6 +181,7 @@ export class CheckoutController {
           if (this.disposed || generation !== this.generation || !this.active) return
           const listed = queryAs(result, 'repo-list')
           if (listed === null) return
+          this.reading = false
           // Spread: the reply carries fields this client does not read yet, and
           // rebuilding it by hand would silently drop them (src/host/queries.ts).
           this.publish({
@@ -186,23 +189,39 @@ export class CheckoutController {
             repos: Array.isArray(listed.repos) ? listed.repos : [],
             cwd: typeof listed.cwd === 'string' ? listed.cwd : '',
           }, true)
+          // Publishing can synchronously invalidate or dispose this owner.
+          if (!this.disposed && generation === this.generation) this.refreshConfirmedPick(listed)
         })
         .catch(() => { /* A failed read is not evidence against a remembered pick. */ })
         .finally(() => {
           if (this.disposed || generation !== this.generation) return
           this.abort = undefined
           this.reading = false
+          if (this.snapshot.working) this.publish(this.snapshot.list, this.snapshot.ready)
           this.reconcile()
         })
     })
   }
 
-  private cancelRead(): void {
+  /** A successful retry can heal the retained error view without changing its
+   * selector or waiting for the next snapshot poll. Still-unconfirmed roots do
+   * not create a retry loop. */
+  private refreshConfirmedPick(list: GitRepoList): void {
+    if (repoListIncomplete(list)) return
+    const repo = selectedRepo(this.sessionId)
+    const view = this.git.getSnapshot()
+    if (view.state === 'error' && view.error.code === 'invalid-repo' && view.error.unverified === true
+      && this.git.sampledRepo() === repo && listVerdict(list.repos, repo) === 'keep') {
+      void this.git.refresh()
+    }
+  }
+
+  private cancelRead(notify = true): void {
     this.generation += 1
     this.abort?.abort()
     this.abort = undefined
     this.reading = false
-    if (this.snapshot.ready) this.publish(this.snapshot.list, false)
+    if (notify && (this.snapshot.ready || this.snapshot.working)) this.publish(this.snapshot.list, false)
   }
 
   private reconcile(): void {
@@ -216,7 +235,7 @@ export class CheckoutController {
       // is in flight. Only the sample's own selector can be repaired by it.
       const verdict = repo !== '' && rejected !== 'keep' && this.git.sampledRepo() === repo
         ? rejected
-        : repo !== '' && this.active && this.snapshot.ready && !this.reading && this.snapshot.list !== null && this.snapshot.list.worktrees !== 'failed'
+        : repo !== '' && this.active && this.snapshot.ready && !this.reading && this.snapshot.list !== null && !repoListIncomplete(this.snapshot.list)
           ? listVerdict(this.snapshot.list.repos, repo) : 'keep'
       if (verdict !== 'keep') {
         clearRepoPick(this.sessionId, { forget: verdict === 'forget' })
@@ -229,7 +248,7 @@ export class CheckoutController {
           followSession: this.follow, followSessionKnown: this.known,
           hasRepoPick: hasRepoPick(this.sessionId), pickRevision: repoPickRevision(this.sessionId),
           repoListReady: this.active && this.snapshot.ready && !this.reading,
-          repoProbeFailed: this.snapshot.list?.worktrees === 'failed', state: this.state,
+          repoProbeFailed: repoListIncomplete(this.snapshot.list), state: this.state,
         })
         this.state = plan.state
         if (plan.action.kind === 'refetch') this.refetch()

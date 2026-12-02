@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoPickRepo, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
+import { autoPickRepo, repoListIncomplete, repoChoices, repoChoicesWithBranch, repoRowName, repoLabel, repoDetail, repoBranchChip, repoGroups, repoDisabledKey, repoRowTip, filesRootRows, gitRepoForFilesRoot } from '../../lib/testkit.mjs'
 
 /** A scan entry; only the fields the list reads. */
 function entry(path, name, kind) {
@@ -326,4 +326,20 @@ test('the automatic first pick skips rows it cannot choose', () => {
     entry('site', 'site', 'nested'),
   ])
   assert.equal(autoPickRepo(rows, true, false), 'site', 'a stale row is not a landing spot')
+})
+
+test('one incomplete-list predicate guards partial workspace discovery and failed worktrees', () => {
+  const rows = repoChoices([entry('site', 'site', 'nested')])
+  for (const codeWorkspace of [undefined, { state: 'applied', roots: 0 }, { state: 'applied', roots: 1 }]) {
+    const complete = { kind: 'repo-list', repos: [], cwd: '/w', codeWorkspace }
+    assert.equal(repoListIncomplete(complete), false, 'old hosts and complete empty lists are authoritative')
+    assert.equal(repoListIncomplete({ ...complete, worktrees: 'failed' }), true)
+  }
+  for (const roots of [0, 1, undefined]) {
+    const partial = { kind: 'repo-list', repos: [], cwd: '/w', worktrees: 'ok', codeWorkspace: { state: 'applied', roots, partial: true } }
+    assert.equal(repoListIncomplete(partial), true, 'partial is independent of root count')
+    assert.equal(autoPickRepo(rows, !repoListIncomplete(partial), false), null, 'unanswered folders cannot trigger an automatic selection')
+  }
+  assert.equal(repoListIncomplete(null), false)
+  assert.equal(repoListIncomplete(undefined), false)
 })

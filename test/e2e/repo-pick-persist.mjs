@@ -8,7 +8,7 @@
  * the tab's `sessionStorage` across a reload is what they test.
  *
  *  - a pick writes the record, and the next load samples it from the first frame
- *  - the sample's verdict: `unverified` falls back but keeps the record, a
+ *  - the sample's verdict: `unverified` keeps memory and the record, a
  *    definitive `invalid-repo` deletes it, and the next load starts untagged
  *  - the list's verdict: a list whose worktree probe failed retires nothing, a
  *    `stale` row deletes the record, a missing row only falls back
@@ -75,6 +75,7 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
   return page.evaluate(async ({ snap, refuse, refuseRoot, lists, defaults, steps, key }) => {
     const { connection } = window.createGitPanelMock(snap)
     const seen = []
+    const filesTags = []
     const answered = new Set()
     let lastCall = Date.now()
     const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -95,8 +96,9 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
         if (list.delayMs > 0) await wait(list.delayMs)
         answered.add(sid)
         lastCall = Date.now()
-        return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/mock/workspace', repos: list.repos, worktrees: list.worktrees } } }
+        return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/mock/workspace', repos: list.repos, worktrees: list.worktrees, codeWorkspace: list.codeWorkspace } } }
       }
+      if (endpoint === 'dbGitPanel/query' && request?.query?.kind === 'dir-list') filesTags.push(tag)
       return mockCall(channel, endpoint, payload)
     }
     const entry = window.__getLoaded()
@@ -193,6 +195,7 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
       active: activeRow(),
       record: records['sess-1'] ?? null,
       records,
+      filesTags,
     }
   }, { snap: SNAP, refuse, refuseRoot, lists, defaults, steps, key: KEY })
 }
@@ -235,11 +238,11 @@ try {
   })
 
   // ── the sample's verdict ─────────────────────────────────────────────────
-  await phase('an unverified refusal falls back but keeps the record', async () => {
+  await phase('an unverified refusal keeps the selected checkout and the record', async () => {
     const out = await load({ seed: SITE, refuse: { code: 'invalid-repo', cwd: '/mock/workspace', unverified: true } })
     assert.equal(out.error, undefined, out.error)
     assert.equal(out.tags[0], 'site')
-    assert.equal(out.tags.at(-1), '', 'the panel returns to the workspace checkout')
+    assert.ok(out.tags.every((tag) => tag === 'site'), 'an unanswered sample cannot cause a default-checkout request')
     assert.equal(out.record?.repo, 'site', 'the next load tries the pick again')
   })
 
@@ -264,6 +267,13 @@ try {
     const out = await load({ seed: SITE, lists: { 'sess-1': { repos: [WORKSPACE_REPO], worktrees: 'failed' } } })
     assert.equal(out.error, undefined, out.error)
     assert.deepEqual(out.tags, ['site'], 'the pick is not dropped')
+    assert.equal(out.record?.repo, 'site')
+  })
+
+  await phase('a partial workspace list keeps a manual checkout absent from its known roots', async () => {
+    const out = await load({ seed: SITE, lists: { 'sess-1': { repos: [WORKSPACE_REPO], codeWorkspace: { state: 'applied', roots: 0, partial: true } } } })
+    assert.equal(out.error, undefined, out.error)
+    assert.deepEqual(out.tags, ['site'], 'an incomplete list cannot repair the selection')
     assert.equal(out.record?.repo, 'site')
   })
 
@@ -307,6 +317,14 @@ try {
     const out = await load({ seed: PINNED, lists: { 'sess-1': { repos: [WORKSPACE_REPO, STALE_REPO], worktrees: 'failed' } } })
     assert.equal(out.error, undefined, out.error)
     assert.equal(out.record?.files?.path, 'site', 'not even a stale row retires a pin then: ' + JSON.stringify(out.record))
+  })
+
+  await phase('a partial workspace list preserves the manual file-root pin in memory and storage', async () => {
+    const out = await load({ seed: PINNED, lists: { 'sess-1': { repos: [WORKSPACE_REPO], codeWorkspace: { state: 'applied', roots: 1, partial: true } } }, steps: [{ tab: 'tab.files' }] })
+    assert.equal(out.error, undefined, out.error)
+    assert.equal(out.record?.files?.path, 'site', 'the pin is still stored')
+    assert.ok(out.filesTags.length > 0, 'the file browser read the pinned root')
+    assert.ok(out.filesTags.every((tag) => tag === 'site'), 'the in-memory browser selector never returns to the project root')
   })
 
   // ── the files-only auto-pick is a convenience, not intent ───────────────

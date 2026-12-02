@@ -160,6 +160,8 @@ export const es: Record<GitKey, string> = {
   'repos.workspaceInvalidParse': 'No se pudo analizar el archivo de área de trabajo {file}: revisa la sintaxis JSON y da un path a cada entrada de folders',
   'repos.workspaceAmbiguous': 'Hay varios archivos de área de trabajo: la detección automática no puede elegir',
   'repos.workspaceEmpty': 'Archivo de área de trabajo activado, pero ninguna de sus carpetas es un repositorio',
+  'repos.workspacePartial': 'Algunas carpetas aún no están confirmadas',
+  'repos.workspaceRetry': 'Reintentar',
   'repos.workspaceEnableFailed': 'No se pudo activar: el ajuste no se escribió. Reinténtalo o actívalo en los ajustes del plugin',
   'pill.unavailable': 'Git no disponible',
   'pill.detached': 'HEAD desasociado',

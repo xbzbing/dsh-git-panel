@@ -36,6 +36,7 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
   const listeners = new Set()
   const queryListeners = new Set()
   const switches = []
+  const refreshes = []
   const requests = []
   const git = {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
@@ -45,6 +46,7 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
     getRepo: () => repo,
     sampledRepo: () => sampled,
     setRepo(path) { repo = path; switches.push(path); return Promise.resolve() },
+    refresh() { refreshes.push(repo); return Promise.resolve() },
   }
   const remote = {
     query(request, signal) {
@@ -72,7 +74,7 @@ function setup(t, config = {}, { installStorage = true, signalReady = true } = {
     for (const listener of [...queryListeners]) listener()
   }
   return {
-    sessionId, checkout, git, requests, switches, storage,
+    sessionId, checkout, git, requests, switches, refreshes, storage,
     observe: (owner, directory, active = true, discover = true) => checkout.observe(owner, active, directory, discover),
     pick: (path) => selectRepo(sessionId, path),
     get selected() { return selectedRepo(sessionId) },
@@ -90,8 +92,8 @@ test('pill and multiple panels share one initial list and repeated views do not 
   const f = setup(t)
   const pill = Symbol('pill'), panel = Symbol('panel'), sidebar = Symbol('sidebar')
   const seenPill = [], seenPanel = []
-  t.after(f.checkout.subscribe(() => seenPill.push(f.checkout.getSnapshot().list)))
-  t.after(f.checkout.subscribe(() => seenPanel.push(f.checkout.getSnapshot().list)))
+  t.after(f.checkout.subscribe(() => { if (f.checkout.getSnapshot().ready) seenPill.push(f.checkout.getSnapshot().list) }))
+  t.after(f.checkout.subscribe(() => { if (f.checkout.getSnapshot().ready) seenPanel.push(f.checkout.getSnapshot().list) }))
   f.observe(pill, A.root, true, false)
   f.observe(panel, A.root)
   f.observe(sidebar, A.root)
@@ -302,6 +304,57 @@ test('failed worktree probing neither follows a covering parent nor prunes manua
   assert.equal(f.selected, SITE.path, 'successful recovery still respects the intervening pick')
   f.observe(panel, B.root)
   assert.equal(f.selected, B.path)
+})
+
+for (const order of ['snapshot-first', 'list-first']) {
+  test(`partial workspace discovery preserves a matching unverified pick (${order})`, async (t) => {
+    const f = setup(t), panel = Symbol('panel')
+    f.pick(SITE.path)
+    f.observe(panel, A.root)
+    const fail = () => f.publish({ state: 'error', error: { code: 'invalid-repo', unverified: true } }, SITE.path)
+    if (order === 'snapshot-first') fail()
+    await f.answer(0, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1, partial: true } })
+    if (order === 'list-first') fail()
+    assert.equal(f.selected, SITE.path, 'neither answer is evidence for a fallback')
+    assert.equal(f.git.getRepo(), SITE.path)
+    assert.equal(f.record.repo, SITE.path, 'manual intent remains persisted')
+    assert.deepEqual(f.switches, [SITE.path], 'no transient default/own-worktree sample')
+    for (let i = 0; i < 5; i++) f.observe(panel, A.root)
+    await drain()
+    assert.equal(f.requests.length, 1, 'partial discovery does not poll or retry itself')
+    f.checkout.refetch()
+    await f.answer(1, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1 } })
+    assert.notEqual(f.selected, SITE.path, 'a complete missing row still repairs memory')
+    assert.equal(f.record.repo, SITE.path, 'a missing row alone does not forget storage')
+  })
+}
+
+test('partial workspace discovery cannot follow a covering parent and explicit retry restores the target', async (t) => {
+  const f = setup(t), panel = Symbol('panel')
+  f.observe(panel, A.root)
+  await f.answer(0)
+  f.observe(panel, C.root)
+  await f.answer(1, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 0, partial: true } })
+  assert.equal(f.selected, A.path, 'unconfirmed directories cannot be attributed to their parent')
+  await drain()
+  assert.equal(f.requests.length, 2, 'partial discovery creates no retry loop')
+  f.checkout.refetch()
+  await f.answer(2, [...ROWS, C], { codeWorkspace: { state: 'applied', roots: 1 } })
+  assert.equal(f.selected, C.path, 'one explicit shared refetch completes recovery')
+})
+
+test('a healthy discovery retry resamples a retained unverified selection once', async (t) => {
+  const f = setup(t), panel = Symbol('panel')
+  f.pick(SITE.path)
+  f.observe(panel, A.root)
+  f.publish({ state: 'error', error: { code: 'invalid-repo', unverified: true } }, SITE.path)
+  await f.answer(0, [MAIN, A], { codeWorkspace: { state: 'applied', roots: 1, partial: true } })
+  assert.deepEqual(f.refreshes, [], 'an unanswered list cannot start repeated snapshot retries')
+  f.checkout.refetch()
+  await f.answer(1)
+  assert.deepEqual(f.refreshes, [SITE.path])
+  assert.equal(f.selected, SITE.path)
+  assert.equal(f.record.repo, SITE.path)
 })
 
 test('adopting the first configuration sample does not repeat the discovery', async (t) => {
@@ -520,16 +573,19 @@ test('released or invisible owners ignore late replies and a replacement owner g
       else f.observe(owner, A.root, false, false)
       await drain()
       assert.equal(f.requests[0].signal.aborted, true)
+      assert.equal(f.checkout.getSnapshot().working, false, 'cancelled reads release retry state')
+      const beforeLate = publications
       await f.answer(0)
-      assert.equal(publications, 0)
+      assert.equal(publications, beforeLate, 'an aborted reply publishes nothing')
       assert.equal(f.checkout.getSnapshot().list, null)
       assert.equal(f.selected, '')
       f.observe(replacement, B.root, true, false)
       await drain()
       assert.equal(f.requests.length, 2)
+      const beforeAnswer = publications
       await f.answer(1)
       assert.equal(f.selected, B.path)
-      assert.equal(publications, 1)
+      assert.equal(publications, beforeAnswer + 1, 'one current answer publishes the ready list')
     })
   }
 })
@@ -543,6 +599,7 @@ test('disposal ignores late replies, new observations and selection notification
   f.checkout.dispose()
   await drain()
   assert.equal(f.requests[0].signal.aborted, true)
+  const beforeLate = publications
   await f.answer(0)
   f.config({}); f.pick(SITE.path)
   f.observe(Symbol('late'), B.root)
@@ -550,7 +607,7 @@ test('disposal ignores late replies, new observations and selection notification
   await drain()
   assert.equal(f.requests.length, 1)
   assert.equal(f.checkout.getSnapshot().list, null)
-  assert.equal(publications, 0)
+  assert.equal(publications, beforeLate, 'disposed owners ignore late replies')
   assert.deepEqual(f.switches, [], 'disposed owner no longer aligns or follows selections')
 })
 
@@ -609,4 +666,25 @@ test("another session's pick cannot revive the selection a directory move releas
   await f.answer(1, [MAIN, A, B, C, SITE])
   assert.equal(f.selected, C.path, "another session's pick cannot keep this session on the released row")
   assert.equal(f.git.getRepo(), C.path, 'the follow reaches the controller')
+})
+
+test('shared retry publishes in-flight state, coalesces requests and permits recovery after failure', async (t) => {
+  const f = setup(t), panel = Symbol('panel')
+  f.observe(panel, MAIN.root)
+  await f.answer(0, [MAIN], { codeWorkspace: { state: 'applied', roots: 0, partial: true } })
+  assert.equal(f.checkout.getSnapshot().working, false)
+  f.checkout.refetch()
+  f.checkout.refetch()
+  assert.equal(f.checkout.getSnapshot().working, true, 'every display site sees the shared busy state synchronously')
+  await drain()
+  assert.equal(f.requests.length, 2, 'same-commit invalidations share one read')
+  f.requests[1].reject(new Error('offline'))
+  await drain()
+  assert.equal(f.checkout.getSnapshot().working, false, 'failed reads release the retry button')
+  assert.equal(f.checkout.getSnapshot().list.codeWorkspace.partial, true, 'failure retains the visible warning')
+  f.checkout.refetch()
+  await f.answer(2, ROWS, { codeWorkspace: { state: 'applied', roots: 1 } })
+  assert.equal(f.checkout.getSnapshot().working, false)
+  assert.equal(f.checkout.getSnapshot().list.codeWorkspace.partial, undefined)
+  assert.equal(f.checkout.getSnapshot().ready, true)
 })

@@ -671,15 +671,18 @@ async function mount(repos, action, options = {}) {
         observed.failedProbeMove = { rows: rowStates(), stored: stored(), tags: tags(mark) }
         return { observed, calls }
       }
-      // The stored pick is refused without proof (unverified): the repair drops
-      // the selection and the same mount follows the session directory again.
+      // An unverified refusal keeps manual intent in memory and storage. Wait
+      // for an actual refused sample, then verify recovery never follows away.
       await until(() => listRows().some((row) => row.name === 'site' && row.active))
       observed.rejectedBefore = { rows: rowStates(), stored: stored() }
       const mark = calls.length
       fixture.snapshotError = { code: 'invalid-repo', cwd: '/mock', unverified: true }
-      await until(() => listRows().some((row) => row.name === 'feat/sidebar' && row.active))
+      await until(() => tags(mark).includes('site'))
       await until(() => !switchingNow())
       await wait(200)
+      // The error placeholder temporarily replaces the panes, not the selection.
+      // Wait for the next healthy sample before comparing their visible rows.
+      await until(() => listRows().some((row) => row.name === 'site' && row.active))
       observed.rejectedAfter = { rows: rowStates(), stored: stored(), tags: tags(mark) }
       return { observed, calls }
     }
@@ -2662,8 +2665,8 @@ const failures = []
 }
 
 // 25. A stored manual pick refused without proof (invalid-repo unverified) is
-// dropped, and the same mount follows the session directory again: the pending
-// directory is the fallback target, not a permanent stop (ADR-0041 decision 3).
+// kept in memory as well as storage: a probe that did not answer cannot release
+// manual intent or start a sample of the session directory's own checkout.
 {
   const { out, errors } = await mount(MIXED_FAMILY, 'follow-rejected-pick', {
     projectionStart: WT_LINKED.root,
@@ -2675,12 +2678,9 @@ const failures = []
     assert.equal(out.error, undefined, 'the panel mounted')
     const seen = out.observed
     assert.deepEqual(seen.rejectedBefore.rows, ['fixture-repo', 'feat/sidebar', 'spike', 'old', '*site', 'web (apps/web)'], 'the stored manual pick holds the panel')
-    assert.deepEqual(seen.rejectedAfter.rows, ['fixture-repo', '*feat/sidebar', 'spike', 'old', 'site', 'web (apps/web)'], 'a refused pick releases the follow for the session directory')
-    // The drop itself samples the default checkout first (that is the repair),
-    // then the same mount follows the session directory — the last sample is
-    // the worktree and nothing walks back to the default afterwards.
-    assert.equal(seen.rejectedAfter.tags.at(-1), WT_LINKED.path, 'the worktree is sampled after the refusal: ' + JSON.stringify(seen.rejectedAfter.tags))
-    assert.ok(seen.rejectedAfter.tags.includes(WT_LINKED.path), 'the refused pick releases the follow: ' + JSON.stringify(seen.rejectedAfter.tags))
+    assert.deepEqual(seen.rejectedAfter.rows, seen.rejectedBefore.rows, 'an unanswered probe does not release manual intent')
+    assert.ok(seen.rejectedAfter.tags.length > 0, 'a sample was attempted after injecting the refusal')
+    assert.ok(seen.rejectedAfter.tags.every((tag) => tag === NESTED_REPO.path), 'no fallback samples after an unverified refusal: ' + JSON.stringify(seen.rejectedAfter.tags))
     assert.match(String(seen.rejectedAfter.stored), /"repo":"site"/, 'an unverified refusal keeps the record: ' + String(seen.rejectedAfter.stored))
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))
   } catch (error) {

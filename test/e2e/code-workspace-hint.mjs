@@ -58,6 +58,8 @@ const DICT = {
   'repos.workspaceInvalidParse': 'Workspace file {file} could not be parsed',
   'repos.workspaceAmbiguous': 'Several workspace files: auto-detect cannot choose',
   'repos.workspaceEmpty': 'Workspace file enabled, but none of its folders is a repository',
+  'repos.workspacePartial': 'Some folders are not confirmed yet',
+  'repos.workspaceRetry': 'Retry',
   'repos.workspaceEnableFailed': 'Could not turn it on: the setting was not written',
 }
 
@@ -72,15 +74,15 @@ const browser = await chromium.launch()
  * settings form answers, so a refused write can be driven. Both default to the
  * plain Git layout, which is what most scenarios want.
  */
-async function mount({ repos, repoWorkspace, withForm = true, snapshotError = null, writeResult = true, applyOnWrite = false }) {
+async function mount({ repos, repoWorkspace, withForm = true, snapshotError = null, writeResult = true, applyOnWrite = false, retryRecovery = false, unverifiedSelected = false }) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 820 } })
   const errors = []
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message))
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
+  page.on('console', (msg) => { if (msg.type() === 'error' || msg.type() === 'warning') errors.push(msg.text()) })
   await page.goto(harness)
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
-  await page.evaluate(async ({ snap, listed, workspace, withForm, snapshotError, writeResult, applyOnWrite, dict }) => {
+  await page.evaluate(async ({ snap, listed, workspace, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, unverifiedSelected, dict }) => {
     const { fixture, connection } = window.createGitPanelMock(snap)
     fixture.repos = listed
     if (workspace !== undefined) fixture.repoWorkspace = workspace
@@ -88,10 +90,23 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
     // how a browser-only session (no checkout at the cwd) starts.
     if (snapshotError !== null) fixture.snapshotError = snapshotError
     const calls = []
+    const snapshotRepos = []
     const mockCall = connection.rpc.call
     connection.rpc.call = async (channel, endpoint, payload) => {
       const request = payload && payload.args && payload.args.request
-      if (endpoint === 'dbGitPanel/query' && request && request.query && request.query.kind === 'repo-list') calls.push(1)
+      if (endpoint === 'dbGitPanel/snapshot') snapshotRepos.push(request.repo ?? '')
+      if (endpoint === 'dbGitPanel/query' && request && request.query && request.query.kind === 'repo-list') {
+        calls.push(1)
+        if (retryRecovery && calls.length > 1) {
+          await new Promise((r) => setTimeout(r, 150))
+          fixture.repoWorkspace = { state: 'applied', roots: unverifiedSelected ? 2 : 1 }
+          fixture.repos = [
+            { path: '', root: '/mock/hub', name: 'hub', kind: 'workspace', role: 'main' },
+            { path: '../service-a', root: '/mock/service-a', name: 'service-a', kind: 'external', role: 'repo', label: 'API' },
+            ...(unverifiedSelected ? [{ path: '../service-b', root: '/mock/service-b', name: 'service-b', kind: 'external', role: 'repo' }] : []),
+          ]
+        }
+      }
       return mockCall(channel, endpoint, payload)
     }
     const value = { showInputPill: true, placement: 'all', codeWorkspace: 'off' }
@@ -120,6 +135,8 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
     }
     const services = withForm ? { connection, configForms } : { connection }
     window.__gpRepoListCalls = () => calls.length
+    window.__gpSnapshotRepos = snapshotRepos
+    if (unverifiedSelected) window.sessionStorage.setItem('dbGitPanel.picks', JSON.stringify({ v: 1, sessions: { 'sess-1': { repo: '../service-b', at: 1 } } }))
     window.__gpRegistered = {}
     const registered = window.__gpRegistered
     const ctx = {
@@ -139,7 +156,7 @@ async function mount({ repos, repoWorkspace, withForm = true, snapshotError = nu
     window.ReactDOM.createRoot(document.getElementById('panel'))
       .render(view.component({ sessionId: 'sess-1' }))
     await new Promise((r) => setTimeout(r, 500))
-  }, { snap: SNAP, listed: repos, workspace: repoWorkspace, withForm, snapshotError, writeResult, applyOnWrite, dict: DICT })
+  }, { snap: SNAP, listed: repos, workspace: repoWorkspace, withForm, snapshotError, writeResult, applyOnWrite, retryRecovery, unverifiedSelected, dict: DICT })
   return { page, errors }
 }
 
@@ -423,6 +440,48 @@ try {
     assert.match(notice.text, /lab\.code-workspace/, 'and the file it refused')
     assert.equal(notice.warn, true, 'it reads as a warning')
     await page.close()
+  }
+
+  // Both display sites keep confirmed roots and offer a read-only shared retry,
+  // independent of settings-service availability. Zero roots is not "empty"
+  // while the host has unanswered folders.
+  for (const scene of ['git', 'files', 'unverified']) {
+    const filesOnly = scene === 'files'
+    const unverifiedSelected = scene === 'unverified'
+    for (const roots of [0, 1]) {
+      const { page, errors } = await mount({
+        repos: filesOnly ? (roots === 0 ? [] : [EXTERNAL]) : (roots === 0 ? [WORKSPACE] : [WORKSPACE, EXTERNAL]),
+        repoWorkspace: { state: 'applied', roots, partial: true },
+        withForm: false,
+        snapshotError: filesOnly ? { code: 'not-a-git-repo', cwd: '/mock/hub' } : unverifiedSelected ? { code: 'invalid-repo', unverified: true } : null,
+        retryRecovery: true,
+        unverifiedSelected,
+      })
+      const notice = filesOnly || unverifiedSelected
+      const hintSelector = notice ? '.gp-notice' : '.gp-repolist__hint'
+      const actSelector = notice ? '.gp-notice__act' : '.gp-repolist__hint-act'
+      const hint = page.locator(hintSelector)
+      assert.match(await hint.textContent(), /not confirmed yet/, 'partial wins over the zero-root empty message')
+      assert.equal(await hint.evaluate((el) => el.classList.contains('gp-notice--warn') || el.classList.contains('gp-repolist__hint--warn')), true)
+      assert.equal(await page.locator(actSelector).textContent(), 'Retry', 'no configForms needed for a read')
+      assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 1, 'partial results do not trigger an automatic pick/refetch loop')
+      if (!notice && roots === 1) assert.equal(await page.locator('.gp-repolist__name').filter({ hasText: 'API' }).count(), 1, 'the known root stays listed')
+      await page.locator(actSelector).focus()
+      await page.keyboard.press('Enter')
+      await page.waitForFunction((selector) => document.querySelector(selector)?.disabled === true, actSelector)
+      await page.waitForFunction((selector) => document.querySelector(selector) === null, hintSelector)
+      assert.equal(await page.evaluate(() => window.__gpRepoListCalls()), 2, 'one click performs one shared discovery read')
+      assert.equal(await page.evaluate(() => (window.__gpWrites ?? []).length), 0, 'retry writes no settings')
+      assert.equal(await page.locator('.gp-repolist__name').filter({ hasText: 'API' }).count(), 1, 'a healthy retry restores the root')
+      if (unverifiedSelected) {
+        await page.waitForFunction(() => document.querySelector('.gp-repolist__item--active .gp-repolist__name')?.textContent?.startsWith('service-b') === true)
+        const samples = await page.evaluate(() => window.__gpSnapshotRepos)
+        assert.equal(samples.length, 2, 'the confirmed selection is resampled once after discovery succeeds')
+        assert.ok(samples.every((repo) => repo === '../service-b'), 'retry never samples another repository')
+      }
+      assert.deepEqual(errors, [], 'both display sites keep the console clean')
+      await page.close()
+    }
   }
 
   console.log('code-workspace-hint: all assertions passed')

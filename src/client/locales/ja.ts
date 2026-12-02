@@ -160,6 +160,8 @@ export const ja: Record<GitKey, string> = {
   'repos.workspaceInvalidParse': 'ワークスペースファイル {file} を解析できません: JSON の文法と、folders の各項目の path を確認してください',
   'repos.workspaceAmbiguous': 'ワークスペースファイルが複数あるため自動検出できません',
   'repos.workspaceEmpty': 'ワークスペースファイルは有効ですが、列挙されたフォルダーにリポジトリがありません',
+  'repos.workspacePartial': '一部のフォルダーをまだ確認できていません',
+  'repos.workspaceRetry': '再試行',
   'repos.workspaceEnableFailed': '有効化に失敗しました: 設定が書き込まれていません。再試行するか、プラグイン設定で有効にしてください',
   'pill.unavailable': 'Git を利用できません',
   'pill.detached': 'デタッチ HEAD',
