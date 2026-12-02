@@ -48,8 +48,9 @@ cordis 在 `apply` 之前用 `Config` schema 解析 entry config（`resolveConfi
 ## Consequences
 
 - 默认观感不变，issue 的「不要改默认」得到满足；`pill` 与 `off` 的既有 e2e 断言可以原样作为回归闸门。
-- 设置镜像（`volatileForm` 投影）看不到非 volatile 的 `showInputPill`，也看不到未设置的 `markerStyle`，所以**迁移过来的旧 profile 在第一次选择外观之前，设置页会显示「胶囊」而实际生效 `off`**。表单允许同值点击照常写入（镜像里没有 `markerStyle` 时不做「同值即空操作」的早退），用户点一次「胶囊」即可恢复，不会卡死。这条偏差是 `markerStyle` 无默认值的直接代价，不打算用一次额外 RPC 去读真实生效值来消除。
-- 旧 client + 新 host：显隐仍正确（派生布尔），但旧 client 的表单写 `showInputPill` 不再影响外观；host 与 client 需要同版本、升级后硬刷新。
+- 设置镜像（`volatileForm` 投影）看不到非 volatile 的 `showInputPill`，也看不到未设置的 `markerStyle`，所以**迁移过来的旧 profile 在第一次选择外观之前，设置页会显示「胶囊」而实际生效 `off`**。表单允许同值点击照常写入（镜像里没有 `markerStyle` 时不做「同值即空操作」的早退），用户点一次「胶囊」即可恢复，不会卡死；`markerStyle` 尚未写入时表单另显示一行提示（`cfg.markerMigratedHint`），说明此刻沿用旧开关、选一次即固定。这条偏差是 `markerStyle` 无默认值的直接代价，不打算用一次额外 RPC 去读真实生效值来消除。
+- 旧 client + 新 host：显隐仍正确（派生布尔），但旧 client 的表单写 `showInputPill` 会被设置服务拒绝（`write()` 只接受 volatile 字段，抛 `Config field "showInputPill" is not volatile`），表单进入保存失败态，而不是「写了但没效果」。host 与 client 需要同版本、升级后硬刷新。
+- 新 client + 新 host 之后又回退到旧 host：`color` / `plain` 下 `showInputPill` 与默认值相同，`simplify()` 会把它丢掉，旧 host 只能显示胶囊；显式 `off` 的 `showInputPill: false` 是非默认值，会保留下来，旧 host 仍隐藏标记。旧 host 不存在彩色 / 纯文本两档，降级只能得到「胶囊 / 关闭」两态。
 - 新 client + 旧 host（只刷新页面、未重装 host）：设置页按镜像 schema 降级为旧的两态开关（写 `showInputPill`），并提示彩色文本 / 纯文本需要同版本 host；不会出现「点了没反应」的选择器。
-- 新增第五档时，`host/types.ts` 的 `MARKER_STYLES` / `isMarkerStyle`、schema 描述表、文案映射表都是完整的 `Record<MarkerStyle, …>`，漏一处即类型报错。
-- 回归覆盖：迁移走真实三步管线（`validate → normalizeConfig → simplify → normalizeConfig`），四档的类名 / 几何 / 精确配色 / 可访问名 / 窄栏形态，以及 shown sub-tab 的多面归属、移交与重挂不抢。
+- 新增第五档要改 `host/types.ts` 的 `MARKER_STYLES`（`MarkerStyle` 联合类型与 `isMarkerStyle` 的判定集合都从它派生），并在 `Record<MarkerStyle, …>` 的文案表与 `TEXT_MARKERS` 分类里各补一项；漏一处即类型报错，schema 描述表则按 `MARKER_STYLES` 自动生成。
+- 回归覆盖：迁移走真实三步管线（`validate → normalizeConfig → simplify → normalizeConfig`），四档的类名 / 几何 / 精确配色 / 可访问名 / 窄栏形态，以及 shown sub-tab 的多面归属、移交、重挂不抢与隐藏页不发布。
