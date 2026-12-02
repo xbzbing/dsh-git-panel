@@ -1,0 +1,55 @@
+# ADR-0044：输入框标记的四档外观与旧配置迁移
+
+- 状态：Accepted（2026-12-02）
+- 相关：issue #165、ADR-0029（wire 命名空间）、`src/host/types.ts`、`src/client/GitPill.tsx`、`src/client/css/config.ts`、`src/client/jump.ts`、`src/client/PillConfig.tsx`
+
+## Context
+
+输入框左侧的 Git 标记原来只有「显示 / 隐藏」一个布尔（`showInputPill`），外观写死成 999px 圆角的描边胶囊。issue #165 的诉求来自定制皮肤：胶囊在这一排（附件、模型选择都是无边框图标或文字）里视觉重量偏重，圆角语汇也和克制圆角的皮肤冲突。用户只能靠 CSS 覆盖内部类名，插件改版换类名或换皮肤就失效。
+
+讨论后确定的目标是「可选的克制外观，默认不变」，并且两个文本档要保留状态语义与可点击性，而不是退回一段不可点的纯文字。这里有三处跨半边的决策需要记住理由，否则后人很容易把它们「简化」回去：
+
+1. 四档只分在 CSS 类上，还是拆成几种 DOM？
+2. 旧配置怎么迁移？配置 schema 有没有默认值会直接影响能不能迁移。
+3. 文本档的前导图标从哪里取当前页？
+
+## Decision
+
+### 1. 四档 = 一个按钮 + 一组 CSS 类
+
+`markerStyle: 'off' | 'pill' | 'color' | 'plain'`，默认 `pill`：
+
+- `off` 不渲染标记，改在 Git 标签旁显示状态圆点（沿用旧行为）；`pill` 是原来的胶囊，类和形态都不变。
+- `color` 去掉描边、底色、999px 圆角与固定 28px 高度，保留仓库名的 business 色与分支的绿 / 橙；`plain` 再把这些配色换成中性色。
+- 四个档位共用同一个 `<button>`，外观只体现为修饰类（`.gp-pill--text`、`.gp-pill--{color,plain}`）。点击跳转、悬停提示与右键菜单都挂在这个按钮上，不能按档位分叉——否则「文本档是纯文字」会被读成「不可交互」。
+- 文本档的 hover 底色是 `--dsw-alias-interactive-bg-hover`，由 padding 预留盒模型（宽档 4px 8px、窄档 2px 6px），hover 不产生位移；窄档补 24px 最小高度（WCAG 2.5.8）。
+- 窄栏（`compact`）沿宽度折叠：`color` = 图标 + 状态圆点，`plain` = 仅图标。
+
+### 2. `markerStyle` 在 schema 里没有默认值
+
+cordis 在 `apply` 之前用 `Config` schema 解析 entry config（`resolveConfig`），schemastery 的 object resolver 会为**声明了 default 的字段** materialize 默认值。若 `markerStyle` 带 `.default('pill')`，`normalizeConfig` 永远看不到「未设置」，旧 profile 的 `showInputPill: false` 就迁移不过去——升级后关掉的标记会以胶囊形式回来，而且设置表单也会显示「胶囊」，用户无从察觉。
+
+因此：
+
+- `markerStyle` 声明为 `.volatile()` 且**无默认值**；`Schema.resolve(undefined, union)` 产出 `{get}` 引用，`get()` 为 `undefined`，「缺省」是可观测信号。
+- `normalizeConfig` 先 `unwrapVolatile(markerStyle)`：为 `undefined` 才回落到旧的 `showInputPill`（`false → off`，否则 `pill`），显式值优先。
+- 旧布尔 `showInputPill` 仍声明在 schema 里，但**不 volatile**（不进设置表单），`default(true)`：`simplify()` 写回时它会作为非默认值保留，用户改其它设置不会把迁移依据清掉；而在表单的 volatile 投影里它不会出现，不会多出一行旧控件。
+- 快照继续派生 `showInputPill: markerStyle !== 'off'` 供旧 client 使用；失败信封也带 `markerStyle`，降级标签才能跟着外观走。
+
+### 3. 图标读面板自己发布的「当前页」，且按挂载面记
+
+`jump.ts` 新增 shown sub-tab 存储：`Panel` 把当前子页按 **owner = 挂载面**（`conversation` / `sidebar`）发布，`GitPill` 订阅后决定用分支图标还是仓库图标。
+
+- owner 是挂载面而不是组件实例：切视图标签会卸载再挂载 Panel，按实例记会让每次重挂都把标记抢到它打开的那一页；按挂载面记，重挂在同一页不产生变化。
+- 一个 session 可同时有标签页面板和侧边栏面板，各自一份记录，`shownLast` 记住最后改页的那一面；卸载时把标记移交给还活着的另一面，最后一面退出时连 session 条目一起删。
+- 隐藏的面板不发布：侧边栏折叠后页面仍挂载，这种页可能自己切到文件浏览（cwd 不是检出时直接落 files-only），不该改可见面板的图标。
+- 面板没打开过时没有记录，标记默认分支图标。
+
+## Consequences
+
+- 默认观感不变，issue 的「不要改默认」得到满足；`pill` 与 `off` 的既有 e2e 断言可以原样作为回归闸门。
+- 设置镜像（`volatileForm` 投影）看不到非 volatile 的 `showInputPill`，也看不到未设置的 `markerStyle`，所以**迁移过来的旧 profile 在第一次选择外观之前，设置页会显示「胶囊」而实际生效 `off`**。表单允许同值点击照常写入（镜像里没有 `markerStyle` 时不做「同值即空操作」的早退），用户点一次「胶囊」即可恢复，不会卡死。这条偏差是 `markerStyle` 无默认值的直接代价，不打算用一次额外 RPC 去读真实生效值来消除。
+- 旧 client + 新 host：显隐仍正确（派生布尔），但旧 client 的表单写 `showInputPill` 不再影响外观；host 与 client 需要同版本、升级后硬刷新。
+- 新 client + 旧 host（只刷新页面、未重装 host）：设置页按镜像 schema 降级为旧的两态开关（写 `showInputPill`），并提示彩色文本 / 纯文本需要同版本 host；不会出现「点了没反应」的选择器。
+- 新增第五档时，`host/types.ts` 的 `MARKER_STYLES` / `isMarkerStyle`、schema 描述表、文案映射表都是完整的 `Record<MarkerStyle, …>`，漏一处即类型报错。
+- 回归覆盖：迁移走真实三步管线（`validate → normalizeConfig → simplify → normalizeConfig`），四档的类名 / 几何 / 精确配色 / 可访问名 / 窄栏形态，以及 shown sub-tab 的多面归属、移交与重挂不抢。

@@ -59,6 +59,7 @@
 | [ADR-0041](0041-follow-session-worktree.md) | 跟随会话的实时工作目录，只在同一仓库的检出之间切换 | 数据流 |
 | [ADR-0042](0042-unified-change-blocks.md) | 统一差异按连续变更块先删后增，增删底色覆盖整块 | UI |
 | [ADR-0043](0043-word-emphasis-heuristic.md) | 词级强调采用保守的 60% 启发式 | UI |
+| [ADR-0044](0044-marker-appearances.md) | 输入框标记四档外观，外观只分 CSS 类，旧配置靠 schema 无默认值迁移 | UI |
 
 ## 有效期
 
