@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import {
   detectFlowBranch, flowBranchName, defaultTagName, flowBases, flowMainlines, finishTarget, finishTargets, startBase,
   flowMenuItems, nextFlowVersion, parseFlowVersion, flowLane, startFlowPreview, finishFlowPreview,
-  flowPreviewChain, flowPreviewRemotes, flowWorktreePath, FLOW_WORKTREE_POOL,
+  flowPreviewChain, flowPreviewRemotes, flowWorktreePath, flowRepoContext, FLOW_WORKTREE_POOL,
 } from '../../lib/testkit.mjs'
 
 const BRANCHES = ['main', 'develop', 'feature/login', 'release/1.2.0']
@@ -346,4 +346,100 @@ test('a worktree start resolves the branch name verbatim under the pool', () => 
   assert.equal(flowWorktreePath('feature/./x'), null)
   assert.equal(flowWorktreePath('feature//x'), null)
   assert.equal(flowWorktreePath('feature/../x'), null)
+  // A session that can reach several repositories spells the pool with the
+  // repository in front; an empty base is the cwd's own repository and adds
+  // nothing (ADR-0035).
+  assert.equal(flowWorktreePath('feature/login', 'proj-a'), 'proj-a/.agents/worktrees/feature/login')
+  assert.equal(flowWorktreePath('feature/login', ''), '.agents/worktrees/feature/login')
+  assert.equal(flowWorktreePath('feature/login', null), '.agents/worktrees/feature/login')
+  assert.equal(flowWorktreePath('feature/../x', 'proj-a'), null)
+})
+
+test('a flow start names the repository its pool belongs to, and spells the path from it', () => {
+  const rows = [
+    // The cwd's own repository; the anchor row is the primary, so the pool is
+    // addressed relative to the cwd.
+    { path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main', primaryRoot: '/w/repo' },
+    // A nested repository whose worktree family is listed under it. Its primary
+    // is itself, which the host names for a row it read records for.
+    { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo', primaryRoot: '/w/lib-a' },
+    { path: 'lib-a/.agents/worktrees/feature/x', root: '/w/lib-a/.agents/worktrees/feature/x', name: 'feature/x', kind: 'nested', role: 'linked', branch: 'feature/x', anchorPath: 'lib-a', primaryRoot: '/w/lib-a' },
+    // An external root: its selector is the workspace-file path.
+    { path: '../projects/ext', root: '/p/ext', name: 'ext-dir', kind: 'external', role: 'repo', label: 'API', primaryRoot: '/p/ext' },
+    // A linked worktree is its repository's row, but not its primary: the pool
+    // sits elsewhere, so the prefix is that primary's path.
+    { path: '', root: '/w/repo/.agents/worktrees/feature/y', name: 'feature/y', kind: 'workspace', role: 'linked', branch: 'feature/y', primaryRoot: '/w/repo' },
+  ]
+  assert.deepEqual(flowRepoContext(rows, ''), { name: 'repo', poolBase: '' },
+    'the cwd repository addresses the pool directly')
+  assert.deepEqual(flowRepoContext(rows, 'lib-a'), { name: 'dir-a', poolBase: 'lib-a' },
+    'a nested repository is named by its directory and reached by its selector')
+  assert.deepEqual(flowRepoContext(rows, 'lib-a/.agents/worktrees/feature/x'),
+    { name: 'dir-a', poolBase: 'lib-a' }, 'a family row names its anchor, not its own branch')
+  assert.deepEqual(flowRepoContext(rows, '../projects/ext'), { name: 'API', poolBase: '../projects/ext' },
+    'an external root is named by its workspace label and spelled by its selector')
+  assert.equal(flowRepoContext(rows, 'nope'), null, 'a row the list does not carry says nothing')
+  // An older host (or a family read that failed) reports no primary. An anchor
+  // whose own directory might be a linked checkout is then unnameable: its name
+  // is the branch flattened, and the dialog would print that as a repository.
+  // "Cannot say" is the honest answer, and the form simply omits the line.
+  const older = [
+    { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo' },
+    { path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' },
+    { path: '', root: '/w/repo/.agents/worktrees/feat/x', name: 'feat-x', kind: 'workspace', role: 'linked', branch: 'feat/x' },
+  ]
+  assert.equal(flowRepoContext(older, 'lib-a'), null, 'a nested anchor without its primary cannot be named')
+  assert.equal(flowRepoContext(older, 'nope'), null, 'a row the list does not carry says nothing')
+  assert.deepEqual(
+    flowRepoContext([{ path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' }], ''),
+    { name: 'repo', poolBase: '' },
+    'the explicit main role proves the cwd addresses the pool with an empty selector',
+  )
+  assert.equal(flowRepoContext([older[2]], ''), null,
+    'a session inside a linked worktree without the primary names no repository')
+})
+
+test('a session inside a linked worktree names the repository, not its own directory', () => {
+  // The cwd's row is the checkout the session moved into: its own name is the
+  // directory git created (`multirepo-worktree`), which is the branch flattened,
+  // not the repository. The primary is what names the repository, and the row's
+  // branch is what the form prints beside it.
+  const linked = [{
+    path: '', root: '/w/dsh-git-panel/.agents/worktrees/feat/multirepo-worktree',
+    name: 'multirepo-worktree', kind: 'workspace', role: 'linked', branch: 'feat/multirepo-worktree',
+    primaryRoot: '/w/dsh-git-panel',
+  }]
+  assert.deepEqual(flowRepoContext(linked, ''), { name: 'dsh-git-panel', poolBase: '/w/dsh-git-panel' })
+  // An older host reports no primary: nothing here says where the repository is,
+  // so the form omits the line instead of calling the checkout directory a
+  // repository (the review reproduced exactly that in a mixed-version install).
+  const older = [{ ...linked[0], primaryRoot: undefined }]
+  assert.equal(flowRepoContext(older, ''), null)
+})
+
+test('an unknown workspace checkout role cannot prove the repository or pool', () => {
+  // Disabled checkout detection, a failed family probe, and an older host can
+  // all leave the cwd row without a role or primary: it may be a linked checkout.
+  const workspace = {
+    path: '', root: '/w/repo/.agents/worktrees/feature/x', name: 'x', kind: 'workspace',
+  }
+  assert.equal(flowRepoContext([workspace], ''), null, 'the cwd alone does not prove a main checkout')
+  const child = {
+    path: '../y', root: '/w/repo/.agents/worktrees/feature/y', name: 'feature/y',
+    kind: 'nested', role: 'linked', anchorPath: '',
+  }
+  assert.equal(flowRepoContext([workspace, child], child.path), null,
+    'an anchored child cannot inherit a repository name from an unprobed workspace')
+  assert.deepEqual(flowRepoContext([{ ...workspace, primaryRoot: '/w/repo' }], ''),
+    { name: 'repo', poolBase: '/w/repo' }, 'a known primary supplies both answers without a role')
+})
+
+test('a missing anchor needs the selected checkout primary before naming a repository', () => {
+  const child = {
+    path: 'missing/.agents/worktrees/feature/x', root: '/w/repo/.agents/worktrees/feature/x',
+    name: 'feature/x', kind: 'nested', role: 'linked', anchorPath: 'missing',
+  }
+  assert.equal(flowRepoContext([child], child.path), null, 'a missing anchor supplies no proof')
+  assert.deepEqual(flowRepoContext([{ ...child, primaryRoot: '/w/repo' }], child.path),
+    { name: 'repo', poolBase: '/w/repo' }, 'the primary remains usable when its anchor row is missing')
 })

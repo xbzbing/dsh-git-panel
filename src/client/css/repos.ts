@@ -149,6 +149,9 @@ export const CSS = `
 /* No match: the message and the way out, in place of the rows. */
 .gp-repolist__empty{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 10px 12px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
 .gp-repolist__empty-msg{overflow-wrap:anywhere}
+/* The worktree row ceiling cut the list short: said in the block, under the
+ * rows, so a checkout a remembered pick names is not read as removed. */
+.gp-repolist__note{padding:2px 10px 10px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .gp-repolist__empty-clear{padding:2px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:5px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:1.4;cursor:pointer}
 .gp-repolist__empty-clear:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-repolist__empty-clear:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}

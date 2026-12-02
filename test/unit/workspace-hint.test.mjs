@@ -88,3 +88,29 @@ test('the shared message retains known invalid and enable states', () => {
     assert.ok(dictionary['repos.workspaceRetry'])
   }
 })
+
+test('an unanswered worktree family offers retry without a workspace file', () => {
+  for (const hint of [undefined, { state: 'applied', roots: 0 }, { state: 'applied', roots: 1 }, { state: 'applied', roots: 0, partial: true }]) {
+    assert.deepEqual(workspaceHintMessage(hint, false, true), {
+      key: 'repos.worktreesFailed', warn: true, action: 'retry',
+    })
+  }
+  assert.equal(workspaceHintMessage(undefined, false, false), null, 'a healthy or older host makes no failure claim')
+  for (const dictionary of Object.values(DICTIONARIES)) assert.ok(dictionary['repos.worktreesFailed'])
+})
+
+test('worktree recovery restores the workspace-specific message, including a refused enable', () => {
+  for (const hint of [
+    { state: 'available', file: '/w/lab.code-workspace' },
+    { state: 'missing', file: '/w/lab.code-workspace' },
+    { state: 'invalid', reason: 'parse', file: '/w/lab.code-workspace' },
+    { state: 'applied', roots: 0, partial: true },
+  ]) {
+    for (const enableFailed of [false, true]) {
+      assert.deepEqual(workspaceHintMessage(hint, enableFailed, true), {
+        key: 'repos.worktreesFailed', warn: true, action: 'retry',
+      })
+      assert.deepEqual(workspaceHintMessage(hint, enableFailed, false), workspaceHintMessage(hint, enableFailed))
+    }
+  }
+})

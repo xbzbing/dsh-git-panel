@@ -64,6 +64,8 @@ export interface RepositoriesHost {
    * means the setting is off but the cwd holds one: the block offers to turn it
    * on from the row instead of leaving the feature undiscoverable (ADR-0035). */
   readonly workspaceHint?: GitRepoList['codeWorkspace']
+  /** At least one worktree family is unknown; retry uses the shared discovery. */
+  readonly worktreesFailed?: boolean
   /** Turn the setting on for the plugin; absent when the settings service is
    * unreachable. The write is plugin-wide, which the row says in its text. */
   readonly onEnableWorkspace?: () => void
@@ -80,6 +82,10 @@ export interface RepositoriesHost {
    * it survives switching panes; an empty string shows the whole list. */
   readonly query?: string
   readonly onQueryChange?: (query: string) => void
+  /** The host stopped at the worktree row ceiling: rows beyond it exist and are
+   * not in this list. Stated in the block, because "some checkouts are missing"
+   * is exactly what a switcher must not leave unexplained. */
+  readonly truncated?: boolean
 }
 
 interface ReposSectionProps {
@@ -99,6 +105,7 @@ interface ReposSectionProps {
    * hover and offers nothing to act on. */
   readonly rowMenu?: (choice: RepoChoice) => Record<string, unknown>
   readonly workspaceHint?: GitRepoList['codeWorkspace']
+  readonly worktreesFailed?: boolean
   readonly onEnableWorkspace?: () => void
   readonly workspaceEnabling?: boolean
   readonly workspaceFailed?: boolean
@@ -106,9 +113,10 @@ interface ReposSectionProps {
   readonly workspaceWorking?: boolean
   readonly query?: string
   readonly onQueryChange?: (query: string) => void
+  readonly truncated?: boolean
 }
 
-export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange }: ReposSectionProps): JSX.Element | null {
+export function ReposSection({ choices, current, snapshot, onChoose, t, collapsed = false, onToggleCollapse, rowMenu, workspaceHint, worktreesFailed = false, onEnableWorkspace, workspaceEnabling = false, workspaceFailed = false, onRetryWorkspace, workspaceWorking = false, query = '', onQueryChange, truncated = false }: ReposSectionProps): JSX.Element | null {
   // One checkout is not a choice: a single row would only repeat the pill, and
   // the branch tree below already names it.
   const listId = useId()
@@ -168,7 +176,7 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // and offers the one-click switch; a configured but unusable file states why
   // instead of leaving the list unchanged without explanation (ADR-0035). It is
   // not a repository row — it cannot be chosen, only acted on.
-  const hint = workspaceHintMessage(workspaceHint, workspaceFailed)
+  const hint = workspaceHintMessage(workspaceHint, workspaceFailed, worktreesFailed)
   const hintAction = hint?.action === 'retry' ? onRetryWorkspace : hint?.action === 'enable' ? onEnableWorkspace : undefined
   const hintRow = hint === null
     ? null
@@ -505,7 +513,12 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // the block in a single frame. The rows stay mounted while folded — the
   // transition needs their real height — so the folded body also leaves the
   // tab order and the accessibility tree.
-  const fold = h('div', { key: 'fold', className: 'gp-repolist__fold' }, [rootLine, searchRow, list])
+  // The ceiling is the host's, and rows past it are missing rather than absent:
+  // saying so keeps a remembered checkout from reading as "gone".
+  const truncatedNote = truncated
+    ? h('div', { key: 'truncated', className: 'gp-repolist__note' }, t('repos.truncated'))
+    : null
+  const fold = h('div', { key: 'fold', className: 'gp-repolist__fold' }, [rootLine, searchRow, list, truncatedNote])
   return h('div', { className: 'gp-repolist' }, [
     head,
     // Outside the fold on purpose: the block boots collapsed, and an offer

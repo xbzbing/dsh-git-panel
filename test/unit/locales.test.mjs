@@ -31,3 +31,18 @@ test('every translation keeps the placeholders and says something', () => {
     }
   }
 })
+
+test('an inline-code template closes every identifier it opens', () => {
+  // A sentence may mark identifiers with backticks (the start form renders each
+  // as its own chip). An odd count in one dictionary would paint the rest of the
+  // sentence as code, so every translation has to match the Chinese template.
+  for (const [key, source] of Object.entries(DICTIONARIES.zh)) {
+    const ticks = (source.match(/`/g) ?? []).length
+    if (ticks === 0) continue
+    for (const [id, dict] of Object.entries(DICTIONARIES)) {
+      const count = (dict[key].match(/`/g) ?? []).length
+      assert.equal(count % 2, 0, `${id} ${key}: unbalanced backticks`)
+      assert.equal(count, ticks, `${id} ${key}: same number of identifiers as the source`)
+    }
+  }
+})

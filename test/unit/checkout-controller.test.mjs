@@ -649,23 +649,53 @@ test("another session's pick cannot revive the selection a directory move releas
   assert.equal(f.git.getRepo(), C.path, 'the follow reaches the controller')
 })
 
-test('shared retry publishes in-flight state, coalesces requests and permits recovery after failure', async (t) => {
-  const f = setup(t), panel = Symbol('panel')
-  f.observe(panel, MAIN.root)
-  await f.answer(0, [MAIN], { codeWorkspace: { state: 'applied', roots: 0, partial: true } })
-  assert.equal(f.checkout.getSnapshot().working, false)
+for (const [kind, incomplete, complete] of [
+  ['workspace folders', { codeWorkspace: { state: 'applied', roots: 0, partial: true } }, { codeWorkspace: { state: 'applied', roots: 1 } }],
+  ['worktree family', { worktrees: 'failed' }, { worktrees: 'ok' }],
+]) {
+  test(`shared retry publishes busy state, coalesces and recovers after failure (${kind})`, async (t) => {
+    const f = setup(t), panel = Symbol('panel'), secondPanel = Symbol('second panel')
+    f.observe(panel, MAIN.root)
+    f.observe(secondPanel, MAIN.root)
+    await f.answer(0, [MAIN], incomplete)
+    const failedList = f.checkout.getSnapshot().list
+    assert.equal(f.checkout.getSnapshot().working, false)
+    f.checkout.refetch()
+    f.checkout.refetch()
+    assert.equal(f.checkout.getSnapshot().working, true, 'every display site sees the shared busy state synchronously')
+    await drain()
+    assert.equal(f.requests.length, 2, 'same-commit invalidations share one read')
+    f.requests[1].reject(new Error('offline'))
+    await drain()
+    assert.equal(f.checkout.getSnapshot().working, false, 'failed reads release the retry button')
+    assert.equal(f.checkout.getSnapshot().list, failedList, 'failure retains the visible warning and rows')
+    f.checkout.refetch()
+    await f.answer(2, ROWS, complete)
+    assert.equal(f.checkout.getSnapshot().working, false)
+    assert.equal(f.checkout.getSnapshot().list.codeWorkspace?.partial, undefined)
+    assert.notEqual(f.checkout.getSnapshot().list.worktrees, 'failed')
+    assert.equal(f.checkout.getSnapshot().ready, true)
+  })
+}
+
+test('a list cut at the row ceiling still follows and keeps a missing manual pick', async (t) => {
+  // The two predicates answer different questions (ADR-0035 §3): a truncated list
+  // is not a failed probe, so following keeps working; and it is still
+  // incomplete, so a pick it does not mention is not pruned. Wiring them the
+  // other way round is silent — one disables follow, the other deletes records —
+  // so each is pinned here.
+  const f = setup(t), pill = Symbol('pill')
+  f.observe(pill, A.root, true, false)
+  await f.answer(0, ROWS, { worktreesTruncated: true })
+  assert.equal(f.selected, A.path, 'a truncated list still names the checkout the session sits in')
+  f.pick(SITE.path)
+  // A reconcile against the same truncated list: `site` is absent from it, and
+  // absence there is not evidence the checkout is gone.
+  f.config({})
+  assert.equal(f.selected, SITE.path, 'a row beyond the ceiling may still exist, so the pick stays')
+  assert.equal(f.record.repo, SITE.path, 'and so does the tab record')
   f.checkout.refetch()
-  f.checkout.refetch()
-  assert.equal(f.checkout.getSnapshot().working, true, 'every display site sees the shared busy state synchronously')
-  await drain()
-  assert.equal(f.requests.length, 2, 'same-commit invalidations share one read')
-  f.requests[1].reject(new Error('offline'))
-  await drain()
-  assert.equal(f.checkout.getSnapshot().working, false, 'failed reads release the retry button')
-  assert.equal(f.checkout.getSnapshot().list.codeWorkspace.partial, true, 'failure retains the visible warning')
-  f.checkout.refetch()
-  await f.answer(2, ROWS, { codeWorkspace: { state: 'applied', roots: 1 } })
-  assert.equal(f.checkout.getSnapshot().working, false)
-  assert.equal(f.checkout.getSnapshot().list.codeWorkspace.partial, undefined)
-  assert.equal(f.checkout.getSnapshot().ready, true)
+  await f.answer(1, [MAIN, A], { worktreesTruncated: true })
+  assert.equal(f.selected, SITE.path, 'the later truncated answer does not retire it either')
+  assert.equal(f.record.repo, SITE.path)
 })

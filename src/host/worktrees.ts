@@ -179,7 +179,7 @@ export async function isOwnCheckout(
  * Rows are returned in git's order (primary first), then selectable rows and
  * disabled rows grouped by the caller.
  *
- * `certified` is the set the door will admit (`certifiedCheckouts`): a record
+ * `certified` is the set the door will admit (`admittedCheckouts`): a record
  * outside the cwd is selectable exactly when it is a member. Reading the rows
  * from git and admitting them by a second rule is how "the row says selectable,
  * the door refuses" happens — the ceiling on the certified set and the identity

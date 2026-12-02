@@ -67,20 +67,25 @@ async function flush(page) {
 }
 
 /** Mount the panel on the Overview tab with a flow-shaped mock connection. */
-async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1.2.3'], branches = LOCAL) {
+async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1.2.3'], branches = LOCAL, extra = {}) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 760 } })
   page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
   page.on('pageerror', (error) => consoleErrors.push('PAGEERROR ' + error.message))
   await page.goto(harness)
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
-  await page.evaluate(({ snapshot, local, remoteBranches, tags }) => {
+  await page.evaluate(({ snapshot, local, remoteBranches, tags, extra }) => {
     const panel = document.getElementById('panel')
     panel.style.width = '900px'
     panel.style.height = '740px'
     const { fixture, connection } = window.createGitPanelMock(snapshot)
     fixture.fingerprints = true
     fixture.repoListQueries = 0
+    // A runner that needs the switcher (or a worktree start's landing row) sets
+    // these before the first paint.
+    if (extra.repos !== undefined) fixture.repos = extra.repos
+    if (extra.createdCheckout !== undefined) fixture.createdCheckout = extra.createdCheckout
+    if (extra.worktreesTruncated === true) fixture.worktreesTruncated = true
     window.__gpFixture = fixture
     const call = connection.rpc.call
     connection.rpc.call = async (channel, endpoint, payload) => {
@@ -143,6 +148,7 @@ async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1
       : branch),
     remoteBranches: remoteRefs,
     tags: tagNames,
+    extra,
   })
   await page.locator('[role="tab"]').first().waitFor()
   await page.waitForFunction(() => window.__gpFixture.snapshotReplies > 0)
@@ -360,6 +366,10 @@ await integrateDialog.waitFor({ state: 'hidden' })
 // ── 2. finish form: squash needs the forced-delete acknowledgement ─────────
 
 await pickEntry(page, '完成 Feature')
+assert.equal(await page.locator('.gp-modal--flow .gp-modal__path').textContent(), '完成 Feature',
+  'the finish bar carries the only title')
+const finishBody = await page.locator('.gp-modal--flow .gp-modal__form').textContent()
+assert.equal((finishBody.match(/完成 Feature/g) ?? []).length, 0, 'and the body does not repeat it: ' + finishBody)
 const confirm = page.locator('.gp-modal--flow .gp-modal__footer .gp-btn:last-child')
 assert.equal(await confirm.isDisabled(), false, 'merge + delete is the default and needs no extra step')
 assert.equal(await confirm.evaluate((button) => button.classList.contains('gp-btn--danger')), true, 'a finish that deletes is painted as destructive')
@@ -624,16 +634,39 @@ await page.close()
 // ── 4. the worktree choice only exists on a host that declares it ──────────
 
 const worktreeSnap = { ...SNAP, capabilities: { ...SNAP.capabilities, flowWorktree: true } }
-const worktreePage = await openPanel(worktreeSnap)
+// A session whose list carries a worktree family: the anchor row names the
+// repository the start runs in, and the row the start creates is what the panel
+// may land on (ADR-0035). `primaryRoot` is the anchor's primary checkout, which
+// is where the pool sits whatever row is selected.
+const CREATED = 'demo/.agents/worktrees/feature/login3'
+const worktreePage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: '', root: 'flow-fixture', name: 'demo', kind: 'workspace', role: 'main', branch: 'feature/login', primaryRoot: 'flow-fixture' },
+    { path: CREATED, root: '/mock/demo/.agents/worktrees/feature/login3', name: 'feature/login3', kind: 'nested', role: 'linked', branch: 'feature/login3', anchorPath: '', primaryRoot: '/mock/demo' },
+  ],
+  createdCheckout: { selector: CREATED, root: '/mock/demo/.agents/worktrees/feature/login3', branch: 'feature/login3' },
+})
 await pickEntry(worktreePage, '开始 Feature')
+// The shell's bar names the dialog; the body must not say it again (issue from
+// the 2026-12-02 review: "开始 Feature" appeared twice, once as a heading).
+assert.equal(await worktreePage.locator('.gp-modal--flow .gp-modal__path').textContent(), '开始 Feature',
+  'the bar carries the only title')
+const startBodyText = await worktreePage.locator('.gp-modal--flow .gp-modal__form').textContent()
+assert.equal((startBodyText.match(/开始 Feature/g) ?? []).length, 0, 'the body does not repeat the title: ' + startBodyText)
 const startChecks = worktreePage.locator('.gp-modal--flow .gp-modal__check')
 assert.equal(await startChecks.count(), 2, 'a host that declares flowWorktree offers the worktree choice')
 assert.equal((await startChecks.nth(1).textContent()).trim(), '在 worktree 中创建')
+assert.equal((await worktreePage.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
+  '将基于 demo 的 develop 分支进行 Feature 开发。',
+  'the form names the repository and the base the new branch is cut from')
+assert.deepEqual(await worktreePage.locator('.gp-modal--flow .gp-flow__code').allTextContents(), ['demo', 'develop'],
+  'repository and base are separate inline-code chips, not one name')
 const worktreeHint = worktreePage.locator('.gp-modal--flow .gp-modal__hint')
 assert.equal(await worktreeHint.count(), 0, 'the directory hint appears only with the choice on')
 await startChecks.nth(1).locator('input').check()
 await flush(worktreePage)
-assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/…/, 'the hint names the directory before a name is typed')
+assert.match(await worktreeHint.textContent(), /^分支与检出会建在 \.agents\/worktrees\/feature\/…/,
+  'the hint names the directory of the repository the start runs in')
 await worktreePage.locator('.gp-modal--flow .gp-flow__field input').fill('login3')
 await flush(worktreePage)
 assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/login3/, 'the hint follows the branch name')
@@ -649,7 +682,131 @@ assert.ok(
   await worktreePage.evaluate(() => window.__gpFixture.repoListQueries) > repoListsBefore,
   'a worktree start re-reads the repository list so the new checkout can be picked',
 )
+await worktreePage.waitForFunction((selector) => window.__gpFixture.snapshotRepos.includes(selector), CREATED)
+assert.ok(
+  await worktreePage.evaluate((selector) => window.__gpFixture.snapshotRepos.includes(selector), CREATED),
+  'the panel lands on the checkout the start created instead of leaving the user on the old repository',
+)
+// A reply that is not `ok` may still have created the checkout (`flow-partial`:
+// the checkout exists, the publish did not land). The list has to be re-read
+// then too, or the new row is invisible and the retry hits `branch-exists`.
+await pickEntry(worktreePage, '开始 Feature')
+await worktreePage.locator('.gp-modal--flow .gp-flow__field input').fill('half')
+await worktreePage.locator('.gp-modal--flow .gp-modal__check input').nth(1).check()
+await flush(worktreePage)
+const beforePartial = await worktreePage.evaluate(() => window.__gpFixture.repoListQueries)
+await worktreePage.evaluate(() => { window.__gpFixture.runFailure = { kind: 'flow-start', code: 'flow-partial' } })
+await submit(worktreePage)
+await worktreePage.waitForFunction((before) => window.__gpFixture.repoListQueries > before, beforePartial)
+assert.ok(
+  await worktreePage.evaluate((before) => window.__gpFixture.repoListQueries > before, beforePartial),
+  'a partial worktree start re-reads the list as well',
+)
 await worktreePage.close()
+
+// A session that has moved into a linked worktree: its own row is that
+// checkout, so the form must name the repository (the primary's directory), not
+// the checkout's directory, and print the branch beside it. The checkout the
+// start creates lives outside the cwd, which is an ordinary outward selector.
+const OUTWARD = '../../feature/test'
+const inWorktree = await openPanel(
+  { ...worktreeSnap, branch: 'feat/multirepo-worktree', root: 'flow-fixture' },
+  REMOTE_BRANCHES, ['v1.2.3'], LOCAL,
+  {
+    repos: [
+      {
+        path: '', root: 'flow-fixture', name: 'multirepo-worktree', kind: 'workspace', role: 'linked',
+        branch: 'feat/multirepo-worktree', primaryRoot: '/mock/dsh-git-panel',
+      },
+      {
+        path: OUTWARD, root: '/mock/dsh-git-panel/.agents/worktrees/feature/test', name: 'test',
+        kind: 'nested', role: 'linked', branch: 'feature/test', anchorPath: '', primaryRoot: '/mock/dsh-git-panel',
+      },
+    ],
+    createdCheckout: { selector: OUTWARD, root: '/mock/dsh-git-panel/.agents/worktrees/feature/test', branch: 'feature/test' },
+  },
+)
+await pickEntry(inWorktree, '开始 Feature')
+assert.equal((await inWorktree.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(),
+  '将基于 dsh-git-panel 的 develop 分支进行 Feature 开发。',
+  'a session inside a worktree names the repository and the base, not its own checkout')
+assert.deepEqual(await inWorktree.locator('.gp-modal--flow .gp-flow__code').allTextContents(), ['dsh-git-panel', 'develop'],
+  'the two identifiers are their own chips')
+const repoLine = await inWorktree.locator('.gp-modal--flow .gp-flow__code').first().evaluate((el) => {
+  const style = getComputedStyle(el)
+  // The border and background colours come from theme variables the harness does
+  // not define; the monospace face and the box are what the page can pin here.
+  return { mono: /mono/i.test(style.fontFamily), radius: style.borderRadius, padding: style.paddingLeft }
+})
+assert.deepEqual(repoLine, { mono: true, radius: '4px', padding: '6px' },
+  'each identifier reads as inline code, set off from the sentence')
+const inWorktreeChecks = inWorktree.locator('.gp-modal--flow .gp-modal__check')
+await inWorktreeChecks.nth(1).locator('input').check()
+await inWorktree.locator('.gp-modal--flow .gp-flow__field input').fill('test')
+await flush(inWorktree)
+assert.match(
+  await inWorktree.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  /\/mock\/dsh-git-panel\/\.agents\/worktrees\/feature\/test/,
+  'the hint spells the pool from the repository primary, not from the worktree the session sits in',
+)
+const beforeOutward = await inWorktree.evaluate(() => window.__gpFixture.repoListQueries)
+await submit(inWorktree)
+await inWorktree.waitForFunction(() => document.querySelector('.gp-modal--flow') === null)
+await inWorktree.waitForFunction((before) => window.__gpFixture.repoListQueries > before, beforeOutward)
+await inWorktree.waitForFunction((selector) => window.__gpFixture.snapshotRepos.includes(selector), OUTWARD)
+assert.ok(
+  await inWorktree.evaluate((selector) => window.__gpFixture.snapshotRepos.includes(selector), OUTWARD),
+  'the panel lands on an outward checkout the list spelled with `..`',
+)
+await inWorktree.close()
+
+// A list cut at the host's row ceiling says so in the switcher: rows past the
+// ceiling are missing, not removed, and that is exactly what a remembered
+// checkout must not be read as.
+const truncatedPage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: '', root: 'flow-fixture', name: 'demo', kind: 'workspace', role: 'main', branch: 'feature/login', primaryRoot: 'flow-fixture' },
+    { path: 'lib-a', root: '/mock/lib-a', name: 'lib-a', kind: 'nested', role: 'repo', primaryRoot: '/mock/lib-a' },
+  ],
+  worktreesTruncated: true,
+})
+assert.equal(await truncatedPage.locator('.gp-repolist__note').textContent(),
+  'worktree 行过多，其余检出未列出。', 'a truncated list states that rows are missing')
+await truncatedPage.close()
+
+// An older host reports neither `anchorPath` nor `primaryRoot`, so the form
+// cannot prove which repository the selected row belongs to: it omits the line
+// (the sentence below still names the base) and the worktree hint states the
+// rule instead of a path that would point at the checkout directory.
+const oldHostPage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: 'lib-a', root: '/mock/lib-a', name: 'lib-a', kind: 'nested', role: 'repo' },
+  ],
+})
+await pickEntry(oldHostPage, '开始 Feature')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-flow__repo').count(), 0,
+  'without a provable repository the form omits the line instead of naming the checkout directory')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').inputValue(), '')
+await oldHostPage.locator('.gp-modal--flow .gp-modal__check input').nth(1).check()
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').count(), 1,
+  'checking worktree explains the fallback rule before a branch name is entered')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
+  'and the hint falls back to the rule, not to a path it cannot prove')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__footer .gp-btn--primary').isDisabled(), true,
+  'the fallback hint does not make an empty name submittable')
+assert.deepEqual(await actions(oldHostPage), [], 'showing the fallback hint sends no action')
+await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').fill('x')
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
+  'entering a branch keeps the same fallback rule')
+await oldHostPage.locator('.gp-modal--flow .gp-modal__check input').nth(1).uncheck()
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').count(), 0,
+  'unchecking worktree removes the fallback hint')
+await oldHostPage.close()
 
 // Without the capability the option is not offered at all: an older host
 // would read the field as absent and switch this checkout instead.

@@ -5,7 +5,7 @@
  */
 import type { GitController } from './controller.js'
 import { planFollow, type FollowPlanState } from './follow-checkout.js'
-import { listVerdict, repoListIncomplete, sampleVerdict } from './repo-list.js'
+import { listVerdict, repoListIncomplete, repoProbeFailed, sampleVerdict } from './repo-list.js'
 import { clearRepoPick, followRepo, hasRepoPick, repoPickRevision, selectedRepo, subscribeRepoSelection } from './repo-select.js'
 import { queryAs, type GitPanelRemote } from './rpc.js'
 import { REPO_LIMITS, type GitRepoList } from './types.js'
@@ -234,7 +234,8 @@ export class CheckoutController {
           followSession: this.follow, followSessionKnown: this.known,
           hasRepoPick: hasRepoPick(this.sessionId), pickRevision: repoPickRevision(this.sessionId),
           repoListReady: this.active && this.snapshot.ready && !this.reading,
-          repoProbeFailed: repoListIncomplete(this.snapshot.list), state: this.state,
+          listIncomplete: repoListIncomplete(this.snapshot.list),
+          repoProbeFailed: repoProbeFailed(this.snapshot.list), state: this.state,
         })
         this.state = plan.state
         if (plan.action.kind === 'refetch') this.refetch()

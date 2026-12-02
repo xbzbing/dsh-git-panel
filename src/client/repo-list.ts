@@ -11,8 +11,20 @@
  */
 import type { GitRepoEntry, GitRepoList } from './types.js'
 
-/** Unanswered discovery is not evidence against a remembered selector. */
+/** Unanswered discovery is not evidence against a remembered selector: a
+ * failed probe, an unanswered workspace folder, or a list that stopped at the
+ * worktree row ceiling all mean "there may be more rows", so a remembered pick
+ * missing from this answer must not be pruned (ADR-0038). */
 export function repoListIncomplete(list: GitRepoList | null | undefined): boolean {
+  return list?.worktrees === 'failed' || list?.worktreesTruncated === true || list?.codeWorkspace?.partial === true
+}
+
+/** Whether the probe itself failed, as opposed to merely being cut short. Only
+ * this rules out following the session's checkout or auto-picking one on the
+ * first mount: a truncated list still names the checkouts it does carry, and
+ * treating "there are 129 worktrees" as "git did not answer" turned both off
+ * silently. */
+export function repoProbeFailed(list: GitRepoList | null | undefined): boolean {
   return list?.worktrees === 'failed' || list?.codeWorkspace?.partial === true
 }
 
@@ -49,18 +61,37 @@ export interface RepoChoice {
  * block at all.
  */
 export function repoChoices(repos: readonly GitRepoEntry[]): readonly RepoChoice[] {
+  // A checkout groups with the repository it belongs to, not by where the host
+  // happened to list it: a worktree of a nested or external repository is a
+  // `nested` row on the wire, but it is that repository's family, so it must not
+  // sit under "this checkout's worktrees" while its repository sits under
+  // "other repositories" (ADR-0035).
+  const byPath = new Map<string, GitRepoEntry>()
+  for (const entry of repos) byPath.set(entry.path, entry)
+  // A session inside a linked worktree sees the main checkout as a row too; it
+  // belongs to the same family (`role: 'main'`), so it groups with the worktrees
+  // rather than under the unrelated repositories.
+  const baseKind = (entry: GitRepoEntry): RepoChoice['kind'] =>
+    entry.kind === 'workspace'
+      ? 'workspace'
+      : entry.kind === 'external'
+        ? 'external'
+        : entry.role === 'linked' || entry.role === 'main' ? 'worktree' : 'repo'
+  const kindOf = (entry: GitRepoEntry): RepoChoice['kind'] => {
+    if (entry.kind === 'workspace') return 'workspace'
+    const anchor = entry.anchorPath === undefined ? undefined : byPath.get(entry.anchorPath)
+    if (anchor === undefined) return baseKind(entry)
+    // A family row is the anchor's checkout, so it belongs where the anchor is:
+    // this checkout's worktree for the session's own repository, and the
+    // repository group for a nested one (ADR-0035).
+    const kind = baseKind(anchor)
+    return kind === 'workspace' ? 'worktree' : kind
+  }
   return repos.map((entry) => ({
     path: entry.path,
     name: entry.name,
     root: entry.root,
-    // A session inside a linked worktree sees the main checkout as a row too;
-    // it belongs to the same family (`role: 'main'`), so it groups with the
-    // worktrees rather than under the unrelated repositories.
-    kind: entry.kind === 'workspace'
-      ? 'workspace'
-      : entry.kind === 'external'
-        ? 'external'
-        : entry.role === 'linked' || entry.role === 'main' ? 'worktree' : 'repo',
+    kind: kindOf(entry),
     ...(entry.label !== undefined ? { label: entry.label } : {}),
     ...(entry.role !== undefined ? { role: entry.role } : {}),
     ...(entry.branch !== undefined ? { branch: entry.branch } : {}),

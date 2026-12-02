@@ -17,6 +17,7 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { KEYS_OWNER_ATTR, KEYS_OWNER_CLASS } from './dialog-focus.js'
 import { FlowAboutDiagram, FlowPreviewDiagram } from './flow-diagram.js'
 import { BranchIcon, MergeIcon } from './icons.js'
+import type { GitKey } from './locales.js'
 import { selectTrigger } from './select-trigger.js'
 import { renderConfirmModal, renderModalFooter, renderModalShell, type OpT } from './ops-modals.js'
 import {
@@ -25,6 +26,7 @@ import {
   type FlowFinishRequest, type FlowFinishTargets, type FlowKind,
   type FlowStartRequest, type FlowStrategy,
 } from './flow.js'
+import { splitInlineCode, type InlineCodeRun } from './inline-code.js'
 
 /** The convention's own vocabulary: these stay English in every UI, as in the
  * reference flow editor (`Feature 名称`), because they name branch prefixes. */
@@ -82,6 +84,15 @@ export interface FlowStartArgs {
    * offer creating the branch as a worktree (an older host would read the
    * field as absent and switch this checkout instead). */
   readonly worktreeSupported?: boolean
+  /** The repository this start runs in: the primary checkout's directory name
+   * (or the workspace file's label), never the linked checkout the session sits
+   * in. Named in the form's first line, so the destination is not a guess.
+   * Absent when the list does not carry the selected row. */
+  readonly repoName?: string
+  /** Selector prefix of the repository's primary checkout, used to spell the
+   * worktree path (`''` = the cwd itself, an absolute path = a primary the list
+   * named by path). Null/absent keeps the repository-relative wording. */
+  readonly worktreeBase?: string | null
   /** Existing remote-tracking refs, so a push that creates the branch is marked
    * as new in the legend. */
   readonly remoteBranches?: readonly string[]
@@ -101,7 +112,36 @@ export function renderFlowStartModal(args: FlowStartArgs): JSX.Element | null {
   return h(FlowStartModal, args)
 }
 
-function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
+/** Placeholders standing in for the two identifiers while the sentence is split.
+ * Private-use code points: a path may legally contain almost anything, but not
+ * these in practice, and the guard below falls back to plain text if it does. */
+const SCOPE_TOKENS = ['\uE000repo\uE000', '\uE000base\uE000'] as const
+
+/**
+ * The start form's first line, split into text and inline-code runs.
+ *
+ * The dictionary marks the repository and the base with backticks, and the real
+ * names are substituted only **after** the sentence is split: interpolating
+ * first would let a name that itself contains a backtick move a code boundary
+ * (a POSIX directory can hold one), so one identifier would be painted as two.
+ */
+function scopeRuns(
+  repo: string,
+  base: string,
+  kind: string,
+  t: (key: GitKey, params?: Record<string, string | number>) => string,
+): readonly InlineCodeRun[] {
+  if (repo.includes('\uE000') || base.includes('\uE000')) {
+    return [{ text: t('flow.start.repoScope', { repo, base, kind }), code: false }]
+  }
+  return splitInlineCode(t('flow.start.repoScope', { repo: SCOPE_TOKENS[0], base: SCOPE_TOKENS[1], kind }))
+    .map((run) => ({
+      code: run.code,
+      text: run.text.replaceAll(SCOPE_TOKENS[0], repo).replaceAll(SCOPE_TOKENS[1], base),
+    }))
+}
+
+function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
   const [name, setName] = useState(initialName)
   const [base, setBase] = useState(defaultBase)
   // Publishing the new branch is the expected end of a start, so the option is
@@ -124,7 +164,15 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
   // The dialog's own placeholder keeps the picture readable while the name is
   // still empty; the host still receives a real branch or nothing.
   const shownBranch = branch ?? `${FLOW_PREFIX[flow]}…`
-  const worktreeDir = worktreeSupported && worktree ? flowWorktreePath(shownBranch) : null
+  // A prefix the list could not prove (an older host, a family read that failed,
+  // or a first start into a repository whose pool does not exist yet) means the
+  // exact directory cannot be spelled. Saying nothing leaves the user without
+  // the one thing this option is about, so the hint falls back to the rule
+  // instead of to a path that may point at the wrong checkout.
+  const worktreeDir = worktreeSupported && worktree && typeof worktreeBase === 'string'
+    ? flowWorktreePath(shownBranch, worktreeBase)
+    : null
+  const worktreeUnknown = worktreeSupported && worktree && worktreeDir === null
   const pushRefs = remoteName !== null && push ? [`${remoteName}/${shownBranch}`] : null
   const preview = startFlowPreview({ flow, branch: shownBranch, base, hasDevelop, pushRefs })
   const errorText = taken
@@ -151,7 +199,17 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
     t,
     body: [
-      h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.start.heading', { kind: KIND_SLUG[flow] })),
+      // The shell's title already says which flow this is (`Start Feature`), so
+      // the body starts with the repository and the base instead of repeating it.
+      // The repository and the base the new branch is cut from, each as its own
+      // inline `code` chip: a linked worktree session's own directory name is
+      // not the repository, and the current checkout is not the base.
+      repoName !== undefined && repoName !== '' && base !== ''
+        ? h('div', { key: 'repo', className: 'gp-flow__repo' },
+          scopeRuns(repoName, base, KIND_LABEL[flow], t).map((run, index) => run.code
+            ? h('code', { key: `c${index}`, className: 'gp-flow__code' }, run.text)
+            : run.text))
+        : null,
       h('div', { key: 'txt', className: 'gp-modal__confirmtext' }, intro),
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName, remoteBranches, t }),
       h('div', { key: 'name', className: 'gp-flow__field' }, [
@@ -195,7 +253,9 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
       worktreeDir !== null
         ? h('div', { key: 'worktree-hint', className: 'gp-modal__hint' },
           t('flow.start.worktreeHint', { path: worktreeDir }))
-        : null,
+        : worktreeUnknown
+          ? h('div', { key: 'worktree-hint', className: 'gp-modal__hint' }, t('flow.start.worktreeHintUnknown'))
+          : null,
       error !== null ? h('div', { key: 'error', className: 'gp-feedback' }, error) : null,
     ],
     footer: renderModalFooter({
@@ -408,7 +468,8 @@ function FlowFinishModal({ flow, branch, targets, hasUpstream, remote, upstreamR
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
     t,
     body: [
-      h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.finish.heading', { branch })),
+      // The title names the flow and the preview's first node names the branch,
+      // so a heading here would only repeat one of them.
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName: remote.name, remoteBranches: remote.branches, t }),
       h('div', { key: 'modes', className: 'gp-flow__modes', role: 'radiogroup', 'aria-label': t('flow.finish.strategy') }, strategies.map((value) =>
         h('label', { key: value, className: 'gp-flow__mode' }, [

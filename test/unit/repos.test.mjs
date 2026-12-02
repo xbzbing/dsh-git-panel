@@ -469,22 +469,31 @@ test('a worktree path holding a newline is one row, not a phantom of its prefix'
   }
 })
 
-test('a shallow worktree does not use up the scan slot a deeper repository needs', async () => {
+test('checkouts do not use up the repository ceiling the scan needs', async () => {
   const repo = join(tmp, 'quota-repo')
   mkdirSync(repo)
   await runGit(repo, ['init', '-q', '-b', 'main'])
   await runGit(repo, ['config', 'user.email', 't@t.co'])
   await runGit(repo, ['config', 'user.name', 'Tester'])
   await runGit(repo, ['commit', '--allow-empty', '-qm', 'init'])
-  // BFS meets the worktree (depth 1) before the foreign repository (depth 2).
-  await runGit(repo, ['worktree', 'add', '-q', '-b', 'wt', join(repo, 'a-wt')])
+  // BFS meets the checkouts (depth 1) before the foreign repository (depth 2).
+  for (const name of ['a-wt', 'b-wt', 'c-wt']) {
+    await runGit(repo, ['worktree', 'add', '-q', '-b', name, join(repo, name)])
+  }
   mkdirSync(join(repo, 'z', 'lib', '.git'), { recursive: true })
+  // Two repositories are the ceiling: the cwd's own and one scanned one. The
+  // three checkouts are rows of the first, not repositories, so they cannot
+  // spend the second's slot — that is what `repoLimit` used to do.
   const listed = await listSessionRepos(depsAt(repo), SID, true, 2)
   assert.equal(listed.ok, true)
-  assert.deepEqual(listed.value.repos.map((r) => [r.path, r.role]), [['', 'main'], ['a-wt', 'linked'], ['z/lib', 'repo']],
-    'one worktree row plus one scanned repository fill a ceiling of two')
+  assert.deepEqual(listed.value.repos.map((r) => [r.path, r.role]), [
+    ['', 'main'], ['a-wt', 'linked'], ['b-wt', 'linked'], ['c-wt', 'linked'], ['z/lib', 'repo'],
+  ], 'the scanned repository is still found beside three checkouts')
+  // The ceiling itself still holds: on one, the cwd's own repository is all
+  // that fits, and every checkout of it is still listed.
   const tight = await listSessionRepos(depsAt(repo), SID, true, 1)
-  assert.deepEqual(tight.value.repos.map((r) => r.path), ['', 'a-wt'], 'the worktree rows alone may fill the ceiling')
+  assert.deepEqual(tight.value.repos.map((r) => r.path), ['', 'a-wt', 'b-wt', 'c-wt'],
+    'a checkout is not a repository and is not counted against the ceiling')
 })
 
 
@@ -510,15 +519,25 @@ test('the workspace file adds external rows the scan cannot reach', async () => 
   const listed = await listSessionRepos(depsAt(hub), SID, true, undefined, 'auto')
   assert.equal(listed.ok, true)
   const rows = listed.value.repos.map((r) => [r.path, r.kind])
+  // An external root is an anchor like any other: its own worktree family is
+  // listed under it, so a flow worktree created in that repository is a row the
+  // user can pick (ADR-0035). Both rows come from the same `git worktree list`
+  // — one inside the pool, one created beside the checkout by hand.
   assert.deepEqual(rows, [
     ['inner', 'nested'],
     ['../outer', 'external'],
     ['../wt-repo', 'external'],
+    ['../wt-outside', 'nested'],
+    ['../wt-repo/.agents/worktrees/feat-a', 'nested'],
   ])
   const api = listed.value.repos.find((r) => r.path === '../outer')
   assert.equal(api.label, 'api', 'folders[].name becomes the row label')
   assert.equal(api.role, 'repo')
   assert.equal(api.name, 'outer')
+  const family = listed.value.repos.find((r) => r.path === '../wt-outside')
+  assert.equal(family?.anchorPath, '../wt-repo', 'the row names the repository it belongs to')
+  assert.equal(family?.role, 'linked')
+  assert.equal(family?.disabled, undefined, 'a checkout the anchor owns is selectable')
 })
 
 test('repo-list reports how the workspace file was recognised', async () => {
@@ -936,6 +955,9 @@ test('the certified ceiling keeps the list honest', async () => {
 
   // The door is the authority: every row claiming selectable is admitted by it,
   // and every row marked unchoosable is refused.
+  // The first selector builds the door's own set: the list reads each repository
+  // family itself, so the door is warmed here rather than by the list.
+  assert.equal((await resolveWorkspace(deps, SID, '../w0')).ok, true, 'warm the door')
   const cached = deps.worktreeCache.values().next().value
   assert.equal(cached.checkouts.length, 64, 'the certified set is capped, not the rows')
   for (const row of [...selectable.slice(0, 3), ...selectable.slice(-2)]) {
@@ -1109,7 +1131,13 @@ test('a selector that resolves to nothing is definitive whatever the doors could
       assert.equal(refused.ok, false, repo)
       assert.equal(refused.failure.error.code, 'invalid-repo', repo)
       assert.equal(refused.failure.error.unverified, undefined, repo + ' is gone, not unanswered')
-      assert.equal(deps.rootNegCache.size, 1, repo + ' arms the negative cache')
+      // Only a selector inside the cwd is remembered. An outward one is
+      // certified by records and by a file the user edits, and the list re-reads
+      // both on every request: a remembered refusal would be the one place where
+      // the row says selectable and the click says invalid-repo (a checkout
+      // created a moment ago must not be refused because the selector was
+      // refused before it existed).
+      assert.equal(deps.rootNegCache.size, repo === 'gone-sub' ? 1 : 0, repo + ' refusal caching')
     }
   } finally {
     rmSync(second, { force: true })
@@ -1237,5 +1265,154 @@ test('an unknown allow-list only clouds the selectors its door takes', async (t)
   } finally {
     rmSync(second, { force: true })
     rmSync(link, { force: true })
+  }
+})
+
+test('a checkout added to a certified external repository is selectable inside the window', async () => {
+  // The list re-reads records on every request, so a checkout added to a
+  // repository the workspace file certifies is listed immediately. The door must
+  // not answer from the window's cached external half, or the row says yes while
+  // the click says invalid-repo (and the client forgets the tab's pick).
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'gp-ext-fresh-')))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd)
+    await runGit(cwd, ['init', '-q', '-b', 'main'])
+    await runGit(cwd, ['config', 'user.email', 't@t.co'])
+    await runGit(cwd, ['config', 'user.name', 'Tester'])
+    await runGit(cwd, ['commit', '--allow-empty', '-qm', 'init'])
+    const ext = join(base, 'projects', 'ext')
+    mkdirSync(ext, { recursive: true })
+    await runGit(ext, ['init', '-q', '-b', 'main'])
+    await runGit(ext, ['config', 'user.email', 't@t.co'])
+    await runGit(ext, ['config', 'user.name', 'Tester'])
+    await runGit(ext, ['commit', '--allow-empty', '-qm', 'init'])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../projects/ext' }] }))
+    const deps = { ...depsAt(cwd), worktreeCache: new Map(), rootNegCache: new Map() }
+
+    // Warm both cache layers through a selector under the external root. The
+    // answer is a refusal (nothing exists there yet) and that empty external set
+    // is remembered for the window.
+    assert.equal((await resolveWorkspace(deps, SID, '../projects/ext/nope', 'auto')).ok, false)
+
+    const late = join(ext, '.agents', 'worktrees', 'feature', 'late')
+    await runGit(ext, ['worktree', 'add', '-q', '-b', 'feature/late', late])
+
+    const listed = await listSessionRepos(deps, SID, true, undefined, 'auto')
+    assert.equal(listed.ok, true)
+    const row = listed.value.repos.find((entry) => entry.path === '../projects/ext/.agents/worktrees/feature/late')
+    assert.ok(row, 'the new checkout is a row: ' + JSON.stringify(listed.value.repos.map((entry) => entry.path)))
+    assert.equal(row.disabled, undefined, 'the list says selectable')
+
+    const resolved = await resolveWorkspace(deps, SID, row.path, 'auto')
+    assert.equal(resolved.ok, true, 'the certificate asked for a fresh read, external half included: ' + JSON.stringify(resolved))
+    const snap = await snapshotForSession(deps, normalizeConfig({ codeWorkspace: 'auto' }), SID, { repo: row.path })
+    assert.equal(snap.ok, true, 'the checkout can be sampled, not only resolved: ' + JSON.stringify(snap))
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a list cut at the worktree row ceiling is truncated, not a failed probe', async () => {
+  const repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'gp-rows-cap-')))
+  try {
+    await runGit(repo, ['init', '-q', '-b', 'main'])
+    await runGit(repo, ['config', 'user.email', 't@t.co'])
+    await runGit(repo, ['config', 'user.name', 'Tester'])
+    await runGit(repo, ['commit', '--allow-empty', '-qm', 'init'])
+    // Directories stand in for records: rows inside the cwd need no
+    // certification, and the ceiling is what this test is about. 130 rows plus
+    // the anchor is past REPO_WORKTREE_ROWS_MAX (128).
+    const head = 'a'.repeat(40)
+    const rows = []
+    for (let i = 0; i < 130; i++) {
+      const name = 'w' + String(i).padStart(3, '0')
+      const dir = join(repo, name)
+      mkdirSync(dir)
+      rows.push(`worktree ${dir}\0HEAD ${head}\0branch refs/heads/${name}\0\0`)
+    }
+    const porcelain = `worktree ${repo}\0HEAD ${head}\0branch refs/heads/main\0\0` + rows.join('')
+    const base = gitRunner()
+    const deps = {
+      ...depsAt(repo),
+      // `deps.run` is the runner object, not the function: this face answers the
+      // one command the test needs and forwards the rest.
+      run: {
+        run: async (argv, options) => {
+          if (argv[1] === 'worktree' && argv[2] === 'list' && options.cwd === repo) {
+            return { exitCode: 0, stdout: porcelain, stderr: '', cancelled: false, timedOut: false }
+          }
+          return base.run(argv, options)
+        },
+      },
+      worktreeCache: new Map(),
+      rootNegCache: new Map(),
+    }
+    const listed = await listSessionRepos(deps, SID, true)
+    assert.equal(listed.ok, true)
+    assert.equal(listed.value.worktrees, 'ok', 'git answered: the probe did not fail')
+    assert.equal(listed.value.worktreesTruncated, true, 'the list reports that it stopped early')
+    assert.equal(listed.value.repos.length, 1 + 128, 'the anchor row plus the accepted family rows')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('the worktree row ceiling is shared by every anchor, in switcher order', async () => {
+  // One ceiling for the whole list (REPO_WORKTREE_ROWS_MAX), spent in anchor
+  // order: the cwd's family first, then the nested repositories. The truncation
+  // flag is what keeps a remembered pick from being read as removed.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'gp-shared-cap-')))
+  try {
+    const repo = join(root, 'repo')
+    const nested = join(repo, 'nested')
+    mkdirSync(nested, { recursive: true })
+    await runGit(repo, ['init', '-q', '-b', 'main'])
+    await runGit(repo, ['config', 'user.email', 't@t.co'])
+    await runGit(repo, ['config', 'user.name', 'Tester'])
+    await runGit(repo, ['commit', '--allow-empty', '-qm', 'init'])
+    mkdirSync(join(nested, '.git'), { recursive: true })
+    // A non-cwd anchor is probed only when its pool exists (ADR-0035).
+    mkdirSync(join(nested, '.agents', 'worktrees'), { recursive: true })
+    const head = 'b'.repeat(40)
+    const records = (base, count, prefix) => {
+      const rows = [`worktree ${base}\0HEAD ${head}\0branch refs/heads/main\0\0`]
+      for (let i = 0; i < count; i++) {
+        const name = prefix + String(i).padStart(3, '0')
+        const dir = join(base, name)
+        mkdirSync(dir, { recursive: true })
+        rows.push(`worktree ${dir}\0HEAD ${head}\0branch refs/heads/${name}\0\0`)
+      }
+      return rows.join('')
+    }
+    const repoRecords = records(repo, 70, 'a')
+    const nestedRecords = records(nested, 70, 'b')
+    const base = gitRunner()
+    const deps = {
+      ...depsAt(repo),
+      run: {
+        run: async (argv, options) => {
+          if (argv[1] === 'worktree' && argv[2] === 'list') {
+            if (options.cwd === repo) return { exitCode: 0, stdout: repoRecords, stderr: '', cancelled: false, timedOut: false }
+            if (options.cwd === nested) return { exitCode: 0, stdout: nestedRecords, stderr: '', cancelled: false, timedOut: false }
+          }
+          return base.run(argv, options)
+        },
+      },
+      worktreeCache: new Map(),
+      rootNegCache: new Map(),
+    }
+    const listed = await listSessionRepos(deps, SID, true)
+    assert.equal(listed.ok, true)
+    assert.equal(listed.value.worktrees, 'ok')
+    assert.equal(listed.value.worktreesTruncated, true, 'more rows exist than the ceiling carries')
+    const anchors = listed.value.repos.filter((entry) => entry.anchorPath === undefined)
+    const family = listed.value.repos.filter((entry) => entry.anchorPath !== undefined)
+    assert.equal(anchors.length, 2, 'both repository rows survive the truncation')
+    assert.equal(family.length, 128, 'and the families share the one ceiling')
+    assert.equal(family.filter((entry) => entry.anchorPath === '').length, 70, 'the cwd family spends its rows first')
+    assert.equal(family.filter((entry) => entry.anchorPath === 'nested').length, 58, 'the nested family gets what is left')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

@@ -81,11 +81,17 @@ export { FLOW_WORKTREE_POOL }
  * `.agents/worktrees/feature/foo`). Null when the name cannot become a path
  * (an empty, `.` or `..` segment), so the dialog never promises a directory
  * the host would refuse; the host still re-validates everything it receives.
+ *
+ * `base` is the selector prefix of the repository the pool belongs to, for a
+ * session that can reach several (ADR-0035): `''` is the cwd's own repository,
+ * a nested repository's row path, or the absolute path of a primary checkout
+ * the list named (`flow-repo.ts` decides which). Omitted or empty adds nothing.
  */
-export function flowWorktreePath(branch: string): string | null {
+export function flowWorktreePath(branch: string, base?: string | null): string | null {
   const segments = branch.split('/')
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return null
-  return `${FLOW_WORKTREE_POOL}/${branch}`
+  const pool = `${FLOW_WORKTREE_POOL}/${branch}`
+  return base === undefined || base === null || base === '' ? pool : `${base}/${pool}`
 }
 
 export interface FlowBases {

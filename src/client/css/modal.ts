@@ -102,7 +102,11 @@ export const CSS = `
 .gp-flow-about__actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .gp-flow-about__source{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px;text-decoration:none}
 .gp-flow-about__source:hover,.gp-flow-about__source:focus-visible{color:var(--dsw-alias-label-primary);text-decoration:underline}
-.gp-flow__heading{font-size:16px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary)}
+.gp-flow__repo{font-size:12px;line-height:1.7;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+/* The repository and the base branch the start runs in, as inline code: the
+ * two identifiers in one sentence, each set off on its own (Markdown inline
+ * code). One chip around the whole line would read as one name. */
+.gp-flow__code{margin:0 2px;padding:1px 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:4px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:11px;line-height:1.5;white-space:pre-wrap}
 .gp-flow__field{display:flex;align-items:center;gap:8px;min-width:0}
 .gp-flow__field--stack{flex-direction:column;align-items:stretch;gap:6px}
 .gp-flow__label{flex:none;font-size:12px;color:var(--dsw-alias-label-secondary)}
