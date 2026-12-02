@@ -280,6 +280,21 @@ test('flowEnabled config flows into the snapshot and normalizes volatile refs', 
   assert.equal(off.value.flowEnabled, false)
 })
 
+test('hideComposer is a client preference: default off, volatile refs unwrapped, absent from the snapshot', async () => {
+  // Presentation-only: the client reads it from the settings mirror,
+  // so the host normalizes it like placement but never puts it on the wire.
+  assert.equal(normalizeConfig({}).hideComposer, false)
+  assert.equal(normalizeConfig({ hideComposer: true }).hideComposer, true)
+  assert.equal(normalizeConfig({ hideComposer: { get: () => true } }).hideComposer, true)
+  assert.equal(normalizeConfig({ hideComposer: 'yes' }).hideComposer, false)
+  const resolve = (raw) => plugin.Config['~standard'].validate(raw).value
+  assert.equal(normalizeConfig(resolve({ hideComposer: true })).hideComposer, true, 'the schema resolves the volatile ref')
+  assert.equal(normalizeConfig(resolve({})).hideComposer, false, 'absent means off')
+  const snap = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, hideComposer: true }, SID)
+  assert.equal(snap.ok, true)
+  assert.equal('hideComposer' in snap.value, false, 'the client preference does not ride the snapshot')
+})
+
 test('detectCheckouts config flows into the snapshot and normalizes volatile refs', async () => {
   // Default on; explicit off honored; a schemastery volatile ref is unwrapped.
   assert.equal(normalizeConfig({}).detectCheckouts, true)

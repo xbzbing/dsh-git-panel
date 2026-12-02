@@ -109,7 +109,7 @@ export class GitPanelService extends TypertRemoteService {
   static inject = ['subprocess', 'sessions', 'sessionPersistence']
 
   /**
-   * Config schema surfaced on the plugin detail page. `markerStyle`,
+   * Config schema surfaced on the plugin detail page. `markerStyle`, `hideComposer`,
    * `defaultDiffView`, `changesView`, `graphStyle`, `detectCheckouts`, `repoLimit`,
    * `followSessionCheckout`, `filesFollowRepo`,
    * `collapseReposOnPick`, `allowFileEdit`, `compactPackages` and the suggest fields are `.volatile()`, so the settings host renders them as
@@ -137,6 +137,10 @@ export class GitPanelService extends TypertRemoteService {
       Schema.const('tab').description('只在对话区的标签页显示'),
       Schema.const('sidebar').description('只在右侧边栏显示'),
     ]).default('all').volatile().description('Git 面板入口位置'),
+    // Client presentation only: the client reads it from the
+    // settings mirror and marks <html>; no host endpoint reads it. Volatile so
+    // the detail-page form can write it live.
+    hideComposer: Schema.boolean().default(false).volatile().description('对话页的 Git 页签隐藏底部输入框（把纵向空间让给面板；审批、提问与计划确认仍会显示。右侧边栏本来没有输入框，不受影响）'),
     defaultDiffView: Schema.union([
       Schema.const('unified').description('统一视图（单栏行内对比）'),
       Schema.const('split').description('并排视图（左右分栏对比）'),
