@@ -14,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './_tmp-ceiling.mjs'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG, listSessionRepos, normalizeConfig, resolveWorkspace, runFlowAction, snapshotForSession } from '../../lib/host/index.js'
@@ -24,11 +24,17 @@ import { linkOrSkip } from './_fs-helpers.mjs'
 
 const SID = 'multi-repo'
 
+/** Production shape: every cache the host wires up (`index.ts`) is present, so a
+ * test that lists and then resolves goes through the same windows a click does.
+ * Callers that need one identity across requests keep the object. */
 function depsAt(dir, runner = gitRunner()) {
   return {
     run: runner,
     fs: createFsDeps(),
     sessions: { liveCwd: () => dir, persistedMeta: async () => undefined },
+    worktreeCache: new Map(),
+    rootNegCache: new Map(),
+    codeWorkspaceCache: new Map(),
   }
 }
 
@@ -212,14 +218,17 @@ test('a nested family that cannot be read marks the list incomplete instead of d
  * only agree for the layouts someone happened to try is how issue #162 started.
  */
 async function assertListAndDoorAgree(cwd, config) {
-  const listed = await listAt(cwd, config)
+  // One deps face: the list warms the certification windows the user's click
+  // then reads, which is exactly where "row says yes, door says no" lived.
+  const deps = depsAt(cwd)
+  const listed = await listSessionRepos(deps, SID, true, undefined, config.codeWorkspace)
   const rows = rowsOf(listed)
   assert.ok(rows.length > 0, 'the list is not empty')
   for (const row of rows) {
     // `outside` is a row with no relative selector (another Windows drive): the
     // door is never asked, so there is nothing to compare.
     if (row.disabled === 'outside') continue
-    const resolved = await resolveWorkspace(depsAt(cwd), SID, row.path, config.codeWorkspace)
+    const resolved = await resolveWorkspace(deps, SID, row.path, config.codeWorkspace)
     const where = JSON.stringify(row.path) + ' disabled=' + String(row.disabled)
     if (row.disabled === undefined) assert.equal(resolved.ok, true, 'the list says selectable: ' + where)
     else assert.equal(resolved.ok, false, 'the list says ' + row.disabled + ': ' + where)
@@ -288,7 +297,7 @@ test('a worktree start refuses a pool this session could never list again', asyn
     // outside it: the pool would live under that primary, where no row of this
     // session reaches, so the start must refuse instead of creating a checkout
     // nobody can select.
-    const main = await repoAt(join(base, 'main-a'))
+    const main = realpathSync.native(await repoAt(join(base, 'main-a')))
     await runGit(main, ['worktree', 'add', '-q', '-b', 'topic', join(cwd, 'repo-a')])
     const config = normalizeConfig({})
     const started = await runFlowAction(depsAt(cwd), config, {
@@ -431,6 +440,202 @@ test('a certified checkout stays selectable when a nested anchor listed it first
     assert.ok(row, 'the checkout is a row: ' + JSON.stringify(rows.map((entry) => entry.path)))
     assert.equal(row.disabled, undefined, 'the certifying anchor makes it selectable, whatever listed it first')
     assert.equal(row.kind, 'external', 'the row is the certified root, not the nested family escape')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a refused worktree start writes nothing, even when the base is not in HEAD', async () => {
+  // The refusal paths run before the first write: a `develop` created and then
+  // "rolled back" with `git branch -d` survives whenever the checkout the start
+  // came from does not contain the base's tip (`-d` refuses that), and the
+  // request would leave the repository changed behind a reported failure.
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-refuse-clean-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd, { recursive: true })
+    const main = realpathSync.native(await repoAt(join(base, 'main-a')))
+    // Diverge the checkout the session sits on from `main`: `develop` is cut
+    // from `main`, so it is not an ancestor of the checkout's HEAD.
+    await runGit(main, ['branch', 'dev'])
+    await runGit(main, ['checkout', '-q', 'dev'])
+    await runGit(main, ['commit', '--allow-empty', '-qm', 'dev work'])
+    await runGit(main, ['checkout', '-q', 'main'])
+    await runGit(main, ['commit', '--allow-empty', '-qm', 'main work'])
+    await runGit(main, ['worktree', 'add', '-q', '--', join(cwd, 'repo-a'), 'dev'])
+    const config = normalizeConfig({})
+
+    const started = await runFlowAction(depsAt(cwd), config, {
+      sessionId: SID,
+      repo: 'repo-a',
+      action: { kind: 'flow-start', flow: 'feature', branch: 'feature/x', base: 'main', worktree: true },
+    })
+    assert.equal(started.ok, false, JSON.stringify(started))
+    assert.equal(started.error.code, 'flow-worktree-unreachable')
+    assert.equal(started.error.message, main, 'the message is the primary the session cannot list')
+    for (const ref of ['refs/heads/develop', 'refs/heads/feature/x']) {
+      const exists = await runGit(main, ['rev-parse', '--verify', '--quiet', ref]).then(() => true, () => false)
+      assert.equal(exists, false, `nothing was written: ${ref}`)
+    }
+    assert.equal(existsSync(join(main, '.agents', 'worktrees')), false, 'and no pool was created either')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('removing a folder from the workspace file withdraws its family at once', async () => {
+  // The external half is cached for a window, and its key is the setting string
+  // — which cannot see an edit to the file that string names. Reusing the entry
+  // after the folder was removed kept admitting that repository's whole family
+  // (checkouts the allow-list never named) until the window closed, while the
+  // list had already stopped showing it.
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-revoke-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd, { recursive: true })
+    const ext = realpathSync.native(await repoAt(join(base, 'projects', 'ext')))
+    mkdirSync(join(ext, '.agents', 'worktrees'), { recursive: true })
+    await runGit(ext, ['worktree', 'add', '-q', '-b', 'feature/topic', join(ext, '.agents', 'worktrees', 'feature', 'topic')])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../projects/ext' }] }))
+    const config = normalizeConfig({ codeWorkspace: 'auto' })
+    // One deps face for the whole test: the caches are the point.
+    const deps = { ...depsAt(cwd), worktreeCache: new Map(), rootNegCache: new Map() }
+    const checkout = '../projects/ext/.agents/worktrees/feature/topic'
+    assert.equal((await resolveWorkspace(deps, SID, checkout, 'auto')).ok, true, 'warm the window')
+
+    // The user removes the folder. The list re-reads the file immediately, so
+    // the door must follow it rather than its own cached family.
+    const other = join(cwd, 'other.code-workspace')
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [] }))
+    rmSync(other, { force: true })
+    const rows = rowsOf(await listSessionRepos(deps, SID, true, undefined, 'auto'))
+    assert.equal(rows.some((entry) => entry.path === checkout), false, 'the row is gone from the list')
+    const refused = await resolveWorkspace(deps, SID, checkout, 'auto')
+    assert.equal(refused.ok, false, 'and the door refuses it in the same window: ' + JSON.stringify(refused))
+    assert.equal(refused.failure.error.code, 'invalid-repo')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a refusal does not hide an outward checkout created right after it', async () => {
+  // A refusal is remembered for a window so a stale row is not re-resolved on
+  // every click. Outward selectors cannot use that: the list re-reads records
+  // and the workspace file on every request, so a row that appeared after the
+  // refusal would be selectable while the door still answered "no".
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-neg-'))
+  try {
+    // The session sits in the repository itself, so its own family is certified
+    // by the session's own door; the checkout lands beside the cwd.
+    const cwd = realpathSync.native(await repoAt(join(base, 'repo-a')))
+    const deps = { ...depsAt(cwd), worktreeCache: new Map(), rootNegCache: new Map() }
+    const selector = '../floating-wt'
+    assert.equal((await resolveWorkspace(deps, SID, selector)).ok, false, 'refused before it exists')
+    await runGit(cwd, ['worktree', 'add', '-q', '-b', 'feature/float', join(base, 'floating-wt')])
+
+    const rows = rowsOf(await listSessionRepos(deps, SID, true))
+    const row = rows.find((entry) => entry.path === selector)
+    assert.ok(row, 'the new checkout is a row: ' + JSON.stringify(rows.map((entry) => entry.path)))
+    assert.equal(row.disabled, undefined, 'and the list calls it selectable')
+    const resolved = await resolveWorkspace(deps, SID, selector, 'off')
+    assert.equal(resolved.ok, true, 'so the door must not answer from the earlier refusal: ' + JSON.stringify(resolved))
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a workspace root that is a linked worktree uses its primary checkout\'s pool', async () => {
+  // The pool belongs to the repository's primary checkout. A `.code-workspace`
+  // file may name a linked worktree instead, and gating the family probe on that
+  // directory found no pool: the checkouts the repository already had in its
+  // primary pool were invisible, and a `worktree` start into the same repository
+  // was refused as unreachable.
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-primary-pool-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd, { recursive: true })
+    const repo = realpathSync.native(await repoAt(join(base, 'main-a')))
+    mkdirSync(join(repo, '.agents', 'worktrees'), { recursive: true })
+    await runGit(repo, ['worktree', 'add', '-q', '-b', 'feature/done', join(repo, '.agents', 'worktrees', 'feature', 'done')])
+    const linked = join(base, 'main-a-wt')
+    await runGit(repo, ['worktree', 'add', '-q', '-b', 'topic', linked])
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../main-a-wt' }] }))
+    const config = normalizeConfig({ codeWorkspace: 'auto' })
+
+    const rows = rowsOf(await listAt(cwd, config))
+    const done = rows.find((entry) => entry.path === '../main-a/.agents/worktrees/feature/done')
+    assert.ok(done, 'the primary pool\'s checkout is listed: ' + JSON.stringify(rows.map((entry) => entry.path)))
+    assert.equal(done.disabled, undefined, 'and it is selectable')
+    assert.equal(rows.find((entry) => entry.path === '../main-a-wt')?.primaryRoot, repo,
+      'the linked root reports the primary the pool belongs to')
+
+    const started = await runFlowAction(depsAt(cwd), config, {
+      sessionId: SID,
+      repo: '../main-a-wt',
+      action: { kind: 'flow-start', flow: 'feature', branch: 'feature/next', base: 'main', worktree: true },
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    assert.equal(started.createdCheckout?.selector, '../main-a/.agents/worktrees/feature/next')
+    assert.equal(existsSync(join(repo, '.agents', 'worktrees', 'feature', 'next', '.git')), true,
+      'the checkout landed in the primary pool')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('an incomplete worktree record is listed unchoosable, not promised', async () => {
+  // `git worktree list` replays whatever the record says, and a record without
+  // `commondir` (a truncated or hand-written one) still points back at the right
+  // directory, so the `.git` identity check alone passes. git itself refuses to
+  // resolve a work tree from it, and the list must answer the same.
+  const cwd = mkdtempSync(join(tmpdir(), 'gp-multi-record-'))
+  try {
+    const repo = realpathSync.native(await repoAt(cwd))
+    const outside = join(tmpdir(), 'gp-record-wt-' + process.pid)
+    await runGit(repo, ['worktree', 'add', '-q', '-b', 'feature/half', outside])
+    rmSync(join(repo, '.git', 'worktrees', 'gp-record-wt-' + process.pid, 'commondir'), { force: true })
+    const config = normalizeConfig({})
+
+    const rows = await assertListAndDoorAgree(cwd, config)
+    const row = rows.find((entry) => entry.path.endsWith('gp-record-wt-' + process.pid))
+    assert.ok(row, 'the record is still a row: ' + JSON.stringify(rows.map((entry) => entry.path)))
+    assert.equal(row.disabled, 'uncertified', 'and it says why it cannot be chosen')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+    rmSync(join(tmpdir(), 'gp-record-wt-' + process.pid), { recursive: true, force: true })
+  }
+})
+
+test('a start drops the certification window so the new checkout is selectable at once', async () => {
+  // The door re-verifies what it cached, but it cannot know about a checkout this
+  // request just created: the cache is dropped after a create (ADR-0037), so the
+  // first click after a start finds the row instead of paying a refusal and a
+  // second read. This pins the documented contract, which the fresh retry would
+  // otherwise hide.
+  const base = mkdtempSync(join(tmpdir(), 'gp-multi-invalidate-'))
+  try {
+    const cwd = join(base, 'ws')
+    mkdirSync(cwd, { recursive: true })
+    const ext = realpathSync.native(await repoAt(join(base, 'projects', 'ext')))
+    writeFileSync(join(cwd, 'dev.code-workspace'), JSON.stringify({ folders: [{ path: '../projects/ext' }] }))
+    const config = normalizeConfig({ codeWorkspace: 'auto' })
+    const deps = { ...depsAt(cwd), worktreeCache: new Map() }
+    // Warm the certified door itself: a checkout inside the external repository's
+    // pool, which is what the cache holds.
+    mkdirSync(join(ext, '.agents', 'worktrees'), { recursive: true })
+    await runGit(ext, ['worktree', 'add', '-q', '-b', 'topic', join(ext, '.agents', 'worktrees', 'topic')])
+    assert.equal((await resolveWorkspace(deps, SID, '../projects/ext/.agents/worktrees/topic', 'auto')).ok, true,
+      'warm the window')
+    assert.ok(deps.worktreeCache.size > 0, 'and it is cached')
+
+    const started = await runFlowAction(deps, config, {
+      sessionId: SID,
+      repo: '../projects/ext',
+      action: { kind: 'flow-start', flow: 'feature', branch: 'feature/fresh', base: 'main', worktree: true },
+    })
+    assert.equal(started.ok, true, JSON.stringify(started))
+    assert.equal(deps.worktreeCache.size, 0, 'the window is dropped, not patched')
+    assert.equal((await resolveWorkspace(deps, SID, started.createdCheckout.selector, 'auto')).ok, true)
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

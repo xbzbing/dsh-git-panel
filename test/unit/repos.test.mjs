@@ -1131,7 +1131,13 @@ test('a selector that resolves to nothing is definitive whatever the doors could
       assert.equal(refused.ok, false, repo)
       assert.equal(refused.failure.error.code, 'invalid-repo', repo)
       assert.equal(refused.failure.error.unverified, undefined, repo + ' is gone, not unanswered')
-      assert.equal(deps.rootNegCache.size, 1, repo + ' arms the negative cache')
+      // Only a selector inside the cwd is remembered. An outward one is
+      // certified by records and by a file the user edits, and the list re-reads
+      // both on every request: a remembered refusal would be the one place where
+      // the row says selectable and the click says invalid-repo (a checkout
+      // created a moment ago must not be refused because the selector was
+      // refused before it existed).
+      assert.equal(deps.rootNegCache.size, repo === 'gone-sub' ? 1 : 0, repo + ' refusal caching')
     }
   } finally {
     rmSync(second, { force: true })
@@ -1349,5 +1355,64 @@ test('a list cut at the worktree row ceiling is truncated, not a failed probe', 
     assert.equal(listed.value.repos.length, 1 + 128, 'the anchor row plus the accepted family rows')
   } finally {
     rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('the worktree row ceiling is shared by every anchor, in switcher order', async () => {
+  // One ceiling for the whole list (REPO_WORKTREE_ROWS_MAX), spent in anchor
+  // order: the cwd's family first, then the nested repositories. The truncation
+  // flag is what keeps a remembered pick from being read as removed.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'gp-shared-cap-')))
+  try {
+    const repo = join(root, 'repo')
+    const nested = join(repo, 'nested')
+    mkdirSync(nested, { recursive: true })
+    await runGit(repo, ['init', '-q', '-b', 'main'])
+    await runGit(repo, ['config', 'user.email', 't@t.co'])
+    await runGit(repo, ['config', 'user.name', 'Tester'])
+    await runGit(repo, ['commit', '--allow-empty', '-qm', 'init'])
+    mkdirSync(join(nested, '.git'), { recursive: true })
+    // A non-cwd anchor is probed only when its pool exists (ADR-0035).
+    mkdirSync(join(nested, '.agents', 'worktrees'), { recursive: true })
+    const head = 'b'.repeat(40)
+    const records = (base, count, prefix) => {
+      const rows = [`worktree ${base}\0HEAD ${head}\0branch refs/heads/main\0\0`]
+      for (let i = 0; i < count; i++) {
+        const name = prefix + String(i).padStart(3, '0')
+        const dir = join(base, name)
+        mkdirSync(dir, { recursive: true })
+        rows.push(`worktree ${dir}\0HEAD ${head}\0branch refs/heads/${name}\0\0`)
+      }
+      return rows.join('')
+    }
+    const repoRecords = records(repo, 70, 'a')
+    const nestedRecords = records(nested, 70, 'b')
+    const base = gitRunner()
+    const deps = {
+      ...depsAt(repo),
+      run: {
+        run: async (argv, options) => {
+          if (argv[1] === 'worktree' && argv[2] === 'list') {
+            if (options.cwd === repo) return { exitCode: 0, stdout: repoRecords, stderr: '', cancelled: false, timedOut: false }
+            if (options.cwd === nested) return { exitCode: 0, stdout: nestedRecords, stderr: '', cancelled: false, timedOut: false }
+          }
+          return base.run(argv, options)
+        },
+      },
+      worktreeCache: new Map(),
+      rootNegCache: new Map(),
+    }
+    const listed = await listSessionRepos(deps, SID, true)
+    assert.equal(listed.ok, true)
+    assert.equal(listed.value.worktrees, 'ok')
+    assert.equal(listed.value.worktreesTruncated, true, 'more rows exist than the ceiling carries')
+    const anchors = listed.value.repos.filter((entry) => entry.anchorPath === undefined)
+    const family = listed.value.repos.filter((entry) => entry.anchorPath !== undefined)
+    assert.equal(anchors.length, 2, 'both repository rows survive the truncation')
+    assert.equal(family.length, 128, 'and the families share the one ceiling')
+    assert.equal(family.filter((entry) => entry.anchorPath === '').length, 70, 'the cwd family spends its rows first')
+    assert.equal(family.filter((entry) => entry.anchorPath === 'nested').length, 58, 'the nested family gets what is left')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

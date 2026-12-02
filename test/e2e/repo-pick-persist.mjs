@@ -96,7 +96,7 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
         if (list.delayMs > 0) await wait(list.delayMs)
         answered.add(sid)
         lastCall = Date.now()
-        return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/mock/workspace', repos: list.repos, worktrees: list.worktrees, codeWorkspace: list.codeWorkspace } } }
+        return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/mock/workspace', repos: list.repos, worktrees: list.worktrees, ...(list.worktreesTruncated === true ? { worktreesTruncated: true } : {}), codeWorkspace: list.codeWorkspace } } }
       }
       if (endpoint === 'dbGitPanel/query' && request?.query?.kind === 'dir-list') filesTags.push(tag)
       return mockCall(channel, endpoint, payload)

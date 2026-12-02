@@ -120,6 +120,7 @@ function plan(overrides = {}) {
     hasRepoPick: false,
     pickRevision: 0,
     repoListReady: true,
+    listIncomplete: false,
     repoProbeFailed: false,
     state: { ...FOLLOW_READY },
     ...overrides,
@@ -203,12 +204,43 @@ test('planFollow keeps a manual pick when the worktree probe failed', () => {
     repos: [MAIN],
     repo: SITE.path,
     hasRepoPick: true,
+    listIncomplete: true,
     repoProbeFailed: true,
     state: { ...FOLLOW_READY, cwd: LINKED.root, pending: LINKED.root },
   })
   assert.deepEqual(decision.action, { kind: 'none' })
   assert.equal(decision.state.manual, SITE.path)
   assert.equal(decision.state.pending, LINKED.root, 'an incomplete list keeps the directory pending, not decided')
+})
+
+test('planFollow keeps a manual pick when the list is only truncated', () => {
+  // Absence from a list cut at its row ceiling is not evidence the checkout is
+  // gone, exactly as for a failed probe (ADR-0035 §3). Following still works off
+  // the rows it does carry — see the covering-row case below.
+  const decision = plan({
+    repos: [MAIN],
+    repo: SITE.path,
+    hasRepoPick: true,
+    listIncomplete: true,
+    state: { ...FOLLOW_READY, cwd: LINKED.root, pending: LINKED.root },
+  })
+  assert.deepEqual(decision.action, { kind: 'none' })
+  assert.equal(decision.state.manual, SITE.path)
+})
+
+test('planFollow follows a covering row when the list was only truncated', () => {
+  // A truncated list is not a failed probe: the row that covers the directory is
+  // known, so the session can follow it. Treating truncation as "probe failed"
+  // parked the session on the enclosing checkout with no way to notice.
+  // A worktree created during the session: the last list only knows the
+  // enclosing main checkout, so the follow lands there until the row arrives.
+  const directory = MAIN.root + '/.agents/worktrees/feat/fresh'
+  const state = { ...FOLLOW_READY, cwd: directory, pending: directory, refetched: directory }
+  const decision = plan({
+    sessionDirectory: directory, repos: [MAIN], repo: SITE.path, state,
+    listIncomplete: true, repoProbeFailed: false,
+  })
+  assert.deepEqual(decision.action, { kind: 'follow', path: MAIN.path })
 })
 
 test('planFollow refetches once for a directory no row names', () => {

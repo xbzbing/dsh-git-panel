@@ -85,6 +85,7 @@ async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1
     // these before the first paint.
     if (extra.repos !== undefined) fixture.repos = extra.repos
     if (extra.createdCheckout !== undefined) fixture.createdCheckout = extra.createdCheckout
+    if (extra.worktreesTruncated === true) fixture.worktreesTruncated = true
     window.__gpFixture = fixture
     const call = connection.rpc.call
     connection.rpc.call = async (channel, endpoint, payload) => {
@@ -365,6 +366,10 @@ await integrateDialog.waitFor({ state: 'hidden' })
 // ── 2. finish form: squash needs the forced-delete acknowledgement ─────────
 
 await pickEntry(page, '完成 Feature')
+assert.equal(await page.locator('.gp-modal--flow .gp-modal__path').textContent(), '完成 Feature',
+  'the finish bar carries the only title')
+const finishBody = await page.locator('.gp-modal--flow .gp-modal__form').textContent()
+assert.equal((finishBody.match(/完成 Feature/g) ?? []).length, 0, 'and the body does not repeat it: ' + finishBody)
 const confirm = page.locator('.gp-modal--flow .gp-modal__footer .gp-btn:last-child')
 assert.equal(await confirm.isDisabled(), false, 'merge + delete is the default and needs no extra step')
 assert.equal(await confirm.evaluate((button) => button.classList.contains('gp-btn--danger')), true, 'a finish that deletes is painted as destructive')
@@ -682,6 +687,21 @@ assert.ok(
   await worktreePage.evaluate((selector) => window.__gpFixture.snapshotRepos.includes(selector), CREATED),
   'the panel lands on the checkout the start created instead of leaving the user on the old repository',
 )
+// A reply that is not `ok` may still have created the checkout (`flow-partial`:
+// the checkout exists, the publish did not land). The list has to be re-read
+// then too, or the new row is invisible and the retry hits `branch-exists`.
+await pickEntry(worktreePage, '开始 Feature')
+await worktreePage.locator('.gp-modal--flow .gp-flow__field input').fill('half')
+await worktreePage.locator('.gp-modal--flow .gp-modal__check input').nth(1).check()
+await flush(worktreePage)
+const beforePartial = await worktreePage.evaluate(() => window.__gpFixture.repoListQueries)
+await worktreePage.evaluate(() => { window.__gpFixture.runFailure = { kind: 'flow-start', code: 'flow-partial' } })
+await submit(worktreePage)
+await worktreePage.waitForFunction((before) => window.__gpFixture.repoListQueries > before, beforePartial)
+assert.ok(
+  await worktreePage.evaluate((before) => window.__gpFixture.repoListQueries > before, beforePartial),
+  'a partial worktree start re-reads the list as well',
+)
 await worktreePage.close()
 
 // A session that has moved into a linked worktree: its own row is that
@@ -739,6 +759,40 @@ assert.ok(
   'the panel lands on an outward checkout the list spelled with `..`',
 )
 await inWorktree.close()
+
+// A list cut at the host's row ceiling says so in the switcher: rows past the
+// ceiling are missing, not removed, and that is exactly what a remembered
+// checkout must not be read as.
+const truncatedPage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: '', root: 'flow-fixture', name: 'demo', kind: 'workspace', role: 'main', branch: 'feature/login', primaryRoot: 'flow-fixture' },
+    { path: 'lib-a', root: '/mock/lib-a', name: 'lib-a', kind: 'nested', role: 'repo', primaryRoot: '/mock/lib-a' },
+  ],
+  worktreesTruncated: true,
+})
+assert.equal(await truncatedPage.locator('.gp-repolist__note').textContent(),
+  'worktree 行过多，其余检出未列出。', 'a truncated list states that rows are missing')
+await truncatedPage.close()
+
+// An older host reports neither `anchorPath` nor `primaryRoot`, so the form
+// cannot prove which repository the selected row belongs to: it omits the line
+// (the sentence below still names the base) and the worktree hint states the
+// rule instead of a path that would point at the checkout directory.
+const oldHostPage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: 'lib-a', root: '/mock/lib-a', name: 'lib-a', kind: 'nested', role: 'repo' },
+  ],
+})
+await pickEntry(oldHostPage, '开始 Feature')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-flow__repo').count(), 0,
+  'without a provable repository the form omits the line instead of naming the checkout directory')
+await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').fill('x')
+await oldHostPage.locator('.gp-modal--flow .gp-modal__check input').nth(1).check()
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
+  'and the hint falls back to the rule, not to a path it cannot prove')
+await oldHostPage.close()
 
 // Without the capability the option is not offered at all: an older host
 // would read the field as absent and switch this checkout instead.

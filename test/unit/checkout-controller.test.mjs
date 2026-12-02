@@ -669,3 +669,25 @@ test('shared retry publishes in-flight state, coalesces requests and permits rec
   assert.equal(f.checkout.getSnapshot().list.codeWorkspace.partial, undefined)
   assert.equal(f.checkout.getSnapshot().ready, true)
 })
+
+test('a list cut at the row ceiling still follows and keeps a missing manual pick', async (t) => {
+  // The two predicates answer different questions (ADR-0035 §3): a truncated list
+  // is not a failed probe, so following keeps working; and it is still
+  // incomplete, so a pick it does not mention is not pruned. Wiring them the
+  // other way round is silent — one disables follow, the other deletes records —
+  // so each is pinned here.
+  const f = setup(t), pill = Symbol('pill')
+  f.observe(pill, A.root, true, false)
+  await f.answer(0, ROWS, { worktreesTruncated: true })
+  assert.equal(f.selected, A.path, 'a truncated list still names the checkout the session sits in')
+  f.pick(SITE.path)
+  // A reconcile against the same truncated list: `site` is absent from it, and
+  // absence there is not evidence the checkout is gone.
+  f.config({})
+  assert.equal(f.selected, SITE.path, 'a row beyond the ceiling may still exist, so the pick stays')
+  assert.equal(f.record.repo, SITE.path, 'and so does the tab record')
+  f.checkout.refetch()
+  await f.answer(1, [MAIN, A], { worktreesTruncated: true })
+  assert.equal(f.selected, SITE.path, 'the later truncated answer does not retire it either')
+  assert.equal(f.record.repo, SITE.path)
+})

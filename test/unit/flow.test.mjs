@@ -379,17 +379,24 @@ test('a flow start names the repository its pool belongs to, and spells the path
   assert.deepEqual(flowRepoContext(rows, '../projects/ext'), { name: 'API', poolBase: '../projects/ext' },
     'an external root is named by its workspace label and spelled by its selector')
   assert.equal(flowRepoContext(rows, 'nope'), null, 'a row the list does not carry says nothing')
-  // An older host (or a family read that failed) reports no primary. A repository
-  // whose row is not provably its own primary then gets no path prefix: guessing
-  // it is how the dialog spells `<worktree>/.agents/worktrees/…` while the host
-  // writes to the real primary.
+  // An older host (or a family read that failed) reports no primary. An anchor
+  // whose own directory might be a linked checkout is then unnameable: its name
+  // is the branch flattened, and the dialog would print that as a repository.
+  // "Cannot say" is the honest answer, and the form simply omits the line.
   const older = [
     { path: 'lib-a', root: '/w/lib-a', name: 'dir-a', kind: 'nested', role: 'repo' },
     { path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' },
+    { path: '', root: '/w/repo/.agents/worktrees/feat/x', name: 'feat-x', kind: 'workspace', role: 'linked', branch: 'feat/x' },
   ]
-  assert.deepEqual(flowRepoContext(older, 'lib-a'), { name: 'dir-a', poolBase: null })
-  assert.deepEqual(flowRepoContext(older, ''), { name: 'repo', poolBase: '' },
-    'the cwd row is provably its own repository, so the empty selector still addresses the pool')
+  assert.equal(flowRepoContext(older, 'lib-a'), null, 'a nested anchor without its primary cannot be named')
+  assert.equal(flowRepoContext(older, 'nope'), null, 'a row the list does not carry says nothing')
+  assert.deepEqual(
+    flowRepoContext([{ path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' }], ''),
+    { name: 'repo', poolBase: '' },
+    'the cwd row is provably its own repository, so the empty selector still addresses the pool',
+  )
+  assert.equal(flowRepoContext([older[2]], ''), null,
+    'a session inside a linked worktree without the primary names no repository')
 })
 
 test('a session inside a linked worktree names the repository, not its own directory', () => {
@@ -403,8 +410,9 @@ test('a session inside a linked worktree names the repository, not its own direc
     primaryRoot: '/w/dsh-git-panel',
   }]
   assert.deepEqual(flowRepoContext(linked, ''), { name: 'dsh-git-panel', poolBase: '/w/dsh-git-panel' })
-  // An older host reports no primary: the name degrades to the checkout's own
-  // directory rather than to a guessed parent, and the pool prefix stays absent.
+  // An older host reports no primary: nothing here says where the repository is,
+  // so the form omits the line instead of calling the checkout directory a
+  // repository (the review reproduced exactly that in a mixed-version install).
   const older = [{ ...linked[0], primaryRoot: undefined }]
-  assert.deepEqual(flowRepoContext(older, ''), { name: 'multirepo-worktree', poolBase: null })
+  assert.equal(flowRepoContext(older, ''), null)
 })

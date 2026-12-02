@@ -263,6 +263,7 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
             // ADR-0041 / ADR-0038: a probe that failed means the list is
             // incomplete, which forbids pruning records or following a parent.
             if (fixture.worktrees !== undefined) value.worktrees = fixture.worktrees
+            if (fixture.worktreesTruncated === true) value.worktreesTruncated = true
             return { ok: true, value: { ok: true, value } }
           }
         }
