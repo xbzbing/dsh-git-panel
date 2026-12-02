@@ -8,7 +8,9 @@
 export const CSS = `
 /* input-bar pill (zsh style) — repo cyan, (branch) green when synced /
  * orange when dirty. Fully-rounded (999px) to match the dsh-openviking-manager
- * input-bar toggle pill. */
+ * input-bar toggle pill. The pill is the default appearance and is unchanged;
+ * the two text appearances below (issue #165) reset only the container, so the
+ * per-part rules keep carrying the status. */
 .gp-pill-wrap{display:inline-flex}
 .gp-pill{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);font:inherit;font-size:12px;line-height:16px;cursor:pointer;white-space:nowrap;max-width:280px;overflow:hidden;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-weight:600}
 .gp-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}
@@ -35,15 +37,40 @@ export const CSS = `
 .gp-pill--synced .gp-pill__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill__branch{color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gp-pill--plain{cursor:default;font-weight:500}
-.gp-pill--plain .gp-pill__repo{color:var(--dsw-alias-label-secondary)}
 .gp-pill--degraded{color:var(--dsw-alias-label-tertiary);cursor:default;font-weight:500}
+/* Text appearances (issue #165): the capsule's border, fill, full rounding and
+ * fixed height go away, but the element stays one button — click, hover tip and
+ * the right-click menu are untouched. The padding is what draws the hover chip
+ * (a 24px box around the 16px line), so hovering never changes the layout. */
+.gp-pill--text{height:auto;padding:4px 8px;border:0;border-radius:8px;background:none}
+/* Only the interactive marker hovers; the degraded failure label is a span and
+   must not look clickable even when it borrows the text appearance. */
+button.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.gp-pill__ic{display:inline-flex;flex:none;align-items:center}
+.gp-pill__ic svg{display:block}
+.gp-pill--color .gp-pill__ic{color:var(--dsw-alias-state-business-primary,#5ac8fa)}
+/* Plain drops the repo/branch hues too. These sit after the synced/dirty rules
+ * on purpose: equal specificity, so source order decides, and later wins. */
+.gp-pill--plain .gp-pill__repo,
+.gp-pill--plain .gp-pill__git,
+.gp-pill--plain .gp-pill__ic{color:var(--dsw-alias-label-secondary)}
 /* When the workspace is narrow (a sidebar opens), collapse the pill to a single
  * status dot — width-driven, so it expands back as the workspace widens. The
- * git status color is preserved via .gp-pill__dot. */
+ * git status color is preserved via .gp-pill__dot. The text appearances keep
+ * the leading icon beside the dot, except plain, which is the icon alone: it
+ * has no status hue left to show. */
 .gp-pill--compact{gap:0;padding:0;width:28px;min-width:28px;height:28px;justify-content:center;border-radius:999px}
 .gp-pill--compact .gp-pill__dot{display:block}
 .gp-pill--compact .gp-pill__repo,.gp-pill--compact .gp-pill__git{display:none}
+/* Two classes (0,2,0) beat the single-class .gp-pill--compact rules above
+ * (0,1,0), so the text collapse never inherits the 28px square and the radius
+ * is reset to the hover chip's 8px. The 24px floor keeps the collapsed marker
+ * a legal pointer target (WCAG 2.5.8) instead of the 17px an icon alone gets. */
+.gp-pill--text.gp-pill--compact{width:auto;min-width:0;height:auto;min-height:24px;padding:2px 6px;gap:3px;border-radius:8px}
+.gp-pill--text.gp-pill--compact .gp-pill__dot{display:block}
+/* Same specificity as the dot rule above (0,3,0), so this one wins purely by
+ * coming later — keep the two in this order. */
+.gp-pill--plain.gp-pill--compact .gp-pill__dot{display:none}
 
 /* plugin detail config form (plugins.bundle.config slot body) — three tiers:
  * 16px/600 section titles, 14px/500 field titles over 14px labels, 13px hints.

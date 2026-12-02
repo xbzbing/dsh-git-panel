@@ -99,6 +99,10 @@ const RUNNERS = [
   // long half must ellipsize instead of painting past the rounded border, and
   // the branch must never collapse to a bare pair of parentheses.
   'pill-overflow',
+  // The input marker's four appearances (issue #165): the text styles drop the
+  // capsule chrome, keep or drop the status hues as chosen, follow the panel's
+  // page with their leading glyph, and collapse to that glyph when narrow.
+  'marker-style',
   // The pick survives a reload of the page (and so a hot reload of the bundle):
   // the first sample is already tagged, and only a definitive refusal deletes
   // the tab's record (ADR-0038).

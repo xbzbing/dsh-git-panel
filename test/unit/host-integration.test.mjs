@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { snapshotForSession, runAction, runQuery, createGitRunner, planAction, DEFAULT_CONFIG, normalizeConfig } from '../../lib/host/index.js'
+import plugin from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
 import { DIFF_CONTEXT_DEFAULT, DIFF_CONTEXT_MAX, DIFF_EXPAND_CONTEXT, DIFF_COUNT_READ_MAX, FILE_COPY_MAX_BYTES, FILE_LINES_MAX_LINES, FILE_LINES_READ_MAX, MAX_BYTES_LIMITS, REPO_LIMITS } from '../../lib/host/types.js'
 
@@ -130,6 +131,7 @@ test('snapshot reports branch, dirty, and the change set', async () => {
   assert.deepEqual(paths, ['a.txt', 'd.txt'])
   assert.equal(s.changes.find((c) => c.path === 'd.txt').status, 'untracked')
   assert.equal(s.showInputPill, true, 'pill preference defaults to shown')
+  assert.equal(s.markerStyle, 'pill', 'the marker appearance defaults to the capsule')
   assert.match(s.stateFingerprint, /^[0-9a-f]{64}$/, 'final snapshot carries a SHA-256 business fingerprint')
 })
 
@@ -214,7 +216,7 @@ test('snapshot carries the source path of a staged rename', async () => {
 test('snapshot business fingerprint is stable in a real unchanged repository and tracks preferences', async () => {
   const first = await snapshotForSession(deps(), DEFAULT_CONFIG, SID)
   const second = await snapshotForSession(deps(), DEFAULT_CONFIG, SID)
-  const hidden = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, showInputPill: false }, SID)
+  const hidden = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, markerStyle: 'off' }, SID)
   assert.equal(first.ok, true)
   assert.equal(second.ok, true)
   assert.equal(hidden.ok, true)
@@ -223,14 +225,49 @@ test('snapshot business fingerprint is stable in a real unchanged repository and
   assert.notEqual(first.value.stateFingerprint, hidden.value.stateFingerprint)
 })
 
-test('showInputPill config flows into the snapshot and normalizes volatile refs', async () => {
-  // Default true; explicit false hides; a schemastery volatile ref is unwrapped.
-  assert.equal(normalizeConfig({}).showInputPill, true)
-  assert.equal(normalizeConfig({ showInputPill: false }).showInputPill, false)
-  assert.equal(normalizeConfig({ showInputPill: { get: () => false } }).showInputPill, false)
-  const hidden = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, showInputPill: false }, SID)
+test('markerStyle config flows into the snapshot, normalizes volatile refs and migrates the old switch', async () => {
+  // Default capsule; the four appearances pass through; a schemastery volatile
+  // ref is unwrapped; an unknown value falls back to the migration result.
+  assert.equal(normalizeConfig({}).markerStyle, 'pill')
+  for (const style of ['off', 'pill', 'color', 'plain']) {
+    assert.equal(normalizeConfig({ markerStyle: style }).markerStyle, style)
+    assert.equal(normalizeConfig({ markerStyle: { get: () => style } }).markerStyle, style)
+  }
+  assert.equal(normalizeConfig({ markerStyle: 'rainbow' }).markerStyle, 'pill')
+  // Migration: a profile from before #165 only has the boolean. Off stays off;
+  // a missing or true value keeps the capsule default.
+  assert.equal(normalizeConfig({ showInputPill: false }).markerStyle, 'off')
+  assert.equal(normalizeConfig({ showInputPill: true }).markerStyle, 'pill')
+  assert.equal(normalizeConfig({ showInputPill: { get: () => false } }).markerStyle, 'off')
+  // An explicit appearance wins over the stale boolean.
+  assert.equal(normalizeConfig({ showInputPill: false, markerStyle: 'color' }).markerStyle, 'color')
+  const hidden = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, markerStyle: 'off' }, SID)
   assert.equal(hidden.ok, true)
-  assert.equal(hidden.value.showInputPill, false)
+  assert.equal(hidden.value.markerStyle, 'off')
+  assert.equal(hidden.value.showInputPill, false, 'older clients still read the derived boolean')
+  const plain = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, markerStyle: 'plain' }, SID)
+  assert.equal(plain.ok, true)
+  assert.equal(plain.value.showInputPill, true)
+})
+
+test('a pre-#165 profile is migrated through the real config pipeline', async () => {
+  // cordis validates the entry config against `Config` before `apply`, and the
+  // validator materializes declared defaults. That is why `markerStyle` has no
+  // schema default: only an *absent* value can tell an old profile apart from
+  // one that chose the capsule. Feeding the bare object (as the test above
+  // does) cannot catch a default sneaking back in, so this one runs the same
+  // two steps the host does.
+  const resolve = (raw) => plugin.Config['~standard'].validate(raw).value
+  assert.equal(normalizeConfig(resolve({})).markerStyle, 'pill', 'a fresh profile keeps the capsule')
+  assert.equal(normalizeConfig(resolve({ showInputPill: false })).markerStyle, 'off', 'the old off switch survives validation')
+  assert.equal(normalizeConfig(resolve({ markerStyle: 'plain' })).markerStyle, 'plain')
+  assert.equal(normalizeConfig(resolve({ showInputPill: false, markerStyle: 'color' })).markerStyle, 'color', 'an explicit appearance outranks the stale switch')
+  // A later config write must not drop the legacy value, or the migration would
+  // silently undo itself after the user edits an unrelated field.
+  assert.equal(plugin.Config.simplify(resolve({})), null, 'a profile that chose nothing writes nothing')
+  const kept = plugin.Config.simplify(resolve({ showInputPill: false }))
+  assert.equal(kept.showInputPill, false)
+  assert.equal(normalizeConfig(kept).markerStyle, 'off', 'the migrated off survives a commit round-trip')
 })
 
 test('flowEnabled config flows into the snapshot and normalizes volatile refs', async () => {
@@ -1723,6 +1760,7 @@ test('resolveWorkspace failures surface typed codes', async () => {
     assert.equal(b.ok, false)
     assert.equal(b.error.code, 'not-a-git-repo')
     assert.equal(b.error.showInputPill, true)
+    assert.equal(b.markerStyle, 'pill', 'a failure still carries the appearance for the degraded label')
   } finally {
     rmSync(plainDir, { recursive: true, force: true })
   }

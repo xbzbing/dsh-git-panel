@@ -50,8 +50,11 @@ try {
   await page.evaluate(async ({ snap }) => {
     const { connection } = window.createGitPanelMock(snap)
     const registered = {}
-    const value = { showInputPill: true, placement: 'all', codeWorkspace: 'off' }
-    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { showInputPill: {}, placement: {} } }, value }] }, status: 'ready' }
+    // A current host's mirror: the appearance is a four-state value, not the
+    // pre-#165 boolean. Seeding it with `plain` (not the capsule default) makes
+    // the selection below prove the mirror is read, not merely defaulted.
+    const value = { markerStyle: 'plain', placement: 'all', codeWorkspace: 'off' }
+    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, placement: {} } }, value }] }, status: 'ready' }
     const configForms = {
       describe: () => ({ getSnapshot: () => settings, subscribe: () => () => {}, ensure: async () => {} }),
       get: () => ({
@@ -84,6 +87,7 @@ try {
       locale: { register: () => () => {}, bind: () => (key) => key },
     }
     window.__getLoaded().apply(ctx)
+    window.__gpConn = connection
     await new Promise((r) => setTimeout(r, 300))
     const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
     window.ReactDOM.createRoot(document.getElementById('panel')).render(registered[key]({ t: (k) => k }))
@@ -200,6 +204,164 @@ try {
   await page.waitForTimeout(120)
   const flowWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'flowEnabled').at(-1)?.[1] ?? null)
   assert.equal(flowWrite, false, 'switching it off writes flowEnabled: false')
+
+  // The marker appearance (issue #165) is one row with four states, not the
+  // old on/off switch: the current value is pressed, and picking another writes
+  // the four-state field rather than a boolean.
+  const markerBoot = await page.evaluate(() => {
+    const title = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    if (!field) return null
+    return {
+      buttons: [...field.querySelectorAll('.gp-seg__btn')].map((el) => el.textContent),
+      pressed: [...field.querySelectorAll('.gp-seg__btn')]
+        .filter((el) => el.getAttribute('aria-pressed') === 'true')
+        .map((el) => el.textContent),
+      hint: (field.querySelector('.gp-cfg__hint')?.textContent ?? '').trim(),
+    }
+  })
+  assert.deepEqual(markerBoot, {
+    buttons: ['cfg.markerOff', 'cfg.markerPill', 'cfg.markerColor', 'cfg.markerPlain'],
+    pressed: ['cfg.markerPlain'],
+    hint: 'cfg.hint',
+  }, 'the marker appearance offers four states and selects the mirrored value')
+  await page.evaluate(() => {
+    const title = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const buttons = [...(title?.closest('.gp-cfg__field')?.querySelectorAll('.gp-seg__btn') ?? [])]
+    buttons.find((el) => el.textContent === 'cfg.markerColor')?.click()
+  })
+  await page.waitForTimeout(120)
+  const markerWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'markerStyle').at(-1)?.[1] ?? null)
+  assert.equal(markerWrite, 'color', 'picking colour text writes markerStyle: color')
+
+  // A host from before #165 declares only the boolean: the selector must fall
+  // back to the switch that host understands instead of writing a field it
+  // never declared, and say why the two text appearances are missing.
+  const legacyMarker = await page.evaluate(async () => {
+    const registered = {}
+    const writes = []
+    const value = { showInputPill: false, placement: 'all' }
+    const configForms = {
+      describe: () => ({
+        getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { showInputPill: {}, placement: {} } }, value }] }, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        ensure: async () => {},
+      }),
+      get: () => ({
+        getSnapshot: () => ({ status: 'ready', value, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        set: async (field, next) => { writes.push([field, next]); value[field] = next; return true },
+      }),
+    }
+    const services = { connection: window.__gpConn, configForms }
+    const ctx = {
+      get: (k) => services[k],
+      effect: (cb) => { try { cb() } catch { /* ignore */ } },
+      on: () => () => {},
+      inject: (_d, cb) => cb(ctx),
+      slots: {
+        inject: (_n, p) => p(),
+        register: (reg, component) => {
+          const key = reg.key === undefined ? reg.name : `${reg.name}::${reg.key}`
+          registered[key] = component
+          return () => { delete registered[key] }
+        },
+      },
+      locale: { register: () => () => {}, bind: () => (key) => key },
+    }
+    window.__getLoaded().apply(ctx)
+    await new Promise((r) => setTimeout(r, 200))
+    const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    window.ReactDOM.createRoot(host).render(registered[key]({ t: (k) => k }))
+    await new Promise((r) => setTimeout(r, 500))
+    const title = [...host.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    const read = () => {
+      const sw = field?.querySelector('input[role="switch"]')
+      return {
+        switch: sw !== null && sw !== undefined,
+        checked: sw?.checked ?? null,
+        segButtons: field?.querySelectorAll('.gp-seg__btn').length ?? -1,
+        hint: (field?.querySelector('.gp-cfg__hint')?.textContent ?? '').trim(),
+        label: (field?.querySelector('.gp-cfg__text')?.textContent ?? '').trim(),
+      }
+    }
+    const before = read()
+    field?.querySelector('input[role="switch"]')?.click()
+    await new Promise((r) => setTimeout(r, 150))
+    return { before, writes: writes.slice(), after: read() }
+  })
+  assert.deepEqual(legacyMarker.before, {
+    switch: true,
+    checked: false,
+    segButtons: 0,
+    hint: 'cfg.markerLegacyHint',
+    label: 'cfg.markerLegacyToggle',
+  }, 'a pre-#165 host gets the switch it can write, with a reason for the missing text styles')
+  assert.deepEqual(legacyMarker.writes, [['showInputPill', true]], 'the legacy switch writes the field that host declares')
+  assert.equal(legacyMarker.after.checked, true)
+
+  // A migrated profile has no `markerStyle` in the mirror: the host derives off
+  // from the old boolean and never writes the field. The capsule shown is a
+  // fallback, so the form says the old switch still decides — and picking that
+  // same capsule must still write it, or an off profile could never leave off.
+  const migratedMarker = await page.evaluate(async () => {
+    const registered = {}
+    const writes = []
+    const value = { placement: 'all' }
+    const configForms = {
+      describe: () => ({
+        getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, placement: {} } }, value }] }, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        ensure: async () => {},
+      }),
+      get: () => ({
+        getSnapshot: () => ({ status: 'ready', value, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        set: async (field, next) => { writes.push([field, next]); value[field] = next; return true },
+      }),
+    }
+    const services = { connection: window.__gpConn, configForms }
+    const ctx = {
+      get: (k) => services[k],
+      effect: (cb) => { try { cb() } catch { /* ignore */ } },
+      on: () => () => {},
+      inject: (_d, cb) => cb(ctx),
+      slots: {
+        inject: (_n, p) => p(),
+        register: (reg, component) => {
+          const key = reg.key === undefined ? reg.name : `${reg.name}::${reg.key}`
+          registered[key] = component
+          return () => { delete registered[key] }
+        },
+      },
+      locale: { register: () => () => {}, bind: () => (key) => key },
+    }
+    window.__getLoaded().apply(ctx)
+    await new Promise((r) => setTimeout(r, 200))
+    const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    window.ReactDOM.createRoot(host).render(registered[key]({ t: (k) => k }))
+    await new Promise((r) => setTimeout(r, 500))
+    const title = [...host.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    const seg = [...(field?.querySelectorAll('.gp-seg__btn') ?? [])]
+    const before = {
+      segButtons: seg.length,
+      selected: seg.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
+      hints: [...(field?.querySelectorAll('.gp-cfg__hint') ?? [])].map((p) => p.textContent.trim()),
+    }
+    seg.find((b) => b.textContent === 'cfg.markerPill')?.click()
+    await new Promise((r) => setTimeout(r, 150))
+    return { before, writes: writes.slice() }
+  })
+  assert.equal(migratedMarker.before.segButtons, 4, 'a migrated profile still gets the four-state selector')
+  assert.deepEqual(migratedMarker.before.selected, ['cfg.markerPill'], 'the capsule is the fallback shown before a choice')
+  assert.ok(migratedMarker.before.hints.includes('cfg.markerMigratedHint'), 'the form explains that the old switch still decides')
+  assert.deepEqual(migratedMarker.writes, [['markerStyle', 'pill']], 'picking the displayed capsule still writes it, so an off profile can leave off')
 
   // The session-follow switch (ADR-0041) lives in the repositories section: on
   // by default, its own key and hint, and it writes its own config field.

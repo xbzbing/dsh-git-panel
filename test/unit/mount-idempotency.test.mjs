@@ -65,15 +65,15 @@ test('a second mount of the same module leaves the first service in place', asyn
   const ctx = createRoot()
   const messages = capture(ctx)
 
-  const first = ctx.plugin(plugin, { showInputPill: true })
+  const first = ctx.plugin(plugin, { markerStyle: 'pill' })
   await first
-  assert.equal(configOf(ctx).showInputPill, true, 'the first mount registers the service')
+  assert.equal(configOf(ctx).markerStyle, 'pill', 'the first mount registers the service')
   assert.equal(ctx.get(SERVICE_KEY).typertRemote.namespace, SERVICE_KEY, 'the wire namespace follows the service key')
 
-  const second = ctx.plugin(plugin, { showInputPill: false })
+  const second = ctx.plugin(plugin, { markerStyle: 'off' })
   await second
 
-  assert.equal(configOf(ctx).showInputPill, true, 'the second mount does not replace the instance')
+  assert.equal(configOf(ctx).markerStyle, 'pill', 'the second mount does not replace the instance')
   assert.deepEqual(errorsOf(messages), [], 'no activation error reaches the tree')
   const warns = messages.filter((m) => m.type === 'warn')
   assert.equal(warns.length, 1, 'the skipped mount is reported once')
@@ -88,13 +88,13 @@ test('a second copy of the module is guarded too', async () => {
   const ctx = createRoot()
   const messages = capture(ctx)
 
-  const first = ctx.plugin(plugin, { showInputPill: true })
+  const first = ctx.plugin(plugin, { markerStyle: 'pill' })
   await first
 
-  const second = ctx.plugin(copy, { showInputPill: false })
+  const second = ctx.plugin(copy, { markerStyle: 'off' })
   await second
 
-  assert.equal(configOf(ctx).showInputPill, true)
+  assert.equal(configOf(ctx).markerStyle, 'pill')
   assert.deepEqual(errorsOf(messages), [])
   assert.equal(messages.filter((m) => m.type === 'warn').length, 1)
 })
@@ -105,26 +105,26 @@ test('a config edit restarts the same fiber and re-registers the service', async
   // that transient absence for another owner. (Volatile fields skip the
   // restart in the loader; this pins the cordis restart path itself.)
   const ctx = createRoot()
-  const fiber = ctx.plugin(plugin, { showInputPill: true })
+  const fiber = ctx.plugin(plugin, { markerStyle: 'pill' })
   await fiber
-  fiber.update({ showInputPill: false })
+  fiber.update({ markerStyle: 'off' })
   await fiber.await()
-  assert.equal(configOf(ctx).showInputPill, false)
+  assert.equal(configOf(ctx).markerStyle, 'off')
 })
 
 test('the guard does not outlive the fiber: a remount registers a fresh service', async () => {
   const ctx = createRoot()
 
-  const fiber = ctx.plugin(plugin, { showInputPill: true })
+  const fiber = ctx.plugin(plugin, { markerStyle: 'pill' })
   await fiber
   assert.ok(ctx.get(SERVICE_KEY))
 
   await fiber.dispose()
   assert.equal(ctx.get(SERVICE_KEY), undefined, 'disposal unregisters the service')
 
-  const again = ctx.plugin(plugin, { showInputPill: false })
+  const again = ctx.plugin(plugin, { markerStyle: 'off' })
   await again
-  assert.equal(configOf(ctx).showInputPill, false, 'a config-driven remount is not mistaken for a duplicate')
+  assert.equal(configOf(ctx).markerStyle, 'off', 'a config-driven remount is not mistaken for a duplicate')
 
   await again.dispose()
 })
@@ -137,8 +137,8 @@ test('mounts issued before either settles do not race the registration', async (
   const ctx = createRoot()
   const messages = capture(ctx)
 
-  const first = ctx.plugin(plugin, { showInputPill: true })
-  const second = ctx.plugin(plugin, { showInputPill: false })
+  const first = ctx.plugin(plugin, { markerStyle: 'pill' })
+  const second = ctx.plugin(plugin, { markerStyle: 'off' })
   await Promise.allSettled([first, second])
 
   assert.ok(ctx.get(SERVICE_KEY), 'one mount owns the service')
@@ -162,9 +162,9 @@ test('a provider restart reloads both mounts without an error', async () => {
   const depsFiber = ctx.plugin(deps)
   await depsFiber
 
-  const first = ctx.plugin(plugin, { showInputPill: true })
+  const first = ctx.plugin(plugin, { markerStyle: 'pill' })
   await first
-  const second = ctx.plugin(plugin, { showInputPill: false })
+  const second = ctx.plugin(plugin, { markerStyle: 'off' })
   await second
   messages.length = 0
 

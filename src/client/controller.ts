@@ -7,7 +7,7 @@
  * a single git snapshot serves everyone.
  */
 import type { GitPanelRemote } from './rpc.js'
-import type { GitSnapshot } from './types.js'
+import type { GitSnapshot, MarkerStyle } from './types.js'
 import { pageVisibility, type VisibilitySource } from './visibility.js'
 import { selectedRepo } from './repo-select.js'
 
@@ -19,7 +19,7 @@ export type GitView =
   // broke) and the published one is the last good read. The panes keep working
   // on it and say so, instead of degrading to the file browser over a blip.
   | { readonly state: 'ready'; readonly snapshot: GitSnapshot; readonly stale?: true }
-  | { readonly state: 'error'; readonly error: { readonly code: string; readonly detail?: string; readonly cwd?: string; readonly showInputPill?: boolean; readonly isGitRepo?: boolean; readonly unverified?: true } }
+  | { readonly state: 'error'; readonly error: { readonly code: string; readonly detail?: string; readonly cwd?: string; readonly showInputPill?: boolean; readonly markerStyle?: MarkerStyle; readonly isGitRepo?: boolean; readonly unverified?: true } }
 
 export interface GitQuerySignal {
   readonly tick: number
@@ -154,7 +154,7 @@ export class GitController {
           this.setView({ state: 'no-cwd' })
         } else if (result.error.code === 'not-a-git-repo') {
           const e = result.error as { cwd?: string; showInputPill?: boolean }
-          this.setView({ state: 'error', error: { code: 'not-a-git-repo', ...(e.cwd ? { cwd: e.cwd } : {}), ...(e.showInputPill !== undefined ? { showInputPill: e.showInputPill } : {}) } })
+          this.setView({ state: 'error', error: { code: 'not-a-git-repo', ...(e.cwd ? { cwd: e.cwd } : {}), ...(e.showInputPill !== undefined ? { showInputPill: e.showInputPill } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         } else if ((result.error.code as string) === 'transport') {
           // The connection to the host broke (restart, proxy, dropped link).
           // That says nothing about the repository, so the last good sample
@@ -166,12 +166,12 @@ export class GitController {
           // git not installed → file-browser-only degrade; `isGitRepo` decides
           // whether the panel surfaces the "git not installed" notice.
           const e = result.error as { detail?: string; cwd?: string; isGitRepo?: boolean }
-          this.setView({ state: 'error', error: { code: 'git-unavailable', ...(e.detail ? { detail: e.detail } : {}), ...(e.cwd ? { cwd: e.cwd } : {}), ...(e.isGitRepo !== undefined ? { isGitRepo: e.isGitRepo } : {}) } })
+          this.setView({ state: 'error', error: { code: 'git-unavailable', ...(e.detail ? { detail: e.detail } : {}), ...(e.cwd ? { cwd: e.cwd } : {}), ...(e.isGitRepo !== undefined ? { isGitRepo: e.isGitRepo } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         } else if (result.error.code === 'invalid-repo') {
           // `unverified` decides whether the panel forgets the remembered pick.
-          this.setView({ state: 'error', error: { code: 'invalid-repo', ...(result.error.unverified === true ? { unverified: true } : {}) } })
+          this.setView({ state: 'error', error: { code: 'invalid-repo', ...(result.error.unverified === true ? { unverified: true } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         } else {
-          this.setView({ state: 'error', error: { code: result.error.code, ...('detail' in result.error ? { detail: (result.error as { detail?: string }).detail } : {}) } })
+          this.setView({ state: 'error', error: { code: result.error.code, ...('detail' in result.error ? { detail: (result.error as { detail?: string }).detail } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         }
       })
       .catch((error: unknown) => {

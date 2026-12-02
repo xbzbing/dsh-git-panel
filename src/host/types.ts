@@ -49,6 +49,26 @@ export type FontDelta = -1 | 0 | 1
  */
 export type GitPanelPlacement = 'all' | 'tab' | 'sidebar'
 
+/** Every appearance, in the settings form's order. The single value list for
+ * both halves: the union below, the schema factory, the wire decoders and the
+ * form all derive from it, so a new appearance cannot be added to one and
+ * forgotten in another. */
+export const MARKER_STYLES = ['off', 'pill', 'color', 'plain'] as const
+
+/**
+ * Input-bar marker appearance (issue #165): `off` hides it (the Git tab keeps
+ * its status dot), `pill` is the bordered capsule, `color` drops the capsule
+ * chrome but keeps the repo/branch colours, `plain` drops the colours too.
+ * Only `color` / `plain` render the leading context icon.
+ */
+export type MarkerStyle = (typeof MARKER_STYLES)[number]
+
+/** Narrow an arbitrary wire/profile value to a known appearance. */
+const MARKER_STYLE_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_STYLES)
+export function isMarkerStyle(value: unknown): value is MarkerStyle {
+  return MARKER_STYLE_SET.has(value)
+}
+
 /**
  * Diff context (-U) values shared by both halves. `DEFAULT` matches git's own
  * default and is what the host applies when a request omits `context`.
@@ -107,7 +127,11 @@ export interface GitSnapshotRequest {
 
 export type GitSnapshotResult =
   | { readonly ok: true; readonly value: GitSnapshot }
-  | { readonly ok: false; readonly error: GitFailure }
+  // `markerStyle` rides the failure (not every member of GitFailure) so the
+  // degraded marker can pick its appearance without a snapshot. Absent on older
+  // hosts → the client keeps the pill look. It never hides anything: the off
+  // preference still travels as `showInputPill` on the not-a-git-repo member.
+  | { readonly ok: false; readonly error: GitFailure; readonly markerStyle?: MarkerStyle }
 
 export type GitFailure =
   | { readonly code: 'cwd-unavailable'; readonly sessionId: string }
@@ -206,6 +230,9 @@ export interface GitSnapshot {
   readonly refreshIntervalMs: number
   /** Whether the input-bar git marker pill should render (user preference). */
   readonly showInputPill: boolean
+  /** Marker appearance preference; absent on older hosts → the client reads
+   * `showInputPill` alone and keeps the pill look. */
+  readonly markerStyle?: MarkerStyle
   /** Whether the Git Flow entries render at all (user preference). Absent on
    * older hosts, which had no such switch: the client keeps them visible and
    * still requires `capabilities.flow`. */

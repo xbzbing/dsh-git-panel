@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizePlacement, mountState, resolvePlacement, PLACEMENTS, findNamespace } from '../../lib/testkit.mjs'
+import { normalizePlacement, mountState, resolvePlacement, PLACEMENTS, findNamespace, namespaceDeclares } from '../../lib/testkit.mjs'
 
 test('a known placement is kept as it is', () => {
   for (const value of PLACEMENTS) {
@@ -55,6 +55,7 @@ test('the other placements are unaffected by the sidebar being absent', () => {
 
 test('the namespace is found by any of our own fields', () => {
   const ns = (fields) => [{ ns: 'dbGitPanel', schema: { dict: fields } }]
+  assert.equal(findNamespace(ns({ markerStyle: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ showInputPill: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ placement: {} })), 'dbGitPanel')
   assert.equal(findNamespace(ns({ showInputPill: {}, placement: {} })), 'dbGitPanel')
@@ -62,11 +63,31 @@ test('the namespace is found by any of our own fields', () => {
   assert.equal(findNamespace([]), undefined)
 })
 
+test('a field is reported as declared only where the host form carries it', () => {
+  // The settings host publishes the volatile projection of our schema: the
+  // form's dict is the reliable answer, and the serialized fallback covers the
+  // same field when the projection is JSON instead of a dict.
+  const current = { dict: { markerStyle: {}, placement: {} } }
+  assert.equal(namespaceDeclares(current, 'markerStyle'), true)
+  assert.equal(namespaceDeclares(current, 'showInputPill'), false, 'a non-volatile field never reaches the form')
+  const legacy = { dict: { showInputPill: {}, placement: {} } }
+  assert.equal(namespaceDeclares(legacy, 'showInputPill'), true)
+  assert.equal(namespaceDeclares(legacy, 'markerStyle'), false)
+  const serialized = { type: 'object', properties: { markerStyle: {} } }
+  assert.equal(namespaceDeclares(serialized, 'markerStyle'), true)
+  assert.equal(namespaceDeclares(undefined, 'markerStyle'), false)
+  // A substring of another name must not count as a declared field.
+  assert.equal(namespaceDeclares({ dict: { markerStyleHint: {} } }, 'markerStyle'), false)
+})
+
 test('the namespace is found when the schema is not in dict form', () => {
-  // The serialized path may only match the unique field name. Our own schema
-  // always declares `showInputPill`, so it is the reliable marker there.
-  const rows = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { showInputPill: {}, placement: {} } } }]
+  // The serialized path may only match a unique field name. Our own schema
+  // always declares `markerStyle`, so it is the reliable marker there; the
+  // pre-#165 name stays listed for a host that still declares it.
+  const rows = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { markerStyle: {}, placement: {} } } }]
   assert.equal(findNamespace(rows), 'dbGitPanel')
+  const legacy = [{ ns: 'dbGitPanel', schema: { type: 'object', properties: { showInputPill: {}, placement: {} } } }]
+  assert.equal(findNamespace(legacy), 'dbGitPanel')
 })
 
 test('a foreign schema that merely mentions placement is not mistaken for ours', () => {

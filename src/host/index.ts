@@ -22,8 +22,8 @@ import type { AgentDefaultModelFace, LlmFace } from './llm-face.js'
 import { sessionModelReader } from './session-model.js'
 import type { CodeWorkspaceCacheEntry } from './code-workspace.js'
 import { checkLatestVersion, readVersionInfo } from './version.js'
-import type { GitActionRequest, GitActionResult, GitOpenFileRequest, GitOpenFileResult, GitQueryRequest, GitQueryResponse, GitSnapshotRequest, GitSnapshotResult, GitSuggestRequest, GitSuggestResult, GitVersionInfo, GitVersionRequest, GitWriteFileRequest, GitWriteFileResult } from './types.js'
-import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES } from './types.js'
+import type { GitActionRequest, GitActionResult, GitOpenFileRequest, GitOpenFileResult, GitQueryRequest, GitQueryResponse, GitSnapshotRequest, GitSnapshotResult, GitSuggestRequest, GitSuggestResult, GitVersionInfo, GitVersionRequest, GitWriteFileRequest, GitWriteFileResult, MarkerStyle } from './types.js'
+import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_STYLES } from './types.js'
 
 export type {
   GitSnapshot, GitSnapshotResult, GitSnapshotRequest, GitFailure, GitCommit, GraphCommit, GitRef,
@@ -38,6 +38,16 @@ export type {
 
 /** The seven wire endpoints, exported so the contract test can pin them. */
 export { REMOTE_METHODS } from './types.js'
+
+/** Schema descriptions for the four appearances. Typed as a full record so a
+ * new `MarkerStyle` cannot ship without its schema description (the detail-page
+ * wording lives in `docs/details/DETAIL.*.md`). */
+const MARKER_STYLE_LABELS: Readonly<Record<MarkerStyle, string>> = {
+  off: '关闭（改为在 Git 标签旁显示状态圆点）',
+  pill: '胶囊（带描边的圆角标记）',
+  color: '彩色文本（去掉胶囊描边，保留配色与图标）',
+  plain: '纯文本（中性配色与图标）',
+}
 export { FLOW_KINDS } from './types.js'
 export { normalizeConfig, DEFAULT_CONFIG, snapshotForSession, resolveWorkspace, listSessionRepos, parseFetchRemotes, parsePrimaryRemote, readSuggestLanguage, readPlacement } from './core.js'
 export { createGitRunner } from './git.js'
@@ -99,15 +109,28 @@ export class GitPanelService extends TypertRemoteService {
   static inject = ['subprocess', 'sessions', 'sessionPersistence']
 
   /**
-   * Config schema surfaced on the plugin detail page. `showInputPill`,
+   * Config schema surfaced on the plugin detail page. `markerStyle`,
    * `defaultDiffView`, `changesView`, `graphStyle`, `detectCheckouts`, `repoLimit`,
    * `followSessionCheckout`, `filesFollowRepo`,
    * `collapseReposOnPick`, `allowFileEdit`, `compactPackages` and the suggest fields are `.volatile()`, so the settings host renders them as
    * live-editable controls; the operational limits stay profile-only and out
    * of the UI form.
+   *
+   * `markerStyle` deliberately has no schema default. Cordis resolves the entry
+   * config through this schema before `apply`, so a default would be
+   * materialized even for a profile that never set the field — leaving no way
+   * to tell "chosen" from "untouched". An absent value is what marks a profile
+   * from before #165, and `normalizeConfig` then reads the legacy boolean.
+   * `showInputPill` stays declared (not volatile, so it is not a form control)
+   * for exactly that migration, and so a later config write keeps the old value
+   * instead of `simplify()` dropping it.
    */
   static Config = Schema.object({
-    showInputPill: Schema.boolean().default(true).volatile().description('显示输入框的 Git 分支标记'),
+    /** Pre-#165 on/off switch: read once for migration, never written by this
+     * version. Its snapshot projection lives in `normalizeConfig`. */
+    showInputPill: Schema.boolean().default(true).description('（已由「输入框分支标记」的四档外观取代，仅用于迁移旧配置）'),
+    markerStyle: Schema.union(MARKER_STYLES.map((style) => Schema.const(style).description(MARKER_STYLE_LABELS[style])))
+      .volatile().description('输入框分支标记的外观（未设置时沿用旧开关）'),
     flowEnabled: Schema.boolean().default(true).volatile().description('显示 Git Flow 入口（关闭后分支列表不再显示 Git Flow 按钮，其它功能不受影响；可在「什么是 Git Flow」里关闭，也可在这里重新开启）'),
     placement: Schema.union([
       Schema.const('all').description('标签页和侧边栏都显示'),
@@ -299,7 +322,7 @@ export class GitPanelService extends TypertRemoteService {
     }
   }
 
-  /** Re-read config so a live-edited volatile field (showInputPill) is current. */
+  /** Re-read config so a live-edited volatile field (markerStyle) is current. */
   private liveConfig(): GitPanelConfig {
     this.config = normalizeConfig(this.rawConfig)
     return this.config
