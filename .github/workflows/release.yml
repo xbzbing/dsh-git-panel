@@ -166,6 +166,9 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
+          # Dev dependencies also supply bundled code and build tools. Refuse
+          # known moderate-or-worse advisories before packaging or publishing.
+          npm audit --audit-level=moderate
           npx --no-install playwright-core install --with-deps chromium
           npm run check
           # Explicit even though the unit suite inside `npm run check` already
