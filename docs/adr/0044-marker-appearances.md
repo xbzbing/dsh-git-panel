@@ -52,6 +52,6 @@ cordis 在 `apply` 之前用 `Config` schema 解析 entry config（`resolveConfi
 - 旧 client + 新 host：显隐仍正确（派生布尔），但旧 client 的表单写 `showInputPill` 会被设置服务拒绝（`write()` 只接受 volatile 字段，抛 `Config field "showInputPill" is not volatile`），表单进入保存失败态，而不是「写了但没效果」。host 与 client 需要同版本、升级后硬刷新。
 - 新 client + 新 host 之后又回退到旧 host：旧 host 只看 `showInputPill`，所以降级结果由迁移前的布尔决定。旧版关过标记（`showInputPill: false`，非默认值）的档案，即使后来在新版本选了 `color` / `plain`，写回时该布尔仍被保留（`strip()` 保留非 volatile 原值，`normalizeConfig` 只读不写），旧 host 继续隐藏标记；旧版没关过（字段缺失或为 `true`）的档案，`simplify()` 会按默认值丢掉它，旧 host 显示胶囊。旧 host 不存在彩色 / 纯文本两档，降级只能得到「胶囊 / 关闭」两态。
 - 新 client + 旧 host（只刷新页面、未重装 host）：设置页按镜像 schema 降级为旧的两态开关（写 `showInputPill`），并提示彩色文本 / 纯文本需要同版本 host；不会出现「点了没反应」的选择器。
-- `off` 档在正常状态下不渲染标记，但 `invalid-repo` / `timeout` / `cancelled` 的降级标签是 #165 之前就有的例外：失败信封只带 `markerStyle`（供降级标签跟随外观），不带旧布尔，`off` 档仍显示这个不可点的提示。保留它是为了 `off` / `pill` 两档与升级前完全一致；要隐藏它得让失败信封补带显隐信息，属于另一项行为变更。
+- `off` 档在正常状态下不渲染标记，但 `invalid-repo` / `timeout` / `cancelled` 的降级标签是 #165 之前就有的例外：失败信封已经带 `markerStyle`，技术上可以在 `off` 时一并隐藏，但那会改变 `off` / `pill` 两档升级前的表现。本次按「两档保持不变」保留这个不可点的提示，并把它记在这里而不是只写在代码注释里。
 - 新增第五档要改 `host/types.ts` 的 `MARKER_STYLES`（`MarkerStyle` 联合类型与 `isMarkerStyle` 的判定集合都从它派生），并在 `Record<MarkerStyle, …>` 的文案表与 `TEXT_MARKERS` 分类里各补一项；漏一处即类型报错，schema 描述表则按 `MARKER_STYLES` 自动生成。
 - 回归覆盖：迁移走真实三步管线（`validate → normalizeConfig → simplify → normalizeConfig`），四档的类名 / 几何 / 精确配色 / 可访问名 / 窄栏形态，以及 shown sub-tab 的多面归属、移交、重挂不抢与隐藏页不发布。
