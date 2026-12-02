@@ -836,9 +836,9 @@ export interface GitRepoList {
    * Recognition state of the session's `.code-workspace` file (ADR-0030,
    * ADR-0035). Absent when the setting is `off` and the cwd holds no candidate
    * file, or `auto` found none: those are "not configured", not failures.
-    * `applied` means the file was parsed and its folders probed — the list may
-    * still be empty if none is a checkout; `partial` marks unanswered probes.
-    * `available` means the setting is
+   * `applied` means the file was parsed and its folders probed — the list may
+   * still be empty if none is a checkout; `partial` marks unanswered probes.
+   * `available` means the setting is
    * `off` but the cwd holds workspace files: the switcher offers to turn the
    * feature on, and nothing is enabled by the state itself. `file` is the
    * absolute path when one can be named (for `ambiguous` and for several

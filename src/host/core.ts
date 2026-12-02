@@ -537,7 +537,10 @@ async function probeToplevel(deps: SnapshotDeps, dir: string): Promise<string | 
   if ('failure' in probe) return null
   if (probe.run.cancelled || probe.run.timedOut) return null
   const out = probe.run.exitCode === 0 ? probe.run.stdout.trim() : ''
-  return out === '' ? false : out
+  if (out !== '') return out
+  // Only git's own "not a repository" answer is definitive. Permission errors,
+  // dubious ownership and an unreadable .git are unanswered, not absence.
+  return /not a git repository/i.test(probe.run.stderr) ? false : null
 }
 
 /** External repository roots the session's `.code-workspace` file certifies. */
@@ -681,7 +684,15 @@ export async function resolveWorkspace(
     const nested = await repoDirFor(deps.fs, cwd, rel)
     if (nested.ok) start = nested.dir
     else {
-      const external = await sessionExternalRoots(deps, cwd, codeWorkspace)
+      let external: CodeWorkspaceScan
+      try {
+        external = await sessionExternalRoots(deps, cwd, codeWorkspace)
+      } catch (error) {
+        if (deps.signal?.aborted === true) {
+          return { ok: false, failure: { ok: false, error: { code: 'cancelled' } } }
+        }
+        throw error
+      }
       const admitted = await repoDirExternal(deps.fs, cwd, rel, external.roots.map((root) => root.root))
       // The allow-list the workspace file would build is unavailable when the
       // setting names a file that is missing, unreadable (or still being
@@ -999,7 +1010,13 @@ export async function listSessionRepos(
   // what made it undiscoverable — the state never enables anything by itself.
   let recognition: GitRepoList['codeWorkspace']
   if (codeWorkspace !== 'off') {
-    const external = await sessionExternalRoots(deps, cwd, codeWorkspace)
+    let external: CodeWorkspaceScan
+    try {
+      external = await sessionExternalRoots(deps, cwd, codeWorkspace)
+    } catch (error) {
+      if (deps.signal?.aborted === true) return { ok: false, error: { code: 'cancelled' } }
+      throw error
+    }
     for (const root of external.roots) {
       const existing = repos.findIndex((entry) => samePath(entry.root, root.root))
       if (existing >= 0) {

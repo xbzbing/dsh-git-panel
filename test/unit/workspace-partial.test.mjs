@@ -77,7 +77,8 @@ test('a cancelled request cannot seed the shared scan cache for the next request
     }
     return normal.run(argv, opts)
   } })
-  await assert.rejects(runQuery({ ...deps, signal: abort.signal }, config, request('cancelled')), { name: 'AbortError' })
+  const cancelled = await runQuery({ ...deps, signal: abort.signal }, config, request('cancelled'))
+  assert.deepEqual(cancelled, { ok: false, error: { code: 'cancelled' } })
   assert.equal(deps.codeWorkspaceCache.size, 0)
   const healthy = await runQuery({ ...deps, run: normal }, config, request('fresh'))
   assert.equal(healthy.value.codeWorkspace.roots, 2)
@@ -108,3 +109,41 @@ for (const code of ['EACCES', 'EIO']) {
     assert.equal(recovered.root, b)
   })
 }
+
+for (const stderr of [
+  'fatal: detected dubious ownership in repository at \'/tmp/b\'\n',
+  'fatal: cannot chdir to \'/tmp/b\': Permission denied\n',
+]) {
+  test(`git refusing for a reason other than "not a repository" stays partial: ${stderr.slice(0, 32)}`, async () => {
+    const cache = new Map()
+    const deps = depsAt({ run: async (argv, opts) => {
+      if (opts.cwd === b && argv[1] === 'rev-parse') {
+        return { exitCode: 128, stdout: '', stderr, timedOut: false, cancelled: false, stdoutLossy: false }
+      }
+      return normal.run(argv, opts)
+    } })
+    deps.codeWorkspaceCache = cache
+    const listed = await runQuery(deps, config, request('git-refusal'))
+    assert.equal(listed.value.codeWorkspace.partial, true)
+    assert.equal(cache.size, 0, 'an unexplained git failure is never cached as a complete scan')
+    const denied = await resolveWorkspace(deps, 'git-refusal', '../b', 'auto')
+    assert.equal(denied.failure.error.unverified, true)
+    assert.equal(deps.rootNegCache.has(hub + '\0../b'), false)
+  })
+}
+
+test('git answering "not a git repository" is definitive and cacheable', async () => {
+  const cache = new Map()
+  const deps = depsAt({ run: async (argv, opts) => {
+    if (opts.cwd === b && argv[1] === 'rev-parse') {
+      return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false, cancelled: false, stdoutLossy: false }
+    }
+    return normal.run(argv, opts)
+  } })
+  deps.codeWorkspaceCache = cache
+  const listed = await runQuery(deps, config, request('not-repo'))
+  assert.equal(listed.value.codeWorkspace.partial, undefined)
+  assert.equal(cache.size, 1)
+  const denied = await resolveWorkspace(deps, 'not-repo', '../b', 'auto')
+  assert.equal(denied.failure.error.unverified, undefined)
+})

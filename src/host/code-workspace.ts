@@ -478,8 +478,12 @@ export async function scanCodeWorkspace(
     for (const root of cached.roots) {
       const real = await fs.realpath(root.root).catch((error: unknown) => isMissingPathError(error) ? false as const : null)
       signal?.throwIfAborted()
-      if (real === null) partial = true
-      if (typeof real === 'string' && samePath(real, root.root)) alive.push(root)
+      // A temporary failure keeps the root listed (the gate still refuses it);
+      // only a path that now resolves somewhere else is gone.
+      if (real === null) {
+        partial = true
+        alive.push(root)
+      } else if (typeof real === 'string' && samePath(real, root.root)) alive.push(root)
     }
     // Keep the original `at`: healing must not extend the entry's life, or
     // repeated shrink events would keep pushing the rescan out.

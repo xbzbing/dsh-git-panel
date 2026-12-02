@@ -527,7 +527,7 @@ test('an unanswered cached-root revalidation does not erase the cached certifica
   } }
   const partial = await scanCodeWorkspace(guarded, toplevel, hub, file, cache)
   assert.equal(partial.partial, true)
-  assert.deepEqual(partial.roots.map((root) => root.path), ['../service-a'])
+  assert.deepEqual(partial.roots.map((root) => root.path), ['../service-a', '../service-b'], 'a temporary denial keeps the certified root listed')
   assert.equal([...cache.values()][0], entry, 'partial revalidation must not shrink the shared cache')
   const recovered = await scanCodeWorkspace(fs, async () => assert.fail('a cache hit must not spawn git'), hub, file, cache)
   assert.deepEqual(recovered.roots.map((root) => root.path), ['../service-a', '../service-b'])
