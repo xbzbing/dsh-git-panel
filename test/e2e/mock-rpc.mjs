@@ -54,6 +54,9 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
     // `repo-list` reply offers. The repository tag of a snapshot request is
     // recorded by the runner that needs it, not here.
     repos: [],
+    // Every snapshot's repository tag, so a runner can prove the panel moved to
+    // another checkout (a worktree start lands on the one it created).
+    snapshotRepos: [],
   }
   fixture.stashes = fixture.defaultStashes
   // Valid 64×64 PNG, served as both image-diff sides and the file preview.
@@ -103,6 +106,7 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
         const request = payload && payload.args && payload.args.request
         if (endpoint === 'dbGitPanel/snapshot') {
           fixture.snapshotCalls++
+          fixture.snapshotRepos.push(request?.repo ?? '')
           fixture.lastSnapshotFullChanges = request != null && request.fullChanges === true
           if (fixture.holdSnapshot) await park('releaseSnapshot')
           fixture.snapshotReplies++
@@ -288,7 +292,13 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
           // A landed checkout moves HEAD: the panel must show the branch it read
           // back from the returned snapshot.
           if (act.kind === 'branch-checkout') fixture.snapshot = { ...fixture.snapshot, branch: act.name }
-          return { ok: true, value: { ok: true, snapshot: snapshotValue() } }
+          // A worktree start reports the checkout it created, so the panel can
+          // select it instead of leaving the user on the old repository.
+          // Only a start that asked for a worktree created a checkout: the reply
+          // must follow the request, not the fixture alone.
+          const created = act.kind === 'flow-start' && act.worktree === true && fixture.createdCheckout !== undefined
+            ? { createdCheckout: fixture.createdCheckout } : {}
+          return { ok: true, value: { ok: true, snapshot: snapshotValue(), ...created } }
         }
         if (endpoint === 'dbGitPanel/suggest') {
           fixture.suggestCalls++

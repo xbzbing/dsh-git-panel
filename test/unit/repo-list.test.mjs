@@ -70,6 +70,32 @@ test('a workspace-file root is external, groups with foreign repositories, and k
   assert.deepEqual(groups[1].items.map((r) => r.path), ['inner', '../service-a', '../service-b'])
 })
 
+test('a family row groups with the repository it belongs to, not with this checkout', () => {
+  // A nested repository can hold flow worktrees, and an external root can too.
+  // Both arrive as `nested` rows with an anchor; grouping them by wire kind
+  // would put them under "this checkout's worktrees" while their repository sits
+  // under "other repositories" (ADR-0035).
+  const rows = repoChoices([
+    { path: '', name: 'hub', kind: 'workspace', root: '/hub' },
+    { path: 'lib-a', name: 'lib-a', kind: 'nested', root: '/hub/lib-a', role: 'repo' },
+    { path: 'lib-a/.agents/worktrees/feature/x', name: 'feature/x', kind: 'nested', root: '/hub/lib-a/.agents/worktrees/feature/x', role: 'linked', branch: 'feature/x', anchorPath: 'lib-a' },
+    { path: '../proj', name: 'proj', kind: 'external', root: '/proj', role: 'repo' },
+    { path: '../proj/.agents/worktrees/feature/y', name: 'feature/y', kind: 'nested', root: '/proj/.agents/worktrees/feature/y', role: 'linked', branch: 'feature/y', anchorPath: '../proj' },
+  ])
+  assert.deepEqual(rows.map((r) => r.kind), ['workspace', 'repo', 'repo', 'external', 'external'])
+  const groups = repoGroups(rows)
+  assert.deepEqual(groups.map((g) => g.key), ['own', 'foreign'])
+  assert.deepEqual(groups[1].items.map((r) => r.path),
+    ['lib-a', 'lib-a/.agents/worktrees/feature/x', '../proj', '../proj/.agents/worktrees/feature/y'],
+    'each family stays next to its repository')
+  // A row whose anchor is this checkout is still its own worktree.
+  const own = repoChoices([
+    { path: '', name: 'repo', kind: 'workspace', root: '/r', role: 'main' },
+    { path: '.agents/worktrees/feat/z', name: 'z', kind: 'nested', root: '/r/.agents/worktrees/feat/z', role: 'linked', anchorPath: '' },
+  ])
+  assert.deepEqual(own.map((r) => r.kind), ['workspace', 'worktree'])
+})
+
 test('labels drop the path when it is the basename and keep it otherwise', () => {
   assert.equal(repoLabel(entry('site', 'site', 'nested')), 'site')
   assert.equal(repoLabel(entry('apps/web', 'web', 'nested')), 'web (apps/web)')

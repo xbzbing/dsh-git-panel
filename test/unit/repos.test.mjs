@@ -469,22 +469,31 @@ test('a worktree path holding a newline is one row, not a phantom of its prefix'
   }
 })
 
-test('a shallow worktree does not use up the scan slot a deeper repository needs', async () => {
+test('checkouts do not use up the repository ceiling the scan needs', async () => {
   const repo = join(tmp, 'quota-repo')
   mkdirSync(repo)
   await runGit(repo, ['init', '-q', '-b', 'main'])
   await runGit(repo, ['config', 'user.email', 't@t.co'])
   await runGit(repo, ['config', 'user.name', 'Tester'])
   await runGit(repo, ['commit', '--allow-empty', '-qm', 'init'])
-  // BFS meets the worktree (depth 1) before the foreign repository (depth 2).
-  await runGit(repo, ['worktree', 'add', '-q', '-b', 'wt', join(repo, 'a-wt')])
+  // BFS meets the checkouts (depth 1) before the foreign repository (depth 2).
+  for (const name of ['a-wt', 'b-wt', 'c-wt']) {
+    await runGit(repo, ['worktree', 'add', '-q', '-b', name, join(repo, name)])
+  }
   mkdirSync(join(repo, 'z', 'lib', '.git'), { recursive: true })
+  // Two repositories are the ceiling: the cwd's own and one scanned one. The
+  // three checkouts are rows of the first, not repositories, so they cannot
+  // spend the second's slot — that is what `repoLimit` used to do.
   const listed = await listSessionRepos(depsAt(repo), SID, true, 2)
   assert.equal(listed.ok, true)
-  assert.deepEqual(listed.value.repos.map((r) => [r.path, r.role]), [['', 'main'], ['a-wt', 'linked'], ['z/lib', 'repo']],
-    'one worktree row plus one scanned repository fill a ceiling of two')
+  assert.deepEqual(listed.value.repos.map((r) => [r.path, r.role]), [
+    ['', 'main'], ['a-wt', 'linked'], ['b-wt', 'linked'], ['c-wt', 'linked'], ['z/lib', 'repo'],
+  ], 'the scanned repository is still found beside three checkouts')
+  // The ceiling itself still holds: on one, the cwd's own repository is all
+  // that fits, and every checkout of it is still listed.
   const tight = await listSessionRepos(depsAt(repo), SID, true, 1)
-  assert.deepEqual(tight.value.repos.map((r) => r.path), ['', 'a-wt'], 'the worktree rows alone may fill the ceiling')
+  assert.deepEqual(tight.value.repos.map((r) => r.path), ['', 'a-wt', 'b-wt', 'c-wt'],
+    'a checkout is not a repository and is not counted against the ceiling')
 })
 
 
@@ -510,15 +519,25 @@ test('the workspace file adds external rows the scan cannot reach', async () => 
   const listed = await listSessionRepos(depsAt(hub), SID, true, undefined, 'auto')
   assert.equal(listed.ok, true)
   const rows = listed.value.repos.map((r) => [r.path, r.kind])
+  // An external root is an anchor like any other: its own worktree family is
+  // listed under it, so a flow worktree created in that repository is a row the
+  // user can pick (ADR-0035). Both rows come from the same `git worktree list`
+  // — one inside the pool, one created beside the checkout by hand.
   assert.deepEqual(rows, [
     ['inner', 'nested'],
     ['../outer', 'external'],
     ['../wt-repo', 'external'],
+    ['../wt-outside', 'nested'],
+    ['../wt-repo/.agents/worktrees/feat-a', 'nested'],
   ])
   const api = listed.value.repos.find((r) => r.path === '../outer')
   assert.equal(api.label, 'api', 'folders[].name becomes the row label')
   assert.equal(api.role, 'repo')
   assert.equal(api.name, 'outer')
+  const family = listed.value.repos.find((r) => r.path === '../wt-outside')
+  assert.equal(family?.anchorPath, '../wt-repo', 'the row names the repository it belongs to')
+  assert.equal(family?.role, 'linked')
+  assert.equal(family?.disabled, undefined, 'a checkout the anchor owns is selectable')
 })
 
 test('repo-list reports how the workspace file was recognised', async () => {
@@ -936,6 +955,9 @@ test('the certified ceiling keeps the list honest', async () => {
 
   // The door is the authority: every row claiming selectable is admitted by it,
   // and every row marked unchoosable is refused.
+  // The first selector builds the door's own set: the list reads each repository
+  // family itself, so the door is warmed here rather than by the list.
+  assert.equal((await resolveWorkspace(deps, SID, '../w0')).ok, true, 'warm the door')
   const cached = deps.worktreeCache.values().next().value
   assert.equal(cached.checkouts.length, 64, 'the certified set is capped, not the rows')
   for (const row of [...selectable.slice(0, 3), ...selectable.slice(-2)]) {

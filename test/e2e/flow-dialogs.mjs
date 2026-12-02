@@ -67,20 +67,24 @@ async function flush(page) {
 }
 
 /** Mount the panel on the Overview tab with a flow-shaped mock connection. */
-async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1.2.3'], branches = LOCAL) {
+async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1.2.3'], branches = LOCAL, extra = {}) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 760 } })
   page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
   page.on('pageerror', (error) => consoleErrors.push('PAGEERROR ' + error.message))
   await page.goto(harness)
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
-  await page.evaluate(({ snapshot, local, remoteBranches, tags }) => {
+  await page.evaluate(({ snapshot, local, remoteBranches, tags, extra }) => {
     const panel = document.getElementById('panel')
     panel.style.width = '900px'
     panel.style.height = '740px'
     const { fixture, connection } = window.createGitPanelMock(snapshot)
     fixture.fingerprints = true
     fixture.repoListQueries = 0
+    // A runner that needs the switcher (or a worktree start's landing row) sets
+    // these before the first paint.
+    if (extra.repos !== undefined) fixture.repos = extra.repos
+    if (extra.createdCheckout !== undefined) fixture.createdCheckout = extra.createdCheckout
     window.__gpFixture = fixture
     const call = connection.rpc.call
     connection.rpc.call = async (channel, endpoint, payload) => {
@@ -143,6 +147,7 @@ async function openPanel(snapshot, remoteRefs = REMOTE_BRANCHES, tagNames = ['v1
       : branch),
     remoteBranches: remoteRefs,
     tags: tagNames,
+    extra,
   })
   await page.locator('[role="tab"]').first().waitFor()
   await page.waitForFunction(() => window.__gpFixture.snapshotReplies > 0)
@@ -624,16 +629,30 @@ await page.close()
 // ── 4. the worktree choice only exists on a host that declares it ──────────
 
 const worktreeSnap = { ...SNAP, capabilities: { ...SNAP.capabilities, flowWorktree: true } }
-const worktreePage = await openPanel(worktreeSnap)
+// A session whose list carries a worktree family: the anchor row names the
+// repository the start runs in, and the row the start creates is what the panel
+// may land on (ADR-0035). `primaryRoot` is the anchor's primary checkout, which
+// is where the pool sits whatever row is selected.
+const CREATED = 'demo/.agents/worktrees/feature/login3'
+const worktreePage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], LOCAL, {
+  repos: [
+    { path: '', root: 'flow-fixture', name: 'demo', kind: 'workspace', role: 'main', branch: 'feature/login', primaryRoot: 'flow-fixture' },
+    { path: CREATED, root: '/mock/demo/.agents/worktrees/feature/login3', name: 'feature/login3', kind: 'nested', role: 'linked', branch: 'feature/login3', anchorPath: '', primaryRoot: '/mock/demo' },
+  ],
+  createdCheckout: { selector: CREATED, root: '/mock/demo/.agents/worktrees/feature/login3', branch: 'feature/login3' },
+})
 await pickEntry(worktreePage, '开始 Feature')
 const startChecks = worktreePage.locator('.gp-modal--flow .gp-modal__check')
 assert.equal(await startChecks.count(), 2, 'a host that declares flowWorktree offers the worktree choice')
 assert.equal((await startChecks.nth(1).textContent()).trim(), '在 worktree 中创建')
+assert.equal((await worktreePage.locator('.gp-modal--flow .gp-flow__repo').textContent()).trim(), '将在仓库 demo 中创建。',
+  'the form names the repository the start runs in')
 const worktreeHint = worktreePage.locator('.gp-modal--flow .gp-modal__hint')
 assert.equal(await worktreeHint.count(), 0, 'the directory hint appears only with the choice on')
 await startChecks.nth(1).locator('input').check()
 await flush(worktreePage)
-assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/…/, 'the hint names the directory before a name is typed')
+assert.match(await worktreeHint.textContent(), /^分支与检出会建在 \.agents\/worktrees\/feature\/…/,
+  'the hint names the directory of the repository the start runs in')
 await worktreePage.locator('.gp-modal--flow .gp-flow__field input').fill('login3')
 await flush(worktreePage)
 assert.match(await worktreeHint.textContent(), /\.agents\/worktrees\/feature\/login3/, 'the hint follows the branch name')
@@ -648,6 +667,11 @@ await worktreePage.waitForFunction((before) => window.__gpFixture.repoListQuerie
 assert.ok(
   await worktreePage.evaluate(() => window.__gpFixture.repoListQueries) > repoListsBefore,
   'a worktree start re-reads the repository list so the new checkout can be picked',
+)
+await worktreePage.waitForFunction((selector) => window.__gpFixture.snapshotRepos.includes(selector), CREATED)
+assert.ok(
+  await worktreePage.evaluate((selector) => window.__gpFixture.snapshotRepos.includes(selector), CREATED),
+  'the panel lands on the checkout the start created instead of leaving the user on the old repository',
 )
 await worktreePage.close()
 

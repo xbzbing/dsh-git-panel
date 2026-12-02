@@ -189,6 +189,9 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
     const raw = sessionStorage.getItem(key)
     const records = raw === null ? {} : (JSON.parse(raw).sessions ?? {})
     const tagsOf = (sid) => seen.filter((s) => s.startsWith(sid + ':')).map((s) => s.slice(sid.length + 1))
+    // Notices the files-only view raises: a session whose cwd is in no
+    // repository has no Git panes, so this is where a missing step is explained.
+    const notices = [...document.querySelectorAll('.gp-panel .gp-notice__text')].map((node) => node.textContent.trim())
     return {
       tags: tagsOf('sess-1'),
       tagsOf: Object.fromEntries(['sess-1', 'sess-2'].map((sid) => [sid, tagsOf(sid)])),
@@ -196,6 +199,7 @@ async function load({ seed, refuse = null, refuseRoot = null, lists = {}, steps 
       record: records['sess-1'] ?? null,
       records,
       filesTags,
+      notices,
     }
   }, { snap: SNAP, refuse, refuseRoot, lists, defaults, steps, key: KEY })
 }
@@ -341,6 +345,23 @@ try {
     const again = await load({ ...filesOnly, seed: undefined })
     assert.equal(again.error, undefined, again.error)
     assert.equal(again.tags[0], '', 'a reload derives the pick again instead of restoring it')
+  })
+
+  // A deliberate root pick stops the auto-pick (ADR-0038), so the panel stays on
+  // the file browser with Git panes hidden. The rows are still there to pick
+  // from, so the browser has to say so instead of hiding Git Flow without a
+  // word — and name the control that can switch (ADR-0035).
+  await phase('files-only with a repository to pick explains where Git Flow went', async () => {
+    const out = await load({
+      seed: { 'sess-1': { rootPick: true, at: 1 } },
+      refuseRoot: { code: 'not-a-git-repo', cwd: '/mock/workspace' },
+      lists: { 'sess-1': { repos: [NESTED_REPO] } },
+    })
+    assert.equal(out.error, undefined, out.error)
+    assert.equal(out.tags[0], '', 'the deliberate root pick is kept')
+    // This runner binds locale keys verbatim, so the assertion is on the key.
+    assert.equal(out.notices.includes('files.flowNeedsRepo'), true,
+      'the notice explains that Git Flow needs a repository: ' + JSON.stringify(out.notices))
   })
 
   // ── one panel, two sessions ─────────────────────────────────────────────
