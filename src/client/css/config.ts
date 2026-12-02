@@ -38,14 +38,17 @@ export const CSS = `
 .gp-pill--dirty .gp-pill__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill__branch{color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-pill--degraded{color:var(--dsw-alias-label-tertiary);cursor:default;font-weight:500}
-/* Text appearances (issue #165): the capsule's border, fill, full rounding and
- * fixed height go away, but the element stays one button — click, hover tip and
- * the right-click menu are untouched. The padding is what draws the hover chip
- * (a 24px box around the 16px line), so hovering never changes the layout. */
-.gp-pill--text{height:auto;padding:4px 8px;border:0;border-radius:8px;background:none}
-/* Only the interactive marker hovers; the degraded failure label is a span and
-   must not look clickable even when it borrows the text appearance. */
-button.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}
+/* Text appearances (issue #165): the capsule's border, fill and full rounding go
+ * away, but the element stays one button — click, hover tip and the right-click
+ * menu are untouched. The box keeps the composer chips' geometry (28px tall,
+ * 8px side padding, --dsw-radius-sm) so the hover background is the same size
+ * as the platform's own triggers beside it, and the padding is what draws it,
+ * so hovering never changes the layout. */
+.gp-pill--text{height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:none}
+/* Hover is for pointers only, like the platform chips: a touch tap must not
+   leave a hover background behind. The degraded failure label is a span, so
+   the selector stays on the button. */
+@media (hover:hover){button.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .gp-pill__ic{display:inline-flex;flex:none;align-items:center}
 .gp-pill__ic svg{display:block}
 .gp-pill--color .gp-pill__ic{color:var(--dsw-alias-state-business-primary,#5ac8fa)}
@@ -63,10 +66,11 @@ button.gp-pill--text:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-pill--compact .gp-pill__dot{display:block}
 .gp-pill--compact .gp-pill__repo,.gp-pill--compact .gp-pill__git{display:none}
 /* Two classes (0,2,0) beat the single-class .gp-pill--compact rules above
- * (0,1,0), so the text collapse never inherits the 28px square and the radius
- * is reset to the hover chip's 8px. The 24px floor keeps the collapsed marker
- * a legal pointer target (WCAG 2.5.8) instead of the 17px an icon alone gets. */
-.gp-pill--text.gp-pill--compact{width:auto;min-width:0;height:auto;min-height:24px;padding:2px 6px;gap:3px;border-radius:8px}
+ * (0,1,0), so the text collapse never inherits the 28px circle. It keeps the
+ * composer chip's height and rounding, and the same 8px side padding as the
+ * wide text appearance, so the collapsed hover background matches the platform
+ * chips too instead of shrinking to an icon-sized box. */
+.gp-pill--text.gp-pill--compact{width:auto;min-width:0;height:28px;min-height:28px;padding:0 8px;gap:3px;border-radius:var(--dsw-radius-sm,8px)}
 .gp-pill--text.gp-pill--compact .gp-pill__dot{display:block}
 /* Same specificity as the dot rule above (0,3,0), so this one wins purely by
  * coming later — keep the two in this order. */
