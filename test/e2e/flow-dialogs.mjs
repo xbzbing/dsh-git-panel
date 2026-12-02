@@ -642,6 +642,12 @@ const worktreePage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], 
   createdCheckout: { selector: CREATED, root: '/mock/demo/.agents/worktrees/feature/login3', branch: 'feature/login3' },
 })
 await pickEntry(worktreePage, '开始 Feature')
+// The shell's bar names the dialog; the body must not say it again (issue from
+// the 2026-12-02 review: "开始 Feature" appeared twice, once as a heading).
+assert.equal(await worktreePage.locator('.gp-modal--flow .gp-modal__path').textContent(), '开始 Feature',
+  'the bar carries the only title')
+const startBodyText = await worktreePage.locator('.gp-modal--flow .gp-modal__form').textContent()
+assert.equal((startBodyText.match(/开始 Feature/g) ?? []).length, 0, 'the body does not repeat the title: ' + startBodyText)
 const startChecks = worktreePage.locator('.gp-modal--flow .gp-modal__check')
 assert.equal(await startChecks.count(), 2, 'a host that declares flowWorktree offers the worktree choice')
 assert.equal((await startChecks.nth(1).textContent()).trim(), '在 worktree 中创建')

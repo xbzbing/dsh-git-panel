@@ -102,7 +102,6 @@ export const CSS = `
 .gp-flow-about__actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .gp-flow-about__source{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px;text-decoration:none}
 .gp-flow-about__source:hover,.gp-flow-about__source:focus-visible{color:var(--dsw-alias-label-primary);text-decoration:underline}
-.gp-flow__heading{font-size:16px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary)}
 .gp-flow__repo{font-size:12px;line-height:1.7;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 /* The repository and the base branch the start runs in, as inline code: the
  * two identifiers in one sentence, each set off on its own (Markdown inline

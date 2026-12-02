@@ -161,7 +161,8 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
     t,
     body: [
-      h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.start.heading', { kind: KIND_SLUG[flow] })),
+      // The shell's title already says which flow this is (`Start Feature`), so
+      // the body starts with the repository and the base instead of repeating it.
       // The repository and the base the new branch is cut from, each as its own
       // inline `code` chip: a linked worktree session's own directory name is
       // not the repository, and the current checkout is not the base.
@@ -428,7 +429,8 @@ function FlowFinishModal({ flow, branch, targets, hasUpstream, remote, upstreamR
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
     t,
     body: [
-      h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.finish.heading', { branch })),
+      // The title names the flow and the preview's first node names the branch,
+      // so a heading here would only repeat one of them.
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName: remote.name, remoteBranches: remote.branches, t }),
       h('div', { key: 'modes', className: 'gp-flow__modes', role: 'radiogroup', 'aria-label': t('flow.finish.strategy') }, strategies.map((value) =>
         h('label', { key: value, className: 'gp-flow__mode' }, [
