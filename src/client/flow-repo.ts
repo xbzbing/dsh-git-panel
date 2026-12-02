@@ -47,8 +47,8 @@ function anchorOf(repos: readonly GitRepoEntry[], row: GitRepoEntry): GitRepoEnt
 
 /**
  * The flow start's repository context for one selected row, or null when the
- * list does not carry it (a list still in flight, or an older host whose rows
- * have neither `anchorPath` nor `primaryRoot` — those keep the plain wording).
+ * list does not carry it or cannot prove the primary (no `primaryRoot` and no
+ * positively identified main workspace checkout). Those keep the plain wording.
  */
 export function flowRepoContext(
   repos: readonly GitRepoEntry[],
@@ -57,17 +57,11 @@ export function flowRepoContext(
   const row = repos.find((entry) => entry.path === selector)
   if (row === undefined) return null
   const anchor = anchorOf(repos, row) ?? row
-  // A linked anchor's own name is its checkout directory; the repository is the
-  // primary. A main anchor is already named after its repository, and keeping
-  // those rows' name avoids renaming a repository after a directory the list
-  // reported differently.
-  // A linked checkout's directory is its branch flattened, not a repository
-  // name, and without the primary there is no way to tell one from the other for
-  // an anchor this list cannot vouch for. Naming it anyway is how the dialog
-  // promised "multirepo-worktree" as a repository (see the header). The cwd's own
-  // row is the exception: it is the session's repository by construction, and its
-  // name is that repository's directory whichever checkout it sits on.
-  const provable = anchor.primaryRoot !== undefined || (anchor.kind === 'workspace' && anchor.role !== 'linked')
+  // A linked anchor is named after its checkout directory, not its repository.
+  // The cwd can also be linked: an absent role (disabled detection, a failed
+  // probe, or an older host) proves nothing. Only a primary path or a positively
+  // identified main workspace checkout lets us name the repository.
+  const provable = anchor.primaryRoot !== undefined || (anchor.kind === 'workspace' && anchor.role === 'main')
   if (!provable) return null
   const primaryName = anchor.primaryRoot !== undefined && anchor.primaryRoot !== anchor.root
     ? baseName(anchor.primaryRoot)
@@ -81,11 +75,8 @@ export function flowRepoContext(
   if (anchor.primaryRoot !== undefined) {
     return { name, poolBase: anchor.primaryRoot === anchor.root ? anchor.path : anchor.primaryRoot }
   }
-  // No probe answered (an older host, or a family read that failed). Only the
-  // cwd's own row is then provably its repository's primary: every other anchor
-  // might itself be a linked checkout, and printing its selector as the pool
-  // prefix is how the dialog points at `<worktree>/.agents/worktrees/…` while
-  // the host writes to the real primary.
-  if (anchor.kind === 'workspace' && anchor.role !== 'linked') return { name, poolBase: anchor.path }
-  return { name, poolBase: null }
+  // Without a primary path, only an explicitly main workspace row proves that
+  // its selector addresses the pool; an unknown role must not promise a pool
+  // under a linked checkout while the host writes under the real primary.
+  return { name, poolBase: anchor.path }
 }

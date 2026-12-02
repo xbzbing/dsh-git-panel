@@ -393,7 +393,7 @@ test('a flow start names the repository its pool belongs to, and spells the path
   assert.deepEqual(
     flowRepoContext([{ path: '', root: '/w/repo', name: 'repo', kind: 'workspace', role: 'main' }], ''),
     { name: 'repo', poolBase: '' },
-    'the cwd row is provably its own repository, so the empty selector still addresses the pool',
+    'the explicit main role proves the cwd addresses the pool with an empty selector',
   )
   assert.equal(flowRepoContext([older[2]], ''), null,
     'a session inside a linked worktree without the primary names no repository')
@@ -415,4 +415,31 @@ test('a session inside a linked worktree names the repository, not its own direc
   // repository (the review reproduced exactly that in a mixed-version install).
   const older = [{ ...linked[0], primaryRoot: undefined }]
   assert.equal(flowRepoContext(older, ''), null)
+})
+
+test('an unknown workspace checkout role cannot prove the repository or pool', () => {
+  // Disabled checkout detection, a failed family probe, and an older host can
+  // all leave the cwd row without a role or primary: it may be a linked checkout.
+  const workspace = {
+    path: '', root: '/w/repo/.agents/worktrees/feature/x', name: 'x', kind: 'workspace',
+  }
+  assert.equal(flowRepoContext([workspace], ''), null, 'the cwd alone does not prove a main checkout')
+  const child = {
+    path: '../y', root: '/w/repo/.agents/worktrees/feature/y', name: 'feature/y',
+    kind: 'nested', role: 'linked', anchorPath: '',
+  }
+  assert.equal(flowRepoContext([workspace, child], child.path), null,
+    'an anchored child cannot inherit a repository name from an unprobed workspace')
+  assert.deepEqual(flowRepoContext([{ ...workspace, primaryRoot: '/w/repo' }], ''),
+    { name: 'repo', poolBase: '/w/repo' }, 'a known primary supplies both answers without a role')
+})
+
+test('a missing anchor needs the selected checkout primary before naming a repository', () => {
+  const child = {
+    path: 'missing/.agents/worktrees/feature/x', root: '/w/repo/.agents/worktrees/feature/x',
+    name: 'feature/x', kind: 'nested', role: 'linked', anchorPath: 'missing',
+  }
+  assert.equal(flowRepoContext([child], child.path), null, 'a missing anchor supplies no proof')
+  assert.deepEqual(flowRepoContext([{ ...child, primaryRoot: '/w/repo' }], child.path),
+    { name: 'repo', poolBase: '/w/repo' }, 'the primary remains usable when its anchor row is missing')
 })

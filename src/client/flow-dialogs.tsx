@@ -172,7 +172,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
   const worktreeDir = worktreeSupported && worktree && typeof worktreeBase === 'string'
     ? flowWorktreePath(shownBranch, worktreeBase)
     : null
-  const worktreeUnknown = worktreeSupported && worktree && worktreeDir === null && branch !== null
+  const worktreeUnknown = worktreeSupported && worktree && worktreeDir === null
   const pushRefs = remoteName !== null && push ? [`${remoteName}/${shownBranch}`] : null
   const preview = startFlowPreview({ flow, branch: shownBranch, base, hasDevelop, pushRefs })
   const errorText = taken

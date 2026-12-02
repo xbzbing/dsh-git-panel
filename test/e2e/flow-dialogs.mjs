@@ -786,12 +786,26 @@ const oldHostPage = await openPanel(worktreeSnap, REMOTE_BRANCHES, ['v1.2.3'], L
 await pickEntry(oldHostPage, '开始 Feature')
 assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-flow__repo').count(), 0,
   'without a provable repository the form omits the line instead of naming the checkout directory')
-await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').fill('x')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').inputValue(), '')
 await oldHostPage.locator('.gp-modal--flow .gp-modal__check input').nth(1).check()
 await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').count(), 1,
+  'checking worktree explains the fallback rule before a branch name is entered')
 assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').textContent(),
   '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
   'and the hint falls back to the rule, not to a path it cannot prove')
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__footer .gp-btn--primary').isDisabled(), true,
+  'the fallback hint does not make an empty name submittable')
+assert.deepEqual(await actions(oldHostPage), [], 'showing the fallback hint sends no action')
+await oldHostPage.locator('.gp-modal--flow .gp-flow__field input').fill('x')
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').textContent(),
+  '分支与检出会建在该仓库主检出的 .agents/worktrees 下，确切目录由宿主决定。',
+  'entering a branch keeps the same fallback rule')
+await oldHostPage.locator('.gp-modal--flow .gp-modal__check input').nth(1).uncheck()
+await flush(oldHostPage)
+assert.equal(await oldHostPage.locator('.gp-modal--flow .gp-modal__hint').count(), 0,
+  'unchecking worktree removes the fallback hint')
 await oldHostPage.close()
 
 // Without the capability the option is not offered at all: an older host
