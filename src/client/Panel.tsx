@@ -31,6 +31,7 @@ import type { RepoChoice } from './repo-list.js'
 import type { GitKey } from './locales.js'
 import { opErrorText, renderConfirmModal } from './ops-modals.js'
 import { workspaceHintMessage } from './workspace-hint.js'
+import { flowRepoContext } from './flow-repo.js'
 import { discardUnsavedEdit, hasUnsavedEdit } from './edit-store.js'
 import { NoticeBar } from './notice.js'
 import { VersionBar } from './version-bar.js'
@@ -440,16 +441,28 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // that already switched repositories would both paint the old tree and
     // bump the generation, discarding the refresh the switch had started.
     const startedRepo = repo
+    const worktreeStart = action.kind === 'flow-start' && action.worktree === true
     const result = await repoRemote.run({ sessionId, action })
+    // A worktree start adds a checkout and the host already dropped its
+    // certification cache: the list is what stands between that checkout and the
+    // switcher. Re-read it whether or not the reply reported success — a
+    // `flow-partial` (the checkout exists, the publish did not land) would
+    // otherwise leave a row nobody can see, and the retry would hit the branch
+    // that is already there. It starts before the selection changes on purpose:
+    // the read being in flight is what makes the repair keep the pick instead of
+    // judging it against rows that predate the checkout (ADR-0038).
+    if (worktreeStart) refetchRepos()
     if (result.ok) {
-      // A flow start that created a linked worktree added a checkout to the
-      // repository, and the host already dropped its certification cache: the
-      // list is what stands between that row and the switcher. Re-read it now
-      // instead of waiting for a directory change that may never come.
-      if (action.kind === 'flow-start' && action.worktree === true) refetchRepos()
+      // Land the panel on the checkout the request created — that is the
+      // workspace the user asked for (ADR-0035).
+      const created = worktreeStart ? result.createdCheckout : undefined
+      const switchedTo = created?.selector
+      if (switchedTo !== undefined) switchRepo(switchedTo, { persist: true, intent: true })
       const controller = controllerFor(sessionId)
       if (controller.getRepo() !== startedRepo) {
-        void controller.refresh()
+        // The switch above (or a manual one) already owns the refresh: `setRepo`
+        // starts it, so asking again here would only add a round-trip.
+        if (switchedTo === undefined) void controller.refresh()
         return { ok: true }
       }
       // The run already returned a fresh snapshot; feed it to the controller
@@ -900,6 +913,14 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     }
     : undefined
 
+  // The repository a Git Flow start runs in: a worktree start lands under the
+  // *anchor's* primary checkout, and in a session that can reach several
+  // repositories the selected row alone does not say which repository that is —
+  // nor, when the row is a linked worktree, where the pool actually sits
+  // (ADR-0035). Both come from the list, so the first start (no pool yet) can
+  // still name the repository.
+  const flowRepo = flowRepoContext(repos, repo)
+
   // The overview hosts the list above the branch tree, so a pick never hides
   // the branches or the commit list.
   const overviewPane = (): JSX.Element | null => {
@@ -923,6 +944,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       tight: stackedTight,
       phone: layout.phone ?? false,
       repositories,
+      ...(flowRepo !== null ? { flowRepo } : {}),
       // Only the checkout the request was raised on may consume it: a
       // repository switch drops the request instead of filtering the new tree by
       // a path from the old one.
@@ -1010,11 +1032,24 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
         : null,
     ])
   })()
+  // A session whose cwd belongs to no repository keeps only the browser, so the
+  // Git panes — and Git Flow with them — have nowhere to land until a
+  // repository is picked. The list is not on screen here (the overview is
+  // hidden), but the browser's own root menu is, so the notice points at the
+  // control that can actually do it (ADR-0035). It shares that control's own
+  // conditions: no root menu means nothing to point at, and a missing git means
+  // picking a repository would not bring Git Flow either.
+  const flowRepoNotice = filesOnly && !gitUnavailable && workspaceNotice === null && repo === '' && rootMenu !== null
+    ? h('div', { key: 'flownotice', className: 'gp-notice' }, [
+      h('span', { key: 'tx', className: 'gp-notice__text' }, t('files.flowNeedsRepo')),
+    ])
+    : null
   // The notices stack above the panes in one wrapper, and the wrapper only
   // exists when something has to be said: an extra element around a
   // `display: contents` pane would change the flex chain the panes rely on.
   const notices = [
     workspaceNotice,
+    flowRepoNotice,
     gitMissingInRepo && !gitNoticeClosed
       ? h(NoticeBar, { key: 'notice', text: t('files.gitNotInstalled'), closeLabel: t('common.close'), onClose: () => setGitNoticeClosed(true) })
       : null,

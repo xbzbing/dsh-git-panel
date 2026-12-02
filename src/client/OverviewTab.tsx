@@ -40,6 +40,7 @@ import { renderBranchCreateModal } from './branch-create.js'
 import { buildBranchOptions, isSelectable, type BranchOption } from './branch-options.js'
 import { finishTargets, flowBases, flowMainlines, nextFlowVersion, startBase, type FlowDialog } from './flow.js'
 import { renderFlowAboutModal, renderFlowFinishModal, renderFlowIntegrateModal, renderFlowStartModal } from './flow-dialogs.js'
+import type { FlowRepoContext } from './flow-repo.js'
 import { usePanelRoot } from './panel-root.js'
 import { renderStatusBar } from './overview-statusbar.js'
 import { RepoBar } from './overview-repobar.js'
@@ -107,6 +108,10 @@ interface OverviewProps {
    * band or drawer, compact drawer or sheet), so a pick never hides the
    * branches or the commit list. */
   readonly repositories?: RepositoriesHost
+  /** The repository the panel's Git Flow runs in, and where its pool sits
+   * (`flow-repo.ts`). Absent when the list does not carry the selected row — the
+   * dialogs then keep their repository-relative wording. */
+  readonly flowRepo?: FlowRepoContext
   /** A file whose history is being shown (the "show Git history" entry): the
    * history is filtered to this exact path until the chip is dismissed. */
   readonly exactPath?: string
@@ -175,7 +180,7 @@ function useNarrow(el: HTMLElement | null, min: number): boolean {
   return narrow
 }
 
-export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, onAction, onResync, compact, stacked, tight = false, phone = false, repositories, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
+export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, onAction, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
   const { signal: querySignal, queryVisible, queryKey } = useGitQuerySignal(sessionId, visible, snapshot.root)
   // Latest snapshot for late replies: a direct status-bar write (pull / push /
   // clean switch) has no dialog, so nothing else would stop its failure from
@@ -1176,6 +1181,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       initialName,
       remoteName,
       worktreeSupported: snapshot.capabilities?.flowWorktree === true,
+      ...(flowRepo !== undefined ? { repoName: flowRepo.name, worktreeBase: flowRepo.poolBase } : {}),
       remoteBranches: flowRemoteNames,
       busy: flowBusy,
       error: opError,

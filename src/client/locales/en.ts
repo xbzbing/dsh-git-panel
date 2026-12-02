@@ -28,6 +28,7 @@ export const en: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'No remote is configured',
   'flow.start.worktree': 'Create in a worktree',
   'flow.start.worktreeHint': 'The branch and its checkout are created at {path}; this checkout keeps its branch.',
+  'flow.start.repo': 'Created in the repository {repo}.',
   'flow.finish.title': 'Finish {kind}',
   'flow.finish.heading': 'Finish {branch}',
   'flow.finish.body': 'Choose how to finish the current {kind}. It is integrated into {target}.',
@@ -447,6 +448,7 @@ export const en: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'The host never answered the full-screen request; the preview stays in the panel.',
   'files.screenFullUnsupported': 'This environment does not support full screen; the preview stays in the panel.',
   'files.gitNotInstalled': 'Git is not installed; the Git panel is unavailable. Please install Git and try again.',
+  'files.flowNeedsRepo': 'Pick a repository from the browser\'s root list to use Git Flow, including creating a branch in a worktree.',
   // file properties dialog
   'files.propsTitle': 'File properties',
   'files.propsGroupStats': 'Size & stats',
@@ -598,6 +600,7 @@ export const en: Record<GitKey, string> = {
   'error.upstreamMissing': 'The same-named remote branch no longer exists; refresh and try again',
   'error.flowUpstreamMissing': 'The remote upstream branch no longer exists; uncheck “Delete the remote branch” and finish again, or push the branch back to the remote',
   'error.flowCheckoutConflict': '{reason} is held by another worktree, so it cannot be switched to here',
+  'error.flowWorktreeUnreachable': 'Cannot create it here: the repository\'s primary checkout is outside the repositories this session reaches, so the worktree would never appear in the list. Open the session in that repository and try again.',
   'error.noUpstream': 'The current branch has no upstream to sync with',
   'error.operationInProgress': 'A merge, rebase or cherry-pick is already in progress; finish or abort it first',
   'error.notEditable': 'This file cannot be edited',

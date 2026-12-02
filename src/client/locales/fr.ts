@@ -28,6 +28,7 @@ export const fr: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'Aucun distant configuré',
   'flow.start.worktree': 'Créer dans un worktree',
   'flow.start.worktreeHint': 'La branche et son checkout sont créés dans {path} ; ce checkout garde sa branche.',
+  'flow.start.repo': 'Créé dans le dépôt {repo}.',
   'flow.finish.title': 'Terminer {kind}',
   'flow.finish.heading': 'Terminer {branch}',
   'flow.finish.body': 'Choisissez comment terminer le {kind} en cours. Il sera intégré dans {target}.',
@@ -448,6 +449,7 @@ export const fr: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'L’hôte n’a jamais répondu à la demande de plein écran ; l’aperçu reste dans le panneau.',
   'files.screenFullUnsupported': 'Cet environnement ne prend pas en charge le plein écran ; l’aperçu reste dans le panneau.',
   'files.gitNotInstalled': 'Git n’est pas installé ; le panneau Git est indisponible. Installez Git puis réessayez.',
+  'files.flowNeedsRepo': 'Choisissez un dépôt dans la liste des racines du navigateur pour utiliser Git Flow, y compris créer une branche dans un worktree.',
   // file properties dialog
   'files.propsTitle': 'Propriétés du fichier',
   'files.propsGroupStats': 'Taille et statistiques',
@@ -599,6 +601,7 @@ export const fr: Record<GitKey, string> = {
   'error.upstreamMissing': 'La branche distante du même nom n’existe plus ; actualisez et réessayez',
   'error.flowUpstreamMissing': 'La branche distante de suivi n’existe plus ; décochez « Supprimer la branche distante » et terminez à nouveau, ou repoussez la branche vers le dépôt distant',
   'error.flowCheckoutConflict': '{reason} est occupé par un autre worktree, il ne peut donc pas être basculé ici',
+  'error.flowWorktreeUnreachable': 'Impossible ici : le checkout principal du dépôt est hors des dépôts de cette session, le worktree n\'apparaîtrait jamais dans la liste. Ouvrez la session dans ce dépôt.',
   'error.noUpstream': 'La branche courante n’a pas d’amont avec lequel se synchroniser',
   'error.operationInProgress': 'Une fusion, un rebase ou un cherry-pick est déjà en cours ; terminez-le ou annulez-le d’abord',
   'error.notEditable': 'Ce fichier ne peut pas être modifié',

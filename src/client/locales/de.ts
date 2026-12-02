@@ -28,6 +28,7 @@ export const de: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'Kein Remote konfiguriert',
   'flow.start.worktree': 'In einem Worktree erstellen',
   'flow.start.worktreeHint': 'Branch und Checkout werden unter {path} erstellt; dieses Checkout behält seinen Branch.',
+  'flow.start.repo': 'Wird im Repository {repo} erstellt.',
   'flow.finish.title': '{kind} abschließen',
   'flow.finish.heading': '{branch} abschließen',
   'flow.finish.body': 'Wähle, wie die aktuelle {kind} abgeschlossen wird. Sie wird in {target} integriert.',
@@ -448,6 +449,7 @@ export const de: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'Der Host hat nie auf die Vollbildanfrage geantwortet; die Vorschau bleibt im Panel.',
   'files.screenFullUnsupported': 'Diese Umgebung unterstützt keinen Vollbildmodus; die Vorschau bleibt im Panel.',
   'files.gitNotInstalled': 'Git ist nicht installiert; das Git-Panel ist nicht verfügbar. Bitte installiere Git und versuche es erneut.',
+  'files.flowNeedsRepo': 'Wähle im Dateibrowser über die Wurzelliste ein Repository, um Git Flow zu nutzen — auch zum Erstellen eines Branches im Worktree.',
   // file properties dialog
   'files.propsTitle': 'Dateieigenschaften',
   'files.propsGroupStats': 'Größe & Statistik',
@@ -599,6 +601,7 @@ export const de: Record<GitKey, string> = {
   'error.upstreamMissing': 'Der gleichnamige Remote-Branch existiert nicht mehr; aktualisiere und versuche es erneut',
   'error.flowUpstreamMissing': 'Der Remote-Upstream-Branch existiert nicht mehr; deaktiviere „Remote-Branch löschen“ und schließe erneut ab oder pushe den Branch zurück zum Remote',
   'error.flowCheckoutConflict': '{reason} wird von einem anderen Worktree belegt und kann hier nicht gewechselt werden',
+  'error.flowWorktreeUnreachable': 'Hier nicht möglich: Das Haupt-Checkout des Repositorys liegt außerhalb der Repositorys dieser Sitzung, daher würde das Worktree nie in der Liste erscheinen. Öffne die Sitzung in diesem Repository.',
   'error.noUpstream': 'Der aktuelle Branch hat keinen Upstream zum Synchronisieren',
   'error.operationInProgress': 'Es läuft bereits ein Merge, Rebase oder Cherry-Pick; schließe ihn zuerst ab oder brich ihn ab',
   'error.notEditable': 'Diese Datei kann nicht bearbeitet werden',

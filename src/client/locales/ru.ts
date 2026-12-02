@@ -28,6 +28,7 @@ export const ru: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'Удалённый репозиторий не настроен',
   'flow.start.worktree': 'Создать в worktree',
   'flow.start.worktreeHint': 'Ветка и её рабочее дерево создаются в {path}; это рабочее дерево сохраняет свою ветку.',
+  'flow.start.repo': 'Создаётся в репозитории {repo}.',
   'flow.finish.title': 'Завершить {kind}',
   'flow.finish.heading': 'Завершить {branch}',
   'flow.finish.body': 'Выберите способ завершения текущего {kind}. Он будет интегрирован в {target}.',
@@ -448,6 +449,7 @@ export const ru: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'Хост не ответил на запрос полноэкранного режима; предпросмотр остаётся в панели.',
   'files.screenFullUnsupported': 'Эта среда не поддерживает полноэкранный режим; предпросмотр остаётся в панели.',
   'files.gitNotInstalled': 'Git не установлен; панель Git недоступна. Установите Git и повторите попытку.',
+  'files.flowNeedsRepo': 'Выберите репозиторий в списке корней файлового браузера, чтобы использовать Git Flow, включая создание ветки в worktree.',
   // file properties dialog
   'files.propsTitle': 'Свойства файла',
   'files.propsGroupStats': 'Размер и статистика',
@@ -599,6 +601,7 @@ export const ru: Record<GitKey, string> = {
   'error.upstreamMissing': 'Одноимённая ветвь в удалённом репозитории больше не существует; обновите и повторите',
   'error.flowUpstreamMissing': 'Удалённая вышестоящая ветка больше не существует; снимите флажок «Удалить удалённую ветку» и завершите снова или отправьте ветку обратно в удалённый репозиторий',
   'error.flowCheckoutConflict': '{reason} занято другим рабочим деревом, поэтому переключиться на него здесь нельзя',
+  'error.flowWorktreeUnreachable': 'Здесь создать нельзя: основной рабочий каталог репозитория вне репозиториев этой сессии, поэтому worktree не появится в списке. Откройте сессию в этом репозитории.',
   'error.noUpstream': 'У текущей ветки нет upstream для синхронизации',
   'error.operationInProgress': 'Уже выполняется merge, rebase или cherry-pick; сначала завершите или отмените его',
   'error.notEditable': 'Этот файл нельзя редактировать',

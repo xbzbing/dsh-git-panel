@@ -27,6 +27,7 @@ export const zh = {
   'flow.start.pushDisabled': '仓库没有配置远端',
   'flow.start.worktree': '在 worktree 中创建',
   'flow.start.worktreeHint': '分支与检出会建在 {path}，当前检出保持原分支。',
+  'flow.start.repo': '将在仓库 {repo} 中创建。',
   'flow.finish.title': '完成 {kind}',
   'flow.finish.heading': '完成 {branch}',
   'flow.finish.body': '选择如何完成当前 {kind}。此操作会将它集成到 {target} 分支中。',
@@ -466,6 +467,7 @@ export const zh = {
   'files.screenFullNoResponse': '宿主未响应全屏请求，预览仍留在面板内。',
   'files.screenFullUnsupported': '当前环境不支持全屏，预览仍在面板内。',
   'files.gitNotInstalled': '系统未安装 Git，Git 面板不可用，请安装 Git 工具后重试。',
+  'files.flowNeedsRepo': '在文件浏览的「浏览根列表」中选择一个仓库后，即可使用 Git Flow（含在 worktree 中创建分支）。',
   // file properties dialog
   'files.propsTitle': '文件属性',
   'files.propsGroupStats': '大小与统计',
@@ -622,6 +624,7 @@ export const zh = {
   'error.upstreamMissing': '远端同名分支已不存在，请刷新后再试',
   'error.flowUpstreamMissing': '远端上游分支已不存在；请取消勾选「删除远端分支」后再完成，或先把分支推回远端',
   'error.flowCheckoutConflict': '{reason} 已被另一个工作树占用，无法在此切换',
+  'error.flowWorktreeUnreachable': '无法在这里创建：该仓库的主检出不在本会话可访问的仓库里，建出来的 worktree 不会出现在列表中。请把会话开在那个仓库里再试。',
   'error.noUpstream': '当前分支没有上游分支，无法同步',
   'error.operationInProgress': '仓库正处于合并、变基或拣选中，请先完成或中止该操作',
   'error.notEditable': '该文件不支持编辑',

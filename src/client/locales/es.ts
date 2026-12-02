@@ -28,6 +28,7 @@ export const es: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'No hay ningún remoto configurado',
   'flow.start.worktree': 'Crear en un worktree',
   'flow.start.worktreeHint': 'La rama y su checkout se crean en {path}; este checkout conserva su rama.',
+  'flow.start.repo': 'Se crea en el repositorio {repo}.',
   'flow.finish.title': 'Finalizar {kind}',
   'flow.finish.heading': 'Finalizar {branch}',
   'flow.finish.body': 'Elige cómo finalizar el {kind} actual. Se integrará en {target}.',
@@ -448,6 +449,7 @@ export const es: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'El host no respondió a la solicitud de pantalla completa; la vista previa sigue en el panel.',
   'files.screenFullUnsupported': 'Este entorno no admite pantalla completa; la vista previa sigue en el panel.',
   'files.gitNotInstalled': 'Git no está instalado; el panel Git no está disponible. Instale Git e inténtelo de nuevo.',
+  'files.flowNeedsRepo': 'Elige un repositorio en la lista de raíces del navegador para usar Git Flow, incluida la creación de una rama en un worktree.',
   // file properties dialog
   'files.propsTitle': 'Propiedades del archivo',
   'files.propsGroupStats': 'Tamaño y estadísticas',
@@ -599,6 +601,7 @@ export const es: Record<GitKey, string> = {
   'error.upstreamMissing': 'La rama remota con el mismo nombre ya no existe; actualice e inténtelo de nuevo',
   'error.flowUpstreamMissing': 'La rama remota de seguimiento ya no existe; desmarca «Eliminar la rama remota» y vuelve a finalizar, o sube la rama de nuevo al remoto',
   'error.flowCheckoutConflict': '{reason} está ocupado por otro worktree, así que no se puede cambiar a aquí',
+  'error.flowWorktreeUnreachable': 'No se puede crear aquí: el checkout principal del repositorio está fuera de los repositorios de esta sesión, así que el worktree nunca aparecería en la lista. Abre la sesión en ese repositorio.',
   'error.noUpstream': 'La rama actual no tiene un upstream con el que sincronizar',
   'error.operationInProgress': 'Ya hay una fusión, rebase o cherry-pick en curso; termínalo o anúlalo primero',
   'error.notEditable': 'Este archivo no se puede editar',

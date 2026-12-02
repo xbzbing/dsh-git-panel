@@ -96,6 +96,9 @@ export function opErrorText(code: string, message: string | undefined, t: OpT): 
     // the checkout holding it, so the fix (move that checkout, or finish from
     // the other one) is visible without opening the switcher.
     case 'flow-checkout-conflict': return t('error.flowCheckoutConflict', { reason: message ?? '' })
+    // The repository's pool is outside every repository this session reaches:
+    // the fix is to open the session in that repository, not to retry here.
+    case 'flow-worktree-unreachable': return t('error.flowWorktreeUnreachable')
     // `pull-merge` found nothing to merge: no tracking config, or the resolved
     // upstream is not a branch ref. Nothing was changed.
     case 'no-upstream': return t('error.noUpstream')

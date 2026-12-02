@@ -28,6 +28,7 @@ export const pt: Record<GitKey, string> = {
   'flow.start.pushDisabled': 'Nenhum remoto configurado',
   'flow.start.worktree': 'Criar em um worktree',
   'flow.start.worktreeHint': 'O branch e seu checkout são criados em {path}; este checkout mantém seu branch.',
+  'flow.start.repo': 'Criado no repositório {repo}.',
   'flow.finish.title': 'Concluir {kind}',
   'flow.finish.heading': 'Concluir {branch}',
   'flow.finish.body': 'Escolha como concluir o {kind} atual. Ele será integrado em {target}.',
@@ -448,6 +449,7 @@ export const pt: Record<GitKey, string> = {
   'files.screenFullNoResponse': 'O host não respondeu à solicitação de tela cheia; a visualização permanece no painel.',
   'files.screenFullUnsupported': 'Este ambiente não oferece suporte a tela cheia; a visualização permanece no painel.',
   'files.gitNotInstalled': 'O Git não está instalado; o painel Git está indisponível. Instale o Git e tente novamente.',
+  'files.flowNeedsRepo': 'Escolha um repositório na lista de raízes do navegador para usar o Git Flow, inclusive criar um branch em um worktree.',
   // file properties dialog
   'files.propsTitle': 'Propriedades do arquivo',
   'files.propsGroupStats': 'Tamanho e estatísticas',
@@ -599,6 +601,7 @@ export const pt: Record<GitKey, string> = {
   'error.upstreamMissing': 'O branch remoto de mesmo nome não existe mais; atualize e tente novamente',
   'error.flowUpstreamMissing': 'O branch remoto de upstream não existe mais; desmarque “Excluir o branch remoto” e conclua novamente, ou envie o branch de volta ao remoto',
   'error.flowCheckoutConflict': '{reason} está ocupado por outro worktree, então não pode ser alternado para cá',
+  'error.flowWorktreeUnreachable': 'Não é possível criar aqui: o checkout principal do repositório está fora dos repositórios desta sessão, então o worktree nunca apareceria na lista. Abra a sessão nesse repositório.',
   'error.noUpstream': 'A rama atual não tem um upstream com que sincronizar',
   'error.operationInProgress': 'Já existe um merge, rebase ou cherry-pick em curso; termine ou cancele-o primeiro',
   'error.notEditable': 'Este arquivo não pode ser editado',

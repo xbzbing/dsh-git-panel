@@ -82,6 +82,14 @@ export interface FlowStartArgs {
    * offer creating the branch as a worktree (an older host would read the
    * field as absent and switch this checkout instead). */
   readonly worktreeSupported?: boolean
+  /** The repository this start runs in, by display name (the anchor's, not the
+   * selected checkout's). Named in the form and in the worktree hint, so the
+   * destination is not a guess. Absent when the list could not name it. */
+  readonly repoName?: string
+  /** Selector prefix of the repository's primary checkout, used to spell the
+   * worktree path (`''` = the cwd itself, an absolute path = a primary the list
+   * named by path). Null/absent keeps the repository-relative wording. */
+  readonly worktreeBase?: string | null
   /** Existing remote-tracking refs, so a push that creates the branch is marked
    * as new in the legend. */
   readonly remoteBranches?: readonly string[]
@@ -101,7 +109,7 @@ export function renderFlowStartModal(args: FlowStartArgs): JSX.Element | null {
   return h(FlowStartModal, args)
 }
 
-function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
+function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '', remoteName = null, worktreeSupported = false, repoName, worktreeBase, remoteBranches = [], busy = false, error = null, onSubmit, onClose, container, t }: FlowStartArgs): JSX.Element | null {
   const [name, setName] = useState(initialName)
   const [base, setBase] = useState(defaultBase)
   // Publishing the new branch is the expected end of a start, so the option is
@@ -124,7 +132,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
   // The dialog's own placeholder keeps the picture readable while the name is
   // still empty; the host still receives a real branch or nothing.
   const shownBranch = branch ?? `${FLOW_PREFIX[flow]}…`
-  const worktreeDir = worktreeSupported && worktree ? flowWorktreePath(shownBranch) : null
+  const worktreeDir = worktreeSupported && worktree && worktreeBase !== null ? flowWorktreePath(shownBranch, worktreeBase) : null
   const pushRefs = remoteName !== null && push ? [`${remoteName}/${shownBranch}`] : null
   const preview = startFlowPreview({ flow, branch: shownBranch, base, hasDevelop, pushRefs })
   const errorText = taken
@@ -152,6 +160,9 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     t,
     body: [
       h('div', { key: 'heading', className: 'gp-flow__heading' }, t('flow.start.heading', { kind: KIND_SLUG[flow] })),
+      repoName !== undefined && repoName !== ''
+        ? h('div', { key: 'repo', className: 'gp-flow__repo' }, t('flow.start.repo', { repo: repoName }))
+        : null,
       h('div', { key: 'txt', className: 'gp-modal__confirmtext' }, intro),
       h(FlowPreviewDiagram, { key: 'preview', preview, errorText, remoteName, remoteBranches, t }),
       h('div', { key: 'name', className: 'gp-flow__field' }, [
