@@ -60,8 +60,11 @@ try {
     const ReactDOM = window.ReactDOM
     const registered = {}
     const mkCtx = (conn) => {
+      // The sidebar's page type registers only when the host exposes its tab
+      // registry; the body seat is what mounts a Panel with a visibility prop.
+      const sidebarTabs = { register: () => () => {} }
       const ctx = {
-        get: (k) => (k === 'connection' ? conn : undefined),
+        get: (k) => (k === 'connection' ? conn : k === 'sidebarRightTabs' ? sidebarTabs : undefined),
         effect: (cb) => { try { cb() } catch { /* ignore */ } },
         on: () => () => {},
         inject: (_d, cb) => cb(ctx),
@@ -130,6 +133,30 @@ try {
     await settle(200)
     result.colorGlyphOnFiles = colorPill.querySelector('.gp-pill__ic')?.getAttribute('data-glyph')
 
+    // A hidden page must not decide the glyph: the sidebar keeps its pages
+    // mounted while collapsed, and such a page can switch on its own. Mount one
+    // with visible:false, drive it to Changes, and the marker must stay on the
+    // visible panel's Files page; making it visible hands the marker over.
+    const SidebarBody = registered['sidebar.right.pane.tab'].component
+    const hiddenHost = document.createElement('div')
+    document.body.appendChild(hiddenHost)
+    const hiddenRoot = ReactDOM.createRoot(hiddenHost)
+    const renderHidden = (visible) => hiddenRoot.render(SidebarBody({
+      sessionId: 's-color',
+      useTabInfo: () => ({ tab: { visible } }),
+    }))
+    renderHidden(false)
+    await settle()
+    const hiddenTabs = [...hiddenHost.querySelectorAll('[role="tab"]')]
+    result.hiddenPanelHasTabs = hiddenTabs.length > 0
+    const hiddenChanges = hiddenTabs.find((b) => (b.textContent ?? '').includes('tab.changes'))
+    hiddenChanges?.click()
+    await settle(200)
+    result.glyphWhileHidden = colorPill.querySelector('.gp-pill__ic')?.getAttribute('data-glyph')
+    renderHidden(true)
+    await settle(250)
+    result.glyphAfterShown = colorPill.querySelector('.gp-pill__ic')?.getAttribute('data-glyph')
+
     // ── plain: neutral hues, glyph alone when narrow ───────────────────────
     const plain = await mount('plain', 's-plain')
     const plainPill = plain.host.querySelector('.gp-pill')
@@ -192,6 +219,9 @@ try {
   assert.equal(out.panelHasFilesTab, true, 'the panel renders a Files tab to switch to')
   assert.equal(out.colorGlyphOnOverview, 'branch', 'the overview page keeps the branch glyph')
   assert.equal(out.colorGlyphOnFiles, 'repo', 'the file browser switches the glyph to the repository')
+  assert.equal(out.hiddenPanelHasTabs, true, 'the hidden sidebar panel still renders its tabs')
+  assert.equal(out.glyphWhileHidden, 'repo', 'a hidden page does not publish its tab')
+  assert.equal(out.glyphAfterShown, 'branch', 'becoming visible hands the marker to the page it shows')
   assert.equal(out.plainChrome, true, 'plain mode is a text appearance')
   assert.equal(out.plainGlyph, 'branch', 'plain mode keeps the leading glyph')
   assert.equal(out.plainRepoColor, 'rgb(97, 102, 107)', 'plain mode paints the repo neutral')

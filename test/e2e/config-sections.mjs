@@ -303,6 +303,66 @@ try {
   assert.deepEqual(legacyMarker.writes, [['showInputPill', true]], 'the legacy switch writes the field that host declares')
   assert.equal(legacyMarker.after.checked, true)
 
+  // A migrated profile has no `markerStyle` in the mirror: the host derives off
+  // from the old boolean and never writes the field. The capsule shown is a
+  // fallback, so the form says the old switch still decides — and picking that
+  // same capsule must still write it, or an off profile could never leave off.
+  const migratedMarker = await page.evaluate(async () => {
+    const registered = {}
+    const writes = []
+    const value = { placement: 'all' }
+    const configForms = {
+      describe: () => ({
+        getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, placement: {} } }, value }] }, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        ensure: async () => {},
+      }),
+      get: () => ({
+        getSnapshot: () => ({ status: 'ready', value, revision: 0, writable: true }),
+        subscribe: () => () => {},
+        set: async (field, next) => { writes.push([field, next]); value[field] = next; return true },
+      }),
+    }
+    const services = { connection: window.__gpConn, configForms }
+    const ctx = {
+      get: (k) => services[k],
+      effect: (cb) => { try { cb() } catch { /* ignore */ } },
+      on: () => () => {},
+      inject: (_d, cb) => cb(ctx),
+      slots: {
+        inject: (_n, p) => p(),
+        register: (reg, component) => {
+          const key = reg.key === undefined ? reg.name : `${reg.name}::${reg.key}`
+          registered[key] = component
+          return () => { delete registered[key] }
+        },
+      },
+      locale: { register: () => () => {}, bind: () => (key) => key },
+    }
+    window.__getLoaded().apply(ctx)
+    await new Promise((r) => setTimeout(r, 200))
+    const key = Object.keys(registered).find((k) => k.startsWith('plugins.bundle.config'))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    window.ReactDOM.createRoot(host).render(registered[key]({ t: (k) => k }))
+    await new Promise((r) => setTimeout(r, 500))
+    const title = [...host.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === 'cfg.title')
+    const field = title?.closest('.gp-cfg__field')
+    const seg = [...(field?.querySelectorAll('.gp-seg__btn') ?? [])]
+    const before = {
+      segButtons: seg.length,
+      selected: seg.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
+      hints: [...(field?.querySelectorAll('.gp-cfg__hint') ?? [])].map((p) => p.textContent.trim()),
+    }
+    seg.find((b) => b.textContent === 'cfg.markerPill')?.click()
+    await new Promise((r) => setTimeout(r, 150))
+    return { before, writes: writes.slice() }
+  })
+  assert.equal(migratedMarker.before.segButtons, 4, 'a migrated profile still gets the four-state selector')
+  assert.deepEqual(migratedMarker.before.selected, ['cfg.markerPill'], 'the capsule is the fallback shown before a choice')
+  assert.ok(migratedMarker.before.hints.includes('cfg.markerMigratedHint'), 'the form explains that the old switch still decides')
+  assert.deepEqual(migratedMarker.writes, [['markerStyle', 'pill']], 'picking the displayed capsule still writes it, so an off profile can leave off')
+
   // The session-follow switch (ADR-0041) lives in the repositories section: on
   // by default, its own key and hint, and it writes its own config field.
   const sessionFollowRow = await page.evaluate(() => {
