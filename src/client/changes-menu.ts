@@ -10,6 +10,7 @@
  */
 import type { ChangeDirTargetValue, ChangeTargetValue, StashTargetValue } from './menu-owners.js'
 import type { MenuAction } from './menu-types.js'
+import type { GitChange, GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
 import { copyText } from './menu-actions.js'
 import { menuIcon } from './menu-icons.js'
@@ -20,6 +21,8 @@ import { changeKey, pickDiscardTargets, pickStageTargets, pickUnstageTargets } f
 export interface ChangesMenuCommands {
   /** Open the row's diff (path + side). */
   readonly openDiff: (path: string, staged: boolean) => void
+  /** Official local-review navigation, absent without a proven matching checkout. */
+  readonly openReview?: (path: string) => void
   /** Stage / unstage a path list. */
   readonly stage: (paths: readonly string[], staged: boolean) => void
   /** Open the discard confirm for a path list (working-tree rows only). */
@@ -36,11 +39,27 @@ export interface ChangesMenuFacts {
   readonly busy: boolean
 }
 
+/**
+ * The live row a captured change target names, or undefined once it is gone.
+ *
+ * The captured root must still be the snapshot's root: after the panel moves
+ * to another checkout, the same path would name a file of a different
+ * repository. This is the one lookup for "does the new open entry still have a
+ * row", so the directory rule cannot drift between resolution, the asynchronous
+ * borrow and the click.
+ */
+export function changeRowOf(snapshot: GitSnapshot | null, row: ChangeTargetValue): GitChange | undefined {
+  if (snapshot === null || row.checkoutRoot === null || row.checkoutRoot !== snapshot.root) return undefined
+  return snapshot.changes.find((change) => change.path === row.path && change.staged === row.staged)
+}
+
 /** Change-row entries. `pick` is the checked set (keys `path:s` / `path:w`);
- * an empty / single / outside pick falls back to the row itself. */
+ * an empty / single / outside pick falls back to the row itself. `reviewable`
+ * says the captured row is still a file of the current checkout; the existing
+ * entries never needed the snapshot, so it gates only the new open entry. */
 export function changeMenuActions(
   value: ChangeTargetValue, env: MenuEnv, cmds: ChangesMenuCommands, facts: ChangesMenuFacts,
-  pick: ReadonlySet<string>,
+  pick: ReadonlySet<string>, reviewable: boolean,
 ): MenuAction[] {
   const key = changeKey(value)
   const group = pick.has(key) && pick.size > 1
@@ -63,6 +82,10 @@ export function changeMenuActions(
       failureLabel: env.t('overview.diffFailed'),
       run: () => cmds.openDiff(value.path, value.staged),
     },
+    ...(!reviewable || cmds.openReview === undefined ? [] : [{
+      id: 'open-review', label: env.t('menu.openReview'), icon: menuIcon('changes'),
+      failureLabel: env.t('diff.openReviewViewFailed'), run: () => cmds.openReview?.(value.path),
+    }]),
     {
       id: 'stage',
       label: groupLabel(value.staged ? 'menu.unstagePicked' : 'menu.stagePicked'),

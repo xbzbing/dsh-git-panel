@@ -16,15 +16,15 @@ import type { GitRepoEntry } from './types.js'
 /** The platform's standard `useProjection` slot prop, bound to the slot's Session. */
 export type UseProjection = (key: string, selector?: (value: unknown) => unknown) => unknown
 
-/** Normalize a host path for comparison: forward slashes, no trailing separator. */
+/** Normalize Windows separators only; a POSIX backslash is part of the name. */
 function normalize(path: string): string {
-  const slashed = path.replace(/\\/g, '/')
+  const slashed = windowsPath(path) ? path.replace(/\\/g, '/') : path
   return slashed.length > 1 ? slashed.replace(/\/+$/, '') : slashed
 }
 
 /** Windows paths compare case-insensitively; POSIX paths do not. */
 function windowsPath(path: string): boolean {
-  return /^[A-Za-z]:\//.test(path) || path.startsWith('//')
+  return /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\') || path.startsWith('//')
 }
 
 /** Whether two host paths name the same directory (case rules follow the path shape). */
@@ -88,7 +88,7 @@ export function checkoutForDirectory(
  * know about, and following the enclosing row instead would show the wrong
  * tree. An exact row needs no such read.
  */
-export function atCheckoutRoot(directory: string | null | undefined, row: GitRepoEntry): boolean {
+export function atCheckoutRoot(directory: string | null | undefined, row: Pick<GitRepoEntry, 'root'>): boolean {
   return typeof directory === 'string' && directory !== '' && samePath(normalize(directory), normalize(row.root))
 }
 

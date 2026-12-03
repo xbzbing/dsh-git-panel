@@ -43,6 +43,9 @@ export const FILE_VIEWS: readonly string[] = [
   'reference.file/addToChat',
 ]
 
+/** Only change rows open the official file tab; the file browser keeps its own preview. */
+export const CHANGE_FILE_VIEWS: readonly string[] = ['open-in-app.file/sidebar']
+
 /** Action ids kept from the platform's `directory` menu. */
 export const DIRECTORY_VIEWS: readonly string[] = [
   'open-in-app.directory/reveal',
@@ -57,27 +60,40 @@ export const IMAGE_VIEWS: readonly string[] = [
   'file-actions.image/saveAs',
 ]
 
+/** Per-call knobs for {@link platformActions}. */
+export interface PlatformActionOptions {
+  /** Budget before returning what is ready; defaults to PLATFORM_BUDGET_MS. */
+  readonly budgetMs?: number
+  /** Re-checked after the platform resolves and again before a run; false
+   * drops the group (or skips the click) instead of acting on a moved target. */
+  readonly canRun?: () => boolean
+}
+
 /**
  * Read the platform's actions for one target and project the whitelisted ones.
  * @param menus - the `contextMenus` service.
  * @param target - platform target (`file` / `directory` / `image`).
  * @param allow - view ids to keep.
  * @param signal - the contribution's lifetime; aborted means return nothing.
+ * @param options - budget and the live guard for a target that can move.
  * @returns the kept actions, empty on any failure.
  */
 export async function platformActions(
   menus: ContextMenusService, target: MenuTrigger, allow: readonly string[], signal: AbortSignal,
-  budgetMs: number = PLATFORM_BUDGET_MS,
+  options: PlatformActionOptions = {},
 ): Promise<MenuAction[]> {
-  const occurrence = menus.resolve(target)
+  const budgetMs = options.budgetMs ?? PLATFORM_BUDGET_MS
+  const canRun = options.canRun ?? (() => true)
+  let occurrence: ReturnType<ContextMenusService['resolve']> | undefined
   try {
+    occurrence = menus.resolve(target)
     await settle(occurrence.ready, budgetMs)
-    if (signal.aborted) return []
-    return project(occurrence.source.getSnapshot(), allow, menus, target)
+    if (signal.aborted || !canRun()) return []
+    return project(occurrence.source.getSnapshot(), allow, menus, target, canRun)
   } catch {
     return []
   } finally {
-    occurrence.dispose()
+    occurrence?.dispose()
   }
 }
 
@@ -92,10 +108,12 @@ export async function platformActions(
  * lands on is the current one: an id the platform has since withdrawn reports a
  * failure instead of running something else.
  */
-async function runPlatformAction(menus: ContextMenusService, target: MenuTrigger, id: string): Promise<void> {
+async function runPlatformAction(menus: ContextMenusService, target: MenuTrigger, id: string, canRun: () => boolean): Promise<void> {
+  if (!canRun()) return
   const occurrence = menus.resolve(target)
   try {
     await settle(occurrence.ready, PLATFORM_BUDGET_MS)
+    if (!canRun()) return
     const view = findView(occurrence.source.getSnapshot(), id)
     if (view === undefined) throw new Error('menu action unavailable')
     if (view.disabled === true) return
@@ -127,6 +145,7 @@ function findView(views: readonly MenuActionView[], id: string): MenuActionView 
 
 function project(
   views: readonly MenuActionView[], allow: readonly string[] | null, menus: ContextMenusService, target: MenuTrigger,
+  canRun: () => boolean,
 ): MenuAction[] {
   const actions: MenuAction[] = []
   for (const view of views) {
@@ -134,12 +153,12 @@ function project(
     // whole submenu: the platform grouped those entries itself, and filtering
     // inside one would leave a heading with entries missing.
     if (allow !== null && !allow.includes(view.id)) continue
-    const children = view.children === undefined ? undefined : project(view.children, null, menus, target)
+    const children = view.children === undefined ? undefined : project(view.children, null, menus, target, canRun)
     actions.push({
       ...presentation(view),
       ...(children === undefined ? {} : { children }),
       // A parent with a submenu opens it; only leaves execute.
-      ...(children === undefined ? { run: () => runPlatformAction(menus, target, view.id) } : {}),
+      ...(children === undefined ? { run: () => runPlatformAction(menus, target, view.id, canRun) } : {}),
     })
   }
   return actions

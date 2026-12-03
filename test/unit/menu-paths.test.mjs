@@ -10,11 +10,16 @@ import { absPath, baseName, imageSideLabel, platformPathFor, revisionName } from
 test('absPath joins a POSIX root and a relative path', () => {
   assert.equal(absPath('/work/repo', 'src/a.ts'), '/work/repo/src/a.ts')
   assert.equal(absPath('/work/repo', ''), '/work/repo')
+  assert.equal(absPath('/work/repo\\nested', 'src/a.ts'), '/work/repo\\nested/src/a.ts')
+  assert.equal(absPath('/work/dir\\', '\\file.ts'), '/work/dir\\/\\file.ts', 'literal POSIX backslashes are not trimmed')
 })
 
 test('absPath keeps the root separator style on Windows', () => {
   assert.equal(absPath('C:\\work\\repo', 'src/a.ts'), 'C:\\work\\repo\\src\\a.ts')
   assert.equal(absPath('C:\\work\\repo', 'src/a/b.ts'), 'C:\\work\\repo\\src\\a\\b.ts')
+  assert.equal(absPath('C:/work/repo', 'src/a.ts'), 'C:/work/repo/src/a.ts')
+  assert.equal(absPath('\\\\server\\share\\repo', 'src/a.ts'), '\\\\server\\share\\repo\\src\\a.ts')
+  assert.equal(absPath('//server/share/repo', 'src/a.ts'), '//server/share/repo/src/a.ts')
 })
 
 test('absPath does not double a trailing separator', () => {

@@ -45,6 +45,7 @@ export const BORROWED_CONTRIBUTION_IDS: Readonly<Partial<Record<MenuKind, string
   'gitPanel.directory': 'git-panel.borrow.directory',
   'gitPanel.image': 'git-panel.borrow.image',
   'gitPanel.repos': 'git-panel.borrow.repos',
+  'gitPanel.change': 'git-panel.borrow.change',
 }
 
 /** The `contextMenus` service, when the host has the menu package. */

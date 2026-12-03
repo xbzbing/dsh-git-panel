@@ -8,14 +8,15 @@
  * finished write (the contribution lists the panel's snapshot in `observe`).
  */
 import { MENU_KIND, isTreeTarget, type GitMenuValue, type ImageTargetValue, type MenuKind, type MenuOwner } from './menu-owners.js'
-import { DIRECTORY_VIEWS, FILE_VIEWS, IMAGE_VIEWS, platformActions } from './menu-proxy.js'
+import { CHANGE_FILE_VIEWS, DIRECTORY_VIEWS, FILE_VIEWS, IMAGE_VIEWS, platformActions } from './menu-proxy.js'
 import { directoryMenuActions, fileBorrowedActions, fileMenuActions, type MenuCallbacks, type MenuEnv } from './menu-actions.js'
 import { branchMenuActions, commitMenuActions, type OverviewMenuCommands, type OverviewMenuFacts } from './overview-menu.js'
-import { changeMenuActions, changeDirMenuActions, stashMenuActions, type ChangesMenuCommands, type ChangesMenuFacts } from './changes-menu.js'
+import { changeMenuActions, changeDirMenuActions, changeRowOf, stashMenuActions, type ChangesMenuCommands, type ChangesMenuFacts } from './changes-menu.js'
 import { repoRowMenuActions, type ReposMenuCommands, type ReposMenuFacts } from './repos-menu.js'
 import type { BranchTargetValue, ChangeDirTargetValue, ChangeTargetValue, CommitTargetValue, RepoTargetValue, StashTargetValue } from './menu-owners.js'
-import { platformPathFor } from './menu-paths.js'
+import { absPath, platformPathFor } from './menu-paths.js'
 import type { ContextMenusService, MenuAction, MenuSource, MenuTrigger } from './menu-types.js'
+import type { GitSnapshot } from './types.js'
 
 /** The panel's identity as it stands *now*, compared against the captured one
  * before any action is offered. */
@@ -32,6 +33,11 @@ export interface PanelMenuOptions {
   readonly browseRoot: () => string | null
   /** Session and repository the panel shows right now. */
   readonly identity: () => PanelIdentity
+  /** Aligned Git sample, stale included (the menu keeps a stale checkout's
+   * rows working); the review entries read freshness separately. */
+  readonly snapshot: () => GitSnapshot | null
+  /** False once the originating panel owner has been withdrawn. */
+  readonly active: () => boolean
   /** The Git group's runs (read through the ref the hook keeps fresh). */
   readonly callbacks: () => MenuCallbacks
   /** The overview's runs and busy state, read live. */
@@ -65,7 +71,7 @@ export function panelMenuOwner(options: PanelMenuOptions): MenuOwner {
  * (open / reveal / copy path, image copy / download / save as). Every other
  * family is the plugin's alone. */
 export const BORROWED_KINDS: ReadonlySet<MenuKind> = new Set<MenuKind>([
-  MENU_KIND.file, MENU_KIND.directory, MENU_KIND.image, MENU_KIND.repos,
+  MENU_KIND.file, MENU_KIND.directory, MENU_KIND.image, MENU_KIND.repos, MENU_KIND.change,
 ])
 
 /** Whether an occurrence still names the surface it was raised on. A menu can
@@ -82,6 +88,17 @@ function identityOk(kind: MenuKind, value: GitMenuValue, options: PanelMenuOptio
   // row's absolute root, which the captured value carries.
   if (kind === MENU_KIND.repos) return (value as RepoTargetValue).root !== ''
   if (value.repo !== live.repo) return false
+  if (kind === MENU_KIND.change) {
+    const row = value as ChangeTargetValue
+    const snapshot = options.snapshot()
+    // The old entries act on the captured path, so they need the same checkout
+    // (a moved root would retarget them) but not a row in the current list: a
+    // stale sample deliberately keeps the last good list on screen, and its
+    // rows must keep their diff / stage / discard actions. Whether the new open
+    // entries still have a file row is `changeRowOf`'s question, asked per
+    // entry below.
+    return options.active() && snapshot !== null && row.checkoutRoot !== null && row.checkoutRoot === snapshot.root
+  }
   if (isTreeTarget(value) && value.root !== null && value.root !== options.browseRoot()) return false
   return true
 }
@@ -106,7 +123,20 @@ export function ownActionsFor(
     return commitMenuActions(value as CommitTargetValue, env, options.overview().commands, options.overview().facts())
   }
   if (kind === MENU_KIND.change) {
-    return changeMenuActions(value as ChangeTargetValue, env, options.changes().commands, options.changes().facts(), options.changes().pick())
+    const row = value as ChangeTargetValue
+    const changes = options.changes()
+    const current = changeRowOf(options.snapshot(), row)
+    const reviewable = current !== undefined && current.isDirectory !== true
+    return changeMenuActions(row, env, changes.commands, changes.facts(), changes.pick(), reviewable)
+      .map((action) => ({ ...action, run: () => {
+        if (!identityOk(kind, value, options)) return
+        if (action.id === 'open-review') {
+          // The row may have left the list since the menu resolved.
+          const live = changeRowOf(options.snapshot(), row)
+          if (live === undefined || live.isDirectory !== false) return
+        }
+        return action.run?.()
+      } }))
   }
   if (kind === MENU_KIND.changeDir) {
     return changeDirMenuActions(value as ChangeDirTargetValue, env, options.changes().commands, options.changes().facts())
@@ -135,6 +165,19 @@ export async function borrowedActionsFor(
   if (!BORROWED_KINDS.has(kind) || !identityOk(kind, value, options)) return []
   const menus = options.env().menus
   if (menus === undefined) return []
+  if (kind === MENU_KIND.change) {
+    const row = value as ChangeTargetValue
+    const canRun = (): boolean => {
+      if (!identityOk(kind, value, options) || options.env().menus !== menus) return false
+      const change = changeRowOf(options.snapshot(), row)
+      return change !== undefined && change.isDirectory !== true
+    }
+    if (!canRun()) return []
+    const platform = await platformActions(menus, target('file', value, absPath(row.checkoutRoot, row.path)), CHANGE_FILE_VIEWS, signal, { canRun })
+    return platform.map((action) => ({ ...action,
+      label: options.env().t('menu.viewFile'), failureLabel: options.env().t('menu.viewFileFailed'),
+    }))
+  }
   if (kind === MENU_KIND.image) return borrowedImageActions(value as ImageTargetValue, menus, signal)
   if (kind === MENU_KIND.repos) {
     const row = value as RepoTargetValue

@@ -1,7 +1,7 @@
 # ADR-0039：差异行内评论以引用写入输入框，格式对齐平台「本地变更」页签
 
 - 状态：Accepted（2026-11-23）
-- 相关：issue #123、ADR-0016、ADR-0028、`src/client/review-quote.ts`、`src/client/DiffReviewBar.tsx`、`src/client/review-view.ts`、`src/client/quote.ts`、`src/client/menu-proxy.ts`
+- 相关：issue #123、issue #175、ADR-0016、ADR-0028、`src/client/review-quote.ts`、`src/client/DiffReviewBar.tsx`、`src/client/review-view.ts`、`src/client/quote.ts`、`src/client/menu-proxy.ts`
 
 ## Context
 
@@ -12,7 +12,7 @@ dsh 0.2.3 带来了两件相关的平台能力：
 - 可选 bundle「变更请求与工作树」（`@deepseek-ai/dsh-experimental-forge-bundle`）的右侧栏「本地变更」页签：选中差异行写评论，点「添加到输入框」后以原子引用写入草稿，正文是 `## User Comment N` + `File` / `Side` / `Lines` / `Source` / `Diff hunk` / `Comment`，编号按草稿里已有的同名标题顺延。它的客户端半提供 `ctx.forgeChanges.open(target, { path })`。
 - 平台文件菜单的「添加到对话」（`reference.file/addToChat`）：往草稿插入一个 `@文件` 引用，不发送。
 
-但「本地变更」页签只读**会话 cwd 所在的检出**，并且只有四种本地范围（branch / uncommitted / unstaged / staged）。本插件的差异还来自切换器里的嵌套仓库、worktree 和 `.code-workspace` 外部根，以及提交差异弹窗与「与修订版本比较」——这些平台都覆盖不到。bundle 默认也不启用。
+「本地变更」页签按会话的**实时 `workingDirectory`** 找 Git top-level（dsh 0.2.3-alpha.3 的 `checkoutOf`），不是固定读取创建时的 cwd；本地范围有 branch / uncommitted / unstaged / staged。本插件还可手动选择与当前会话不同的嵌套仓库、worktree 或 `.code-workspace` 外部根，并查看提交差异与「与修订版本比较」。官方 `open` 不接受 repository / scope / head，不能把这些目标硬跳成当前会话的审查对象；bundle 默认也不启用。
 
 ## Decision
 
@@ -20,7 +20,9 @@ dsh 0.2.3 带来了两件相关的平台能力：
 
 1. **借用平台的「添加到对话」。** `FILE_VIEWS` 白名单加入 `reference.file/addToChat`，沿用 ADR-0028 的借用机制：标签、图标、可用性都是平台的，目标仍传绝对路径。平台写的是可解析的 `@文件` 引用，Agent 当文件读；插件自己的「引用到输入框」写的是纯文本路径，两者并列只是同一件事的两个答案，所以文件行上平台给出「添加到对话」时不再显示插件的那一项。这一判断放在借用组里做（`fileBorrowedActions`）：只有它看得到平台实际返回了什么；旧宿主或平台答复超出预算时，借用组末尾补回「引用到输入框」。目录行没有平台对应项，保持不变。
 
-2. **在会话检出上把人引到平台页签。** 变更页的差异工具栏在两个条件同时成立时显示「在「本地变更」中审阅」：`forgeChanges` 服务存在，且面板选中的是默认仓库（仓库标签为 `''`，即会话 cwd 的检出）。按钮调用 `forgeChanges.open({ sessionId, source: { kind: 'local' } }, { path })`。服务按结构声明、用时探测，不 import 该包，也不写进 `dsh.client.inject`（ADR-0032：可选包缺席时不能挡住本插件加载）。
+2. **只在能证明同检出时引到平台页签。** 变更页差异工具栏的「在「本地变更」中审阅」与变更文件右键的「侧边栏审查」共用门控：`forgeChanges` 服务存在，快照新鲜（`stale` 表示传输中断后保留的旧样本，不开放审查），且 retained session 的 live `workingDirectory` 投影与当前 Git 快照 root 按跨平台路径规则精确一致。投影经 `sessions.binding(sessionId)?.session.projections.faceOf('workingDirectory')` 读取，不主动 retain / 激活另一会话；菜单订阅投影，点击前再读快照。菜单解析在 React 之外（`observe` 与点击回调），所以读的是 `faceOf` 的 `ObservableSnapshot`（`subscribe` / `getSnapshot`），与 `useProjection` 同源——`useProjection` 是 slot 组件的 React hook，不能在菜单回调里调用。该链路已对照 dsh 0.2.3-alpha.3 客户端源码核对（`sessions/service.ts` 提供 `sessions`、`sessions/session.ts` 持有 `projections`、`sessions/projection-store.ts` 实现 `faceOf`），单测与 e2e 桩按同一形状钉住。不能用 `repo === ''`、主 / linked 类型、路径前缀或 header.cwd 回退代替同根证据；投影缺失、软链拼写无法对齐或目录仅位于 Git 根之下时不开放。证据一致的 worktree 可用，任意选库或工作区文件认证不自动开放。按钮沿用 `forgeChanges.open({ sessionId, source: { kind: 'local' } }, { path })`；服务按结构声明、用时探测，不 import 该包，也不写进 `dsh.client.inject`（ADR-0032：可选包缺席时不能挡住本插件加载）。
+
+   `open` 的导航参数只有 path / lens，不传 scope / head，也不写官方 store。官方页签保留已有 scope、head、base，首次 scope 默认 branch；文件已在范围里但被过滤时由官方解除过滤，文件不在当前范围时不会为它切 scope。因此调用只是打开页签并请求导航，不创建评审、发送评论或修改文件，不保证精确对应右键行的 staged / unstaged 一侧或成功落到该文件。不能证明同根时隐藏入口，不静默改走插件差异；原有「打开差异」与行内评论仍可用。
 
 3. **本插件的所有文本差异都能评论，引用格式与平台逐项一致。**
    - **只在有输入框时开放。** Panel 用 `quoteAvailable` 判断；没有输入框时行号仍是普通数字，不会出现一个写完无处可去的评论框。
@@ -36,4 +38,4 @@ dsh 0.2.3 带来了两件相关的平台能力：
 - 批量发送靠输入框：多条评论攒在草稿里，一次发出就是一条消息。插件不保存草稿箱，也不区分「待发送 / 已发送」；平台页签里的评论记录与代码托管动作（GitHub / GitLab 评审）仍只在那边。
 - 不支持编辑已经加入的评论：要改，就在输入框里删掉那条引用，重新写。
 - 引用格式是一份跨仓库的约定。平台若改标题或字段，编号会各自从 1 开始、字段会不一致；`test/unit/review-quote.test.mjs` 与 `test/e2e/diff-review.mjs` 钉住的是本插件这一侧的文本，升级 dsh 时要对照平台的 `formatReviewComment` 复核。
-- 「本地变更」入口只对默认仓库出现；切换到其他检出后入口消失，行内评论照常可用。
+- 官方审查入口只在实时目录与 Git 快照能证明同根时出现，包含当前会话的 worktree；选到别的检出或缺少投影证据时消失，行内评论照常可用。同根只证明检出，不证明官方页签当前 scope / head，不能把打开调用未抛异常当成文件定位成功。

@@ -224,3 +224,120 @@ test('a session switch still empties a repository row', async () => {
   )
   assert.deepEqual(actions, [])
 })
+
+test('a change action keeps its Git root while the old entries survive a vanished row', async () => {
+  let active = true
+  let snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: false, isDirectory: false }] }
+  const calls = []
+  const reviewed = []
+  const commands = { openDiff: (...args) => calls.push(args), stage: () => {}, openDiscard: () => {}, openReview: (path) => reviewed.push(path) }
+  const face = panelMenuOwner({
+    env: () => ({ t, facts: FACTS }),
+    browseRoot: () => '/work/independent-browser',
+    identity: () => identity,
+    snapshot: () => snapshot,
+    active: () => active,
+    callbacks: () => CALLBACKS,
+    changes: () => ({ commands, facts: () => ({ busy: false }), pick: () => new Set() }),
+    observe: () => [],
+  })
+  const value = { ...identity, path: 'a.ts', staged: false, checkoutRoot: '/work/git' }
+  const actions = face.own(MENU_KIND.change, value)
+  assert.deepEqual(actions.map((a) => a.id), ['open-diff', 'open-review', 'stage', 'discard'], 'an independent browse root does not invalidate a Git change')
+  await actions[0].run()
+  assert.deepEqual(calls, [['a.ts', false]])
+  snapshot = { ...snapshot, root: '/work/other' }
+  await actions[0].run()
+  assert.equal(calls.length, 1, 'captured actions cannot move to the new Git root')
+  assert.deepEqual(face.own(MENU_KIND.change, value), [])
+  snapshot = { root: '/work/git', changes: [] }
+  const withoutRow = face.own(MENU_KIND.change, value)
+  assert.deepEqual(withoutRow.map((a) => a.id), ['open-diff', 'stage', 'discard'], 'a stale or vanished row keeps the entries that never needed it')
+  await withoutRow[0].run()
+  assert.equal(calls.length, 2, 'open diff acts on the captured path, not on a fresh list membership')
+  const capturedReview = actions.find((a) => a.id === 'open-review')
+  await capturedReview.run()
+  assert.deepEqual(reviewed, [], 'a captured review entry refuses once its row is gone')
+  await actions[0].run()
+  assert.equal(calls.length, 3)
+  snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: true }] }
+  assert.deepEqual(face.own(MENU_KIND.change, value).map((a) => a.id), ['open-diff', 'stage', 'discard'], 'the other side is not the captured row')
+  snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: false }] }
+  active = false
+  await withoutRow[0].run()
+  assert.equal(calls.length, 3, 'an unmounted owner cannot dispatch')
+  assert.deepEqual(face.own(MENU_KIND.change, value), [])
+  active = true
+  snapshot = null
+  assert.deepEqual(face.own(MENU_KIND.change, value), [])
+})
+
+test('a change borrows only the official sidebar action for its captured Git path', async () => {
+  const asked = []
+  const selected = []
+  let snapshot = { root: 'C:\\checkout with spaces', changes: [{ path: '新目录/new.ts', staged: true, isDirectory: false }] }
+  let active = true
+  const service = { resolve: (target) => {
+    asked.push(target)
+    return { ready: Promise.resolve(), source: { getSnapshot: () => [
+      { id: 'open-in-app.file/sidebar', label: 'Sidebar', disabled: false, icon: { key: 'official.sidebar' } },
+      { id: 'open-in-app.file/float', label: 'Float' },
+    ] }, select: (id) => selected.push(id), dispose: () => {} }
+  } }
+  const face = panelMenuOwner({
+    env: () => ({ t, menus: service, facts: FACTS }), browseRoot: () => '/unrelated/files',
+    identity: () => ({ ...identity, repo: 'linked' }), snapshot: () => snapshot, active: () => active,
+    observe: () => [],
+  })
+  const value = { ...identity, repo: 'linked', path: '新目录/new.ts', staged: true, checkoutRoot: snapshot.root }
+  const [action] = await face.borrowed(MENU_KIND.change, value, new AbortController().signal)
+  assert.deepEqual(asked[0], { kind: 'file', value: { sessionId: 's', path: 'C:\\checkout with spaces\\新目录\\new.ts' } })
+  assert.equal(action.id, 'open-in-app.file/sidebar')
+  assert.equal(action.label, 'menu.viewFile')
+  assert.deepEqual(action.icon, { key: 'official.sidebar' })
+  await action.run()
+  assert.deepEqual(selected, ['open-in-app.file/sidebar'])
+  snapshot = { ...snapshot, root: 'C:\\other' }
+  await action.run()
+  assert.equal(selected.length, 1)
+  snapshot = { ...snapshot, root: value.checkoutRoot, changes: [{ ...snapshot.changes[0], isDirectory: true }] }
+  assert.deepEqual(await face.borrowed(MENU_KIND.change, value, new AbortController().signal), [], 'directory folding is not a file')
+  snapshot = { ...snapshot, changes: [{ ...snapshot.changes[0], isDirectory: false }] }
+  active = false
+  await action.run()
+  assert.equal(selected.length, 1, 'unmounted owner cannot dispatch')
+})
+
+test('a change is discarded when the Git root moves while the official menu is preparing', async () => {
+  let release
+  const ready = new Promise((resolve) => { release = resolve })
+  let snapshot = { root: '/git', changes: [{ path: 'a.ts', staged: false, isDirectory: false }] }
+  let asked = 0
+  const menus = { resolve: () => { asked += 1; return { ready, source: { getSnapshot: () => [{ id: 'open-in-app.file/sidebar', label: 'Sidebar' }] }, dispose: () => {} } } }
+  const face = panelMenuOwner({
+    env: () => ({ t, menus }),
+    identity: () => identity, snapshot: () => snapshot, active: () => true,
+  })
+  const pending = face.borrowed(MENU_KIND.change, { ...identity, path: 'a.ts', staged: false, checkoutRoot: '/git' }, new AbortController().signal)
+  assert.equal(asked, 1, 'the asynchronous official query really started')
+  snapshot = { ...snapshot, root: '/new' }
+  release()
+  assert.deepEqual(await pending, [])
+})
+
+test('a formerly ordinary change row cannot open review after becoming a folded directory', async () => {
+  const reviewed = []
+  let snapshot = { root: '/git', changes: [{ path: 'a.ts', staged: false, isDirectory: false }] }
+  const face = panelMenuOwner({
+    env: () => ({ t, facts: FACTS }), identity: () => identity, snapshot: () => snapshot, active: () => true,
+    callbacks: () => CALLBACKS,
+    changes: () => ({ commands: { openDiff: () => {}, openReview: (path) => reviewed.push(path), stage: () => {}, openDiscard: () => {} }, facts: () => ({ busy: false }), pick: () => new Set() }),
+  })
+  const value = { ...identity, path: 'a.ts', staged: false, checkoutRoot: '/git' }
+  const action = face.own(MENU_KIND.change, value).find((action) => action.id === 'open-review')
+  assert.ok(action)
+  snapshot = { ...snapshot, changes: [{ ...snapshot.changes[0], isDirectory: true }] }
+  await action.run()
+  assert.deepEqual(reviewed, [])
+  assert.ok(!face.own(MENU_KIND.change, value).some((action) => action.id === 'open-review'))
+})

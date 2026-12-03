@@ -8,9 +8,9 @@
  */
 import type { TreeTargetValue } from './menu-owners.js'
 
-/** Whether a root is spelled the Windows way (drive letter or backslash). */
+/** Windows absolute roots have a drive or UNC prefix; POSIX names can contain '\\'. */
 function windowsRoot(root: string): boolean {
-  return root.includes('\\') || /^[A-Za-z]:/.test(root)
+  return /^[A-Za-z]:[/\\]/.test(root) || root.startsWith('\\\\') || root.startsWith('//')
 }
 
 /**
@@ -21,9 +21,10 @@ function windowsRoot(root: string): boolean {
  */
 export function absPath(root: string | null, relative: string): string {
   if (root === null || root === '') return relative
-  const separator = windowsRoot(root) ? '\\' : '/'
-  const base = root.replace(/[/\\]+$/, '')
-  const tail = relative.replace(/^(?:\.?[/\\])+/, '')
+  const windows = windowsRoot(root)
+  const separator = windows && root.includes('\\') ? '\\' : '/'
+  const base = root.replace(windows ? /[/\\]+$/ : /\/+$/, '')
+  const tail = relative.replace(windows ? /^(?:\.?[/\\])+/ : /^(?:\.?\/)+/, '')
   if (tail === '') return base === '' ? separator : base
   const joined = tail.split('/').filter((part) => part !== '').join(separator)
   if (base === '') return `${separator}${joined}`

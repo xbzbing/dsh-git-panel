@@ -51,7 +51,7 @@ test('registerGitMenus contributes one own entry per kind, plus the borrowed gro
   // The families that borrow the platform's entries carry a second, async
   // contribution so a slow platform cannot take the plugin's group down.
   const borrowed = registered.filter((c) => c.id !== MENU_CONTRIBUTION_IDS[c.target])
-  assert.deepEqual(borrowed.map((c) => c.target).sort(), ['gitPanel.directory', 'gitPanel.file', 'gitPanel.image', 'gitPanel.repos'])
+  assert.deepEqual(borrowed.map((c) => c.target).sort(), ['gitPanel.change', 'gitPanel.directory', 'gitPanel.file', 'gitPanel.image', 'gitPanel.repos'])
   for (const contribution of borrowed) {
     assert.ok(contribution.id < MENU_CONTRIBUTION_IDS[contribution.target], 'the borrowed group sorts first')
     assert.equal(contribution.order, 100)

@@ -24,12 +24,14 @@ import type { TreeTargetValue } from './menu-owners.js'
 import { panelMenuOwner } from './menu-panel.js'
 import { contextMenusOf } from './menu-register.js'
 import { quoteAvailable } from './quote.js'
+import { openReviewView, reviewViewAvailable, type ReviewSample } from './review-view.js'
 import type { GitKey } from './locales.js'
 import type { MenuCallbacks } from './menu-actions.js'
 import type { OverviewMenuCommands, OverviewMenuFacts } from './overview-menu.js'
 import type { ChangesMenuCommands, ChangesMenuFacts } from './changes-menu.js'
 import type { ReposMenuCommands, ReposMenuFacts } from './repos-menu.js'
-import type { MenuSource, UseContextMenu } from './menu-types.js'
+import type { MenuSnapshot, MenuSource, UseContextMenu } from './menu-types.js'
+import type { GitSnapshot } from './types.js'
 
 /** What the panel hands the hook. */
 export interface PanelMenuInputs {
@@ -40,6 +42,12 @@ export interface PanelMenuInputs {
   readonly repo: string
   /** Absolute browse root the browser shows, read at gesture time. */
   readonly browseRoot: () => string | null
+  /** Read the controller's aligned sample at gesture and execution time. */
+  readonly snapshot: () => GitSnapshot | null
+  /** The review entries' sample: same alignment, plus whether it is current. */
+  readonly reviewSample: () => ReviewSample | null
+  /** The session's live workingDirectory face, resolved once by the panel. */
+  readonly directory: MenuSnapshot<unknown> | undefined
   /** The slot's injected factory; absent on hosts without the menu package. */
   readonly useContextMenu: UseContextMenu | undefined
   /** Inputs an open menu follows (the session snapshot). */
@@ -73,7 +81,7 @@ export interface PanelMenuInputs {
  * @returns the facade its subtree reads (see menu-context.ts).
  */
 export function usePanelMenu(inputs: PanelMenuInputs): PanelMenu {
-  const { ctx, t, sessionId, repo, browseRoot, useContextMenu, observe, isGit, capabilities, onCompareRevision, onCompareRef, onShowHistory, onQuote, overviewCommands, overviewFacts, changesCommands, changesFacts, changesPick, reposCommands, reposFacts } = inputs
+  const { ctx, t, sessionId, repo, browseRoot, snapshot, reviewSample, directory, useContextMenu, observe, isGit, capabilities, onCompareRevision, onCompareRef, onShowHistory, onQuote, overviewCommands, overviewFacts, changesCommands, changesFacts, changesPick, reposCommands, reposFacts } = inputs
   const factory = useMemo(() => menuTriggerFactory(useContextMenu), [useContextMenu])
   const ownerId = useId()
   // Repository is compared at resolve time, so the thunk reads it through a ref
@@ -107,23 +115,28 @@ export function usePanelMenu(inputs: PanelMenuInputs): PanelMenu {
       if (!hasSession(sessionId)) return handlers ?? {}
       return factory.bind(
         kind,
-        () => ({ repo: repoRef.current, ...value, sessionId, owner: ownerId }) as GitMenuValue,
+        () => ({ repo: repoRef.current, ...value, sessionId, owner: ownerId,
+          ...(kind === MENU_KIND.change ? { checkoutRoot: snapshot()?.root ?? null } : {}),
+        }) as GitMenuValue,
         handlers,
       )
     },
-  }), [active, factory, sessionId, ownerId, browseRoot])
+  }), [active, factory, sessionId, ownerId, browseRoot, snapshot])
 
   const callbacksRef = useRef<MenuCallbacks>({ compareRevision: onCompareRevision, compareRef: onCompareRef, showHistory: onShowHistory, quote: onQuote })
   callbacksRef.current = { compareRevision: onCompareRevision, compareRef: onCompareRef, showHistory: onShowHistory, quote: onQuote }
 
   useEffect(() => {
     if (!hasSession(sessionId)) return
-    return registerMenuOwner(ownerId, panelMenuOwner({
+    let active = true
+    const off = registerMenuOwner(ownerId, panelMenuOwner({
       env: () => ({
         t, menus: contextMenusOf(ctx), writeClipboard,
         facts: { isGit: isGit(), ...capabilities(), canQuote: hasSession(sessionId) && quoteAvailable(ctx, sessionId) },
       }),
       browseRoot,
+      snapshot,
+      active: () => active,
       identity: () => ({ sessionId, repo: repoRef.current }),
       callbacks: () => callbacksRef.current,
       // The tabs publish their runs into the panel's refs during *their* render,
@@ -133,14 +146,19 @@ export function usePanelMenu(inputs: PanelMenuInputs): PanelMenu {
       // list, a stale dirty flag).
       overview: () => ({ commands: overviewCommands(), facts: overviewFacts }),
       changes: () => ({
-        commands: changesCommands(),
+        commands: { ...changesCommands(), ...(reviewViewAvailable(ctx, sessionId, reviewSample(), directory) ? {
+          openReview: (path: string): void => {
+            if (!openReviewView(ctx, sessionId, path, reviewSample(), directory)) contextMenusOf(ctx)?.notify(t('diff.openReviewViewFailed'), false)
+          },
+        } : {}) },
         facts: changesFacts,
         pick: changesPick,
       }),
       repos: () => ({ commands: reposCommands(), facts: reposFacts }),
       observe,
     }))
-  }, [ctx, ownerId, sessionId, t, browseRoot, observe, isGit, capabilities, overviewCommands, overviewFacts, changesCommands, changesFacts, changesPick, reposCommands, reposFacts])
+    return () => { active = false; off() }
+  }, [ctx, ownerId, sessionId, t, browseRoot, snapshot, reviewSample, directory, observe, isGit, capabilities, overviewCommands, overviewFacts, changesCommands, changesFacts, changesPick, reposCommands, reposFacts])
 
   return facade
 }

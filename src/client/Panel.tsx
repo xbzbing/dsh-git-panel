@@ -25,7 +25,7 @@ import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
 import { hasConfigForms, writePanelConfigField } from './config-write.js'
-import type { FontDelta, GitAction, GitRepoEntry } from './types.js'
+import type { FontDelta, GitAction, GitRepoEntry, GitSnapshot } from './types.js'
 import type { ActionReply } from './op-runner.js'
 import type { RepoChoice } from './repo-list.js'
 import type { GitKey } from './locales.js'
@@ -44,7 +44,8 @@ import { PanelRootContext } from './panel-root.js'
 import { usePanelMenu } from './use-panel-menu.js'
 import { contextMenusOf } from './menu-register.js'
 import { insertSessionQuote, quoteAvailable, sessionDraft } from './quote.js'
-import { openReviewView, reviewViewAvailable } from './review-view.js'
+import { menuSampleOf } from './menu-sample.js'
+import { openReviewView, reviewViewAvailable, workingDirectorySource, type ReviewSample } from './review-view.js'
 import type { ReviewHost } from './DiffReviewBar.js'
 import { nextReviewIndex } from './review-quote.js'
 import { CompareHost, type CompareRequest } from './compare-host.js'
@@ -599,6 +600,21 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     }
   }
   const browseRootOf = useCallback((): string | null => filesRootRef.current, [])
+  // The aligned sample the change rows were rendered from. A stale sample is
+  // still this checkout's last good read: the rows on screen and their diff /
+  // stage / discard actions must keep working while the transport is away. The
+  // review entries, which open a file of a list the platform reads itself, ask
+  // for `fresh` separately.
+  const menuSample = useCallback(() => {
+    if (!hasSession(sessionId)) return null
+    const controller = controllerFor(sessionId)
+    return menuSampleOf(controller.getSnapshot(), controller.sampledRepo(), selectedRepo(sessionId))
+  }, [sessionId])
+  const menuSnapshot = useCallback((): GitSnapshot | null => menuSample()?.snapshot ?? null, [menuSample])
+  const reviewSample = useCallback((): ReviewSample | null => {
+    const sample = menuSample()
+    return sample === null ? null : { root: sample.snapshot.root, fresh: sample.fresh }
+  }, [menuSample])
   // Quote to the composer; a composer that is not there falls back to the
   // clipboard so the gesture never drops the text on the floor.
   const quoteRun = useCallback((text: string): void => {
@@ -635,16 +651,24 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       nextIndex: () => nextReviewIndex(sessionDraft(ctx, sessionId), reviewAdded.current.get(sessionId) ?? 0),
     }
   }, [canReview, ctx, sessionId, reviewRoot])
-  // The platform's "Local changes" tab reads the session checkout only, so the
-  // entry exists for the default repository alone.
-  const reviewViewOn = reviewViewAvailable(ctx, sessionId, repo)
+  // Resolve the projection face once per session: the store's subscribe,
+  // the menu's observe list and the review gate all read the same identity.
+  const directorySource = useMemo(() => workingDirectorySource(ctx, sessionId), [ctx, sessionId])
+  useSyncExternalStore(
+    useCallback((listener: () => void) => directorySource?.subscribe(listener) ?? (() => {}), [directorySource]),
+    useCallback(() => directorySource?.getSnapshot(), [directorySource]),
+  )
+  const reviewViewOn = reviewViewAvailable(ctx, sessionId, reviewSample(), directorySource)
   const openLocalReview = useCallback((path: string): void => {
     if (!hasSession(sessionId)) return
-    if (!openReviewView(ctx, sessionId, path)) contextMenusOf(ctx)?.notify(t('diff.openReviewViewFailed'), false)
-  }, [ctx, sessionId, t])
+    if (!openReviewView(ctx, sessionId, path, reviewSample(), directorySource)) contextMenusOf(ctx)?.notify(t('diff.openReviewViewFailed'), false)
+  }, [ctx, sessionId, t, reviewSample, directorySource])
   const menuSources = useCallback(
-    (): readonly MenuSource[] => (hasSession(sessionId) ? [controllerFor(sessionId)] : []),
-    [sessionId],
+    (): readonly MenuSource[] => {
+      if (!hasSession(sessionId)) return []
+      return directorySource === undefined ? [controllerFor(sessionId)] : [controllerFor(sessionId), directorySource]
+    },
+    [sessionId, directorySource],
   )
   // The comparison flows and the file-history filter are menu outcomes: the
   // request lives here so the picker reuses this panel's remote (and therefore
@@ -714,7 +738,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const reposCommands = useCallback((): ReposMenuCommands => reposCommandsRef.current, [])
 
   const panelMenu = usePanelMenu({
-    ctx, t, sessionId, repo, browseRoot: browseRootOf, useContextMenu, observe: menuSources,
+    ctx, t, sessionId, repo, browseRoot: browseRootOf, snapshot: menuSnapshot, reviewSample, directory: directorySource,
+    useContextMenu, observe: menuSources,
     isGit: isGitRoot, capabilities,
     overviewCommands,
     overviewFacts,

@@ -93,24 +93,63 @@ test('the draft is read for numbering, and an unreadable one is undefined', () =
 })
 
 /** A ctx whose `forgeChanges` face records opens (or throws). */
-function forgeCtx({ face = true, throws = false } = {}) {
+function forgeCtx({ face = true, throws = false, directory = '/work/repo' } = {}) {
   const opened = []
   const forge = { open: (target, params) => { if (throws) throw new Error('not shown'); opened.push([target, params]) } }
-  return { opened, ctx: { get: (key) => (key === 'forgeChanges' && face ? forge : undefined) } }
+  const listeners = new Set()
+  const source = { getSnapshot: () => directory, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) } }
+  const sessions = { binding: (id) => id === 's' ? { session: { projections: { faceOf: () => source } } } : undefined }
+  return { opened, source, setDirectory: (next) => { directory = next; for (const fn of listeners) fn() },
+    ctx: { get: (key) => key === 'sessions' ? sessions : key === 'forgeChanges' && face ? forge : undefined } }
 }
 
+/** A fresh aligned sample at one root. */
+const at = (root) => ({ root, fresh: true })
+
 test('the local-changes tab is offered only for the session checkout and only when installed', () => {
-  assert.equal(reviewViewAvailable(forgeCtx().ctx, 's', ''), true)
-  assert.equal(reviewViewAvailable(forgeCtx().ctx, 's', 'packages/sub'), false, 'another checkout')
-  assert.equal(reviewViewAvailable(forgeCtx({ face: false }).ctx, 's', ''), false, 'bundle not enabled')
-  assert.equal(reviewViewAvailable(forgeCtx().ctx, undefined, ''), false)
-  assert.equal(reviewViewAvailable({ get: () => { throw new Error('no') } }, 's', ''), false)
+  const first = forgeCtx()
+  assert.equal(reviewViewAvailable(first.ctx, 's', at('/work/repo'), first.source), true)
+  assert.equal(reviewViewAvailable(first.ctx, 's', at('/work/repo/other'), first.source), false, 'another checkout')
+  assert.equal(reviewViewAvailable(first.ctx, 's', { root: '/work/repo', fresh: false }, first.source), false, 'a stale sample waits for a fresh read')
+  const noFace = forgeCtx({ face: false })
+  assert.equal(reviewViewAvailable(noFace.ctx, 's', at('/work/repo'), noFace.source), false, 'bundle not enabled')
+  assert.equal(reviewViewAvailable(first.ctx, undefined, at('/work/repo'), first.source), false)
+  assert.equal(reviewViewAvailable(first.ctx, 's', null, first.source), false, 'not aligned yet')
+  assert.equal(reviewViewAvailable(first.ctx, 's', at('/work/repo'), undefined), false, 'no projection face is not a match')
+  assert.equal(reviewViewAvailable({ get: () => { throw new Error('no') } }, 's', at('/work/repo'), first.source), false)
 })
 
 test('opening names the session\'s local changes and the file, and reports a refusal', () => {
-  const { ctx, opened } = forgeCtx()
-  assert.equal(openReviewView(ctx, 's', 'src/a.ts'), true)
+  const { ctx, opened, source } = forgeCtx()
+  assert.equal(openReviewView(ctx, 's', 'src/a.ts', at('/work/repo'), source), true)
   assert.deepEqual(opened, [[{ sessionId: 's', source: { kind: 'local' } }, { path: 'src/a.ts' }]])
-  assert.equal(openReviewView(forgeCtx({ throws: true }).ctx, 's', 'a'), false)
-  assert.equal(openReviewView(forgeCtx({ face: false }).ctx, 's', 'a'), false)
+  const throws = forgeCtx({ throws: true })
+  assert.equal(openReviewView(throws.ctx, 's', 'a', at('/work/repo'), throws.source), false)
+  const noFace = forgeCtx({ face: false })
+  assert.equal(openReviewView(noFace.ctx, 's', 'a', at('/work/repo'), noFace.source), false)
+  const stale = { ctx, opened, source }
+  assert.equal(openReviewView(stale.ctx, 's', 'a', { root: '/work/repo', fresh: false }, stale.source), false, 'a stale click is refused')
+  assert.equal(stale.opened.length, 1)
+})
+
+test('review navigation rechecks the live directory, without header or containing-root fallback', () => {
+  const fixture = forgeCtx()
+  assert.equal(reviewViewAvailable(fixture.ctx, 's', at('/work/repo/'), fixture.source), true)
+  fixture.setDirectory('/work/repo/.agents/worktrees/feature')
+  assert.equal(openReviewView(fixture.ctx, 's', 'a', at('/work/repo'), fixture.source), false)
+  assert.equal(reviewViewAvailable(fixture.ctx, 's', at('/work/repo/.agents/worktrees/feature'), fixture.source), true, 'a matching linked checkout is accepted')
+  fixture.setDirectory('/work/repo/subdir')
+  assert.equal(reviewViewAvailable(fixture.ctx, 's', at('/work/repo'), fixture.source), false, 'containment does not prove Git top-level')
+  fixture.setDirectory(null)
+  assert.equal(reviewViewAvailable(fixture.ctx, 's', at('/work/repo'), fixture.source), false)
+  assert.equal(reviewViewAvailable({ get: (key) => key === 'forgeChanges' ? { open() {} } : undefined }, 's', at('/work/repo'), fixture.source), false)
+  assert.deepEqual(fixture.opened, [])
+  const caseOnly = forgeCtx({ directory: '/Work/repo' })
+  assert.equal(reviewViewAvailable(caseOnly.ctx, 's', at('/work/repo'), caseOnly.source), false, 'POSIX is case-sensitive')
+  const nested = forgeCtx({ directory: '/work/repo/nested' })
+  assert.equal(reviewViewAvailable(nested.ctx, 's', at('/work/repo\\nested'), nested.source), false, 'POSIX backslash and slash cannot alias two checkouts')
+  const literalBackslash = forgeCtx({ directory: '/work/repo\\nested' })
+  assert.equal(reviewViewAvailable(literalBackslash.ctx, 's', at('/work/repo\\nested'), literalBackslash.source), true)
+  const windows = forgeCtx({ directory: 'c:\\WORK\\repo\\' })
+  assert.equal(reviewViewAvailable(windows.ctx, 's', at('C:/work/repo'), windows.source), true)
 })
