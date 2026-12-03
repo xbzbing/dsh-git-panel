@@ -60,19 +60,30 @@ export const IMAGE_VIEWS: readonly string[] = [
   'file-actions.image/saveAs',
 ]
 
+/** Per-call knobs for {@link platformActions}. */
+export interface PlatformActionOptions {
+  /** Budget before returning what is ready; defaults to PLATFORM_BUDGET_MS. */
+  readonly budgetMs?: number
+  /** Re-checked after the platform resolves and again before a run; false
+   * drops the group (or skips the click) instead of acting on a moved target. */
+  readonly canRun?: () => boolean
+}
+
 /**
  * Read the platform's actions for one target and project the whitelisted ones.
  * @param menus - the `contextMenus` service.
  * @param target - platform target (`file` / `directory` / `image`).
  * @param allow - view ids to keep.
  * @param signal - the contribution's lifetime; aborted means return nothing.
+ * @param options - budget and the live guard for a target that can move.
  * @returns the kept actions, empty on any failure.
  */
 export async function platformActions(
   menus: ContextMenusService, target: MenuTrigger, allow: readonly string[], signal: AbortSignal,
-  budgetMs: number = PLATFORM_BUDGET_MS,
-  canRun: () => boolean = () => true,
+  options: PlatformActionOptions = {},
 ): Promise<MenuAction[]> {
+  const budgetMs = options.budgetMs ?? PLATFORM_BUDGET_MS
+  const canRun = options.canRun ?? (() => true)
   let occurrence: ReturnType<ContextMenusService['resolve']> | undefined
   try {
     occurrence = menus.resolve(target)

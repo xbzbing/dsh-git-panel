@@ -225,11 +225,12 @@ test('a session switch still empties a repository row', async () => {
   assert.deepEqual(actions, [])
 })
 
-test('a change action keeps its Git root and refuses a stale root, row or owner at execution', async () => {
+test('a change action keeps its Git root while the old entries survive a vanished row', async () => {
   let active = true
   let snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: false, isDirectory: false }] }
   const calls = []
-  const commands = { openDiff: (...args) => calls.push(args), stage: () => {}, openDiscard: () => {} }
+  const reviewed = []
+  const commands = { openDiff: (...args) => calls.push(args), stage: () => {}, openDiscard: () => {}, openReview: (path) => reviewed.push(path) }
   const face = panelMenuOwner({
     env: () => ({ t, facts: FACTS }),
     browseRoot: () => '/work/independent-browser',
@@ -242,7 +243,7 @@ test('a change action keeps its Git root and refuses a stale root, row or owner 
   })
   const value = { ...identity, path: 'a.ts', staged: false, checkoutRoot: '/work/git' }
   const actions = face.own(MENU_KIND.change, value)
-  assert.equal(actions.length, 3, 'an independent browse root does not invalidate a Git change')
+  assert.deepEqual(actions.map((a) => a.id), ['open-diff', 'open-review', 'stage', 'discard'], 'an independent browse root does not invalidate a Git change')
   await actions[0].run()
   assert.deepEqual(calls, [['a.ts', false]])
   snapshot = { ...snapshot, root: '/work/other' }
@@ -250,15 +251,23 @@ test('a change action keeps its Git root and refuses a stale root, row or owner 
   assert.equal(calls.length, 1, 'captured actions cannot move to the new Git root')
   assert.deepEqual(face.own(MENU_KIND.change, value), [])
   snapshot = { root: '/work/git', changes: [] }
+  const withoutRow = face.own(MENU_KIND.change, value)
+  assert.deepEqual(withoutRow.map((a) => a.id), ['open-diff', 'stage', 'discard'], 'a stale or vanished row keeps the entries that never needed it')
+  await withoutRow[0].run()
+  assert.equal(calls.length, 2, 'open diff acts on the captured path, not on a fresh list membership')
+  const capturedReview = actions.find((a) => a.id === 'open-review')
+  await capturedReview.run()
+  assert.deepEqual(reviewed, [], 'a captured review entry refuses once its row is gone')
   await actions[0].run()
-  assert.equal(calls.length, 1, 'a disappeared row is not opened')
+  assert.equal(calls.length, 3)
   snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: true }] }
-  assert.deepEqual(face.own(MENU_KIND.change, value), [], 'the other side is not the captured row')
+  assert.deepEqual(face.own(MENU_KIND.change, value).map((a) => a.id), ['open-diff', 'stage', 'discard'], 'the other side is not the captured row')
   snapshot = { root: '/work/git', changes: [{ path: 'a.ts', staged: false }] }
   active = false
-  await actions[0].run()
-  assert.equal(calls.length, 1, 'an unmounted owner cannot dispatch')
+  await withoutRow[0].run()
+  assert.equal(calls.length, 3, 'an unmounted owner cannot dispatch')
   assert.deepEqual(face.own(MENU_KIND.change, value), [])
+  active = true
   snapshot = null
   assert.deepEqual(face.own(MENU_KIND.change, value), [])
 })

@@ -733,6 +733,11 @@ await page.evaluate(async ({ snap }) => {
         const request = payload && payload.args && payload.args.request
         if (endpoint === 'dbGitPanel/snapshot') {
           window.__changeFixture.snapshotReads += 1
+          // A transport failure is the controller's own stale path: the last
+          // good sample stays on screen flagged, it is not replaced by an error.
+          if (window.__changeFixture.failSnapshot === 'transport') {
+            return { ok: false, error: { code: 'transport', message: 'link lost' } }
+          }
           return { ok: true, value: { ok: true, value: window.__changeFixture.snapshot } }
         }
         if (endpoint === 'dbGitPanel/query') {

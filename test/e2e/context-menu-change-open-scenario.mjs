@@ -286,6 +286,29 @@ export async function changeOpenScenario(page, root) {
   await page.evaluate(async () => { for (const action of window.__savedChangeActions) await action.run() })
   assert.deepEqual(await navigationCalls(page), beforeSwitch, 'a vanished status row invalidates retained file and review clicks')
 
+  // Transport loss keeps the last good sample (controller.ts publishes it
+  // flagged): the rows on screen keep the entries that never needed freshness,
+  // while the review entry — which opens a file of a list the platform reads
+  // itself — waits for a new sample.
+  await page.evaluate(() => { window.__changeFixture.failSnapshot = 'transport' })
+  const readsBeforeStale = await page.evaluate(() => window.__changeFixture.snapshotReads)
+  await page.locator('.gp-changes__refresh').click()
+  await page.waitForFunction((before) => window.__changeFixture.snapshotReads > before
+    && [...document.querySelectorAll('.gp-notice__text')].some((node) => (node.textContent ?? '').includes('数据未刷新')), readsBeforeStale)
+  const staleMenu = await openMenu(page, 'a.txt')
+  assert.deepEqual(staleMenu.actions.map((a) => a.id), [SIDEBAR, 'open-diff', 'stage', 'discard'], 'a stale sample keeps the entries that never depended on freshness')
+  assert.ok(!staleMenu.actions.some((a) => a.id === 'open-review'), 'the review entry waits for a fresh sample')
+  assert.equal(staleMenu.target.value.checkoutRoot, root, 'the stale sample still names the same checkout')
+  // A row the left-click did not open already, so the diff query is new proof.
+  await openMenu(page, 'src/staged.txt')
+  await page.evaluate(() => window.__menuStub.invoke('open-diff'))
+  await page.waitForFunction(() => (document.querySelector('.gp-diff')?.textContent ?? '').includes('src/staged.txt'))
+  const runsBeforeStale = await page.evaluate(() => window.__runs.length)
+  await openMenu(page, 'a.txt')
+  await page.evaluate(() => window.__menuStub.invoke('stage'))
+  await page.waitForFunction((before) => window.__runs.length > before, runsBeforeStale)
+  await page.evaluate(() => { window.__changeFixture.failSnapshot = undefined })
+
   await openMenu(page, 'a.txt')
   await saveOpenActions(page)
   await page.evaluate(() => window.__changesReactRoot.unmount())

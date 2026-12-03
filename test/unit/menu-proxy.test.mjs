@@ -90,7 +90,7 @@ test('platformActions returns what is ready when the platform misses the budget'
   const never = new Promise(() => {})
   const { service, calls } = fakeService([], { ready: never })
   const started = Date.now()
-  const actions = await platformActions(service, target, FILE_VIEWS, new AbortController().signal, 20)
+  const actions = await platformActions(service, target, FILE_VIEWS, new AbortController().signal, { budgetMs: 20 })
   assert.deepEqual(actions, [])
   assert.ok(Date.now() - started < 500, 'the budget bounds the wait')
   assert.equal(calls.dispose, 1, 'the abandoned occurrence is disposed')
@@ -142,7 +142,7 @@ test('a guarded action checks before and after its fresh async resolution', asyn
     source: { getSnapshot: () => [{ id: CHANGE_FILE_VIEWS[0], label: 'Sidebar' }] },
     select: (id) => calls.push(id), dispose: () => {},
   }) }
-  const [action] = await platformActions(service, target, CHANGE_FILE_VIEWS, new AbortController().signal, undefined, () => valid)
+  const [action] = await platformActions(service, target, CHANGE_FILE_VIEWS, new AbortController().signal, { canRun: () => valid })
   const pending = action.run()
   valid = false
   release()
