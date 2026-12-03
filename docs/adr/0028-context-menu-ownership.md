@@ -25,7 +25,7 @@ dsh 0.2.2 起，client 侧有了共享的右键菜单系统（`ui-context-menu`�
 
 变更记录的文件行只新增「查看文件」与「侧边栏审查」，平铺与树形共用，不扩展目录、表头、贮藏或历史提交。「查看文件」由独立的 `git-panel.borrow.change` 贡献借用 `open-in-app.file/sidebar`，变更专属白名单只含这一项，文件浏览的 `FILE_VIEWS` 仍排除 sidebar。目标以捕获的 `checkoutRoot + path` 组成绝对路径，显示名用本插件文案，图标、disabled 与打开流程保留官方行为；读的是磁盘当前版本，不读 index / HEAD，删除文件、目录或末级软链不伪造可读内容。平台文件后端仍可拒绝路径，不新增本插件 Host RPC 或文件系统信任出口，也不直调私有 `openResourceIn`。「侧边栏审查」沿用 `forgeChanges.open`，同根门控与范围限制见 ADR-0039；两个动作只针对右键文件，不扩大到勾选集合。
 
-变更目标在解析前、异步借用返回后和点击前都复核 owner、sessionId、repo、checkoutRoot，并确认 path / staged 仍属于当前快照的文件行；未知根、切换在途或 owner 已卸载时不提供新打开项。审查还需在点击前重读实时工作目录。借用动作点击时重新 resolve，能力撤回或动作 id 缺失沿用失败通知；`select()` 返回不等于官方文件页签已经显示，不补成功提示或自动重试。新打开项与既有动作一样不改选中、active 行、row slider 或 Git 面板页签。
+变更目标在解析前、异步借用返回后和点击前都复核 owner、sessionId、repo 与捕获的 checkoutRoot；未知根、切换在途或 owner 已卸载时不提供新打开项，`changeRowOf` 再确认 path / staged 仍是当前快照里的文件行（新打开项专用，既有条目不需要）。既有条目只要求快照仍是同一检出：传输中断时控制器保留最后一份好样本并标记 `stale`（见 `controller.ts`），「打开差异 / 暂存 / 丢弃」照常可用，不会因为整族菜单被收走而回归；「查看文件」读磁盘当前版本，不受新鲜度影响；「侧边栏审查」要求快照新鲜且点击前重读实时工作目录（ADR-0039）。借用动作点击时重新 resolve，能力撤回或动作 id 缺失沿用失败通知；`select()` 返回不等于官方文件页签已经显示，不补成功提示或自动重试。新打开项与既有动作一样不改选中、active 行、row slider 或 Git 面板页签。
 
 兼容门控沿用既有模式：`useContextMenu` 缺失（dsh < 0.2.2-alpha.3）时行绑定退化为 `NO_MENU`（保留浏览器原生菜单），`contextMenus` 服务缺失时不注册贡献，两者都经延迟注入等待，不阻塞插件其余部分。目标以 thunk 形式传给 `getTriggerProps`，身份在手势发生时构建，行渲染后的状态变化不会被读旧。
 
