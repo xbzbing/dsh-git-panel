@@ -523,7 +523,29 @@
     // sessions.scope(id).get('conversation').input.for(scope).insertQuote(text).
     window.__quotes = []
     window.__quoteFocus = 0
+    // Opt-in retained-session projection. Absent bindings stay absent: a test
+    // must provide live workingDirectory evidence rather than inheriting cwd.
+    var sessionDirectoryFaces = new Map()
+    window.__setSessionWorkingDirectory = function (sessionId, value) {
+      var face = sessionDirectoryFaces.get(sessionId)
+      if (face === undefined) {
+        var snapshot = value
+        var listeners = new Set()
+        face = {
+          getSnapshot: function () { return snapshot },
+          subscribe: function (listener) { listeners.add(listener); return function () { listeners.delete(listener) } },
+          set: function (next) { snapshot = next; listeners.forEach(function (listener) { listener() }) },
+        }
+        sessionDirectoryFaces.set(sessionId, face)
+      } else face.set(value)
+    }
     window.__sessionsStub = {
+      binding: function (sessionId) {
+        var face = sessionDirectoryFaces.get(sessionId)
+        return face === undefined ? undefined : {
+          session: { projections: { faceOf: function (key) { return key === 'workingDirectory' ? face : undefined } } },
+        }
+      },
       scope: function () {
         return {
           get: function (key) {

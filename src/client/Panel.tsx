@@ -25,7 +25,7 @@ import { CommitIcon, DiffIcon, FilesIcon } from './icons.js'
 import { usePanelLayout } from './layout.js'
 import { isCramped, panelMode, STACKED_TIGHT_BP } from './panel-fit.js'
 import { hasConfigForms, writePanelConfigField } from './config-write.js'
-import type { FontDelta, GitAction, GitRepoEntry } from './types.js'
+import type { FontDelta, GitAction, GitRepoEntry, GitSnapshot } from './types.js'
 import type { ActionReply } from './op-runner.js'
 import type { RepoChoice } from './repo-list.js'
 import type { GitKey } from './locales.js'
@@ -44,7 +44,7 @@ import { PanelRootContext } from './panel-root.js'
 import { usePanelMenu } from './use-panel-menu.js'
 import { contextMenusOf } from './menu-register.js'
 import { insertSessionQuote, quoteAvailable, sessionDraft } from './quote.js'
-import { openReviewView, reviewViewAvailable } from './review-view.js'
+import { openReviewView, reviewViewAvailable, workingDirectorySource } from './review-view.js'
 import type { ReviewHost } from './DiffReviewBar.js'
 import { nextReviewIndex } from './review-quote.js'
 import { CompareHost, type CompareRequest } from './compare-host.js'
@@ -599,6 +599,13 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     }
   }
   const browseRootOf = useCallback((): string | null => filesRootRef.current, [])
+  const menuSnapshot = useCallback((): GitSnapshot | null => {
+    if (!hasSession(sessionId)) return null
+    const controller = controllerFor(sessionId)
+    const current = controller.getSnapshot()
+    return current.state === 'ready' && current.stale !== true && controller.sampledRepo() === selectedRepo(sessionId)
+      ? current.snapshot : null
+  }, [sessionId])
   // Quote to the composer; a composer that is not there falls back to the
   // clipboard so the gesture never drops the text on the floor.
   const quoteRun = useCallback((text: string): void => {
@@ -635,16 +642,23 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       nextIndex: () => nextReviewIndex(sessionDraft(ctx, sessionId), reviewAdded.current.get(sessionId) ?? 0),
     }
   }, [canReview, ctx, sessionId, reviewRoot])
-  // The platform's "Local changes" tab reads the session checkout only, so the
-  // entry exists for the default repository alone.
-  const reviewViewOn = reviewViewAvailable(ctx, sessionId, repo)
+  const directorySource = workingDirectorySource(ctx, sessionId)
+  useSyncExternalStore(
+    useCallback((listener: () => void) => directorySource?.subscribe(listener) ?? (() => {}), [directorySource]),
+    useCallback(() => directorySource?.getSnapshot(), [directorySource]),
+  )
+  const reviewViewOn = reviewViewAvailable(ctx, sessionId, menuSnapshot()?.root ?? null)
   const openLocalReview = useCallback((path: string): void => {
     if (!hasSession(sessionId)) return
-    if (!openReviewView(ctx, sessionId, path)) contextMenusOf(ctx)?.notify(t('diff.openReviewViewFailed'), false)
-  }, [ctx, sessionId, t])
+    if (!openReviewView(ctx, sessionId, path, menuSnapshot()?.root ?? null)) contextMenusOf(ctx)?.notify(t('diff.openReviewViewFailed'), false)
+  }, [ctx, sessionId, t, menuSnapshot])
   const menuSources = useCallback(
-    (): readonly MenuSource[] => (hasSession(sessionId) ? [controllerFor(sessionId)] : []),
-    [sessionId],
+    (): readonly MenuSource[] => {
+      if (!hasSession(sessionId)) return []
+      const directory = workingDirectorySource(ctx, sessionId)
+      return directory === undefined ? [controllerFor(sessionId)] : [controllerFor(sessionId), directory]
+    },
+    [ctx, sessionId],
   )
   // The comparison flows and the file-history filter are menu outcomes: the
   // request lives here so the picker reuses this panel's remote (and therefore
@@ -714,7 +728,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const reposCommands = useCallback((): ReposMenuCommands => reposCommandsRef.current, [])
 
   const panelMenu = usePanelMenu({
-    ctx, t, sessionId, repo, browseRoot: browseRootOf, useContextMenu, observe: menuSources,
+    ctx, t, sessionId, repo, browseRoot: browseRootOf, snapshot: menuSnapshot, useContextMenu, observe: menuSources,
     isGit: isGitRoot, capabilities,
     overviewCommands,
     overviewFacts,

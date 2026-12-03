@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DIRECTORY_VIEWS, FILE_VIEWS, IMAGE_VIEWS, platformActions } from '../../lib/testkit.mjs'
+import { CHANGE_FILE_VIEWS, DIRECTORY_VIEWS, FILE_VIEWS, IMAGE_VIEWS, platformActions } from '../../lib/testkit.mjs'
 
 /** A stand-in `contextMenus` service holding one canned action list. */
 function fakeService(views, options = {}) {
@@ -117,4 +117,42 @@ test('a submenu is kept whole under a whitelisted parent', async () => {
   const [action] = await platformActions(service, target, FILE_VIEWS, new AbortController().signal)
   assert.equal(action.label, 'Open with…')
   assert.deepEqual(action.children.map((c) => c.id), ['open-in-app.file/open/code'])
+})
+
+test('the changes whitelist borrows only sidebar, without broadening the browser whitelist', async () => {
+  const { service } = fakeService([
+    { id: 'open-in-app.file/sidebar', label: 'Sidebar', disabled: true, icon: { key: 'open-in-app.sidebar' } },
+    { id: 'open-in-app.file/float', label: 'Float' },
+  ])
+  const [action] = await platformActions(service, target, CHANGE_FILE_VIEWS, new AbortController().signal)
+  assert.deepEqual(CHANGE_FILE_VIEWS, ['open-in-app.file/sidebar'])
+  assert.ok(!FILE_VIEWS.includes(action.id))
+  assert.equal(action.disabled, true)
+  assert.deepEqual(action.icon, { key: 'open-in-app.sidebar' })
+})
+
+test('a guarded action checks before and after its fresh async resolution', async () => {
+  let valid = true
+  let release
+  const clicked = new Promise((resolve) => { release = resolve })
+  const calls = []
+  let resolves = 0
+  const service = { resolve: () => ({
+    ready: ++resolves === 1 ? Promise.resolve() : clicked,
+    source: { getSnapshot: () => [{ id: CHANGE_FILE_VIEWS[0], label: 'Sidebar' }] },
+    select: (id) => calls.push(id), dispose: () => {},
+  }) }
+  const [action] = await platformActions(service, target, CHANGE_FILE_VIEWS, new AbortController().signal, undefined, () => valid)
+  const pending = action.run()
+  valid = false
+  release()
+  await pending
+  assert.deepEqual(calls, [], 'the owner changed during the click resolution')
+  await action.run()
+  assert.equal(resolves, 2, 'a withdrawn target cannot even start another resolution')
+})
+
+test('a synchronous platform resolver failure degrades to no group', async () => {
+  const service = { resolve: () => { throw new Error('withdrawn') } }
+  assert.deepEqual(await platformActions(service, target, CHANGE_FILE_VIEWS, new AbortController().signal), [])
 })

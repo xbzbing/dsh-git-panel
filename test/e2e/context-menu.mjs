@@ -15,6 +15,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { DIRECTORY_VIEWS, FILE_VIEWS, IMAGE_VIEWS } from '../../lib/testkit.mjs'
+import { changeOpenScenario } from './context-menu-change-open-scenario.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const harness = 'file://' + resolve(DIR, 'harness.html')
@@ -712,14 +713,28 @@ await page.evaluate(async ({ snap }) => {
   window.__menuStub.contributions.splice(0)
   const entry = window.__getLoaded()
   const changed = {
-    ...snap, dirty: true, staged: 0, modified: 1, untracked: 0,
-    changes: [{ path: 'a.txt', status: 'M', staged: false, isDirectory: false }],
+    ...snap, dirty: true, staged: 2, modified: 3, untracked: 2,
+    changes: [
+      { path: 'a.txt', status: 'modified', staged: false, isDirectory: false },
+      { path: 'src/b.txt', status: 'modified', staged: false, isDirectory: false },
+      { path: 'src/staged.txt', status: 'modified', staged: true, isDirectory: false },
+      { path: 'src/新 name.txt', oldPath: 'src/old.txt', status: 'renamed', staged: true, isDirectory: false },
+      { path: 'new file.txt', status: 'untracked', staged: false, isDirectory: false },
+      { path: 'missing.txt', status: 'deleted', staged: false, isDirectory: false },
+      { path: 'generated/', status: 'untracked', staged: false, isDirectory: true },
+    ],
   }
+  window.__changeFixture = { snapshot: changed, snapshotReads: 0, diffQueries: [], reviews: [] }
+  window.__forgeChanges = { open: (target, params) => { window.__changeFixture.reviews.push({ target, params }) } }
+  window.__setSessionWorkingDirectory('sess-changes', snap.root)
   const connection = {
     rpc: {
       call: async (_c, endpoint, payload) => {
         const request = payload && payload.args && payload.args.request
-        if (endpoint === 'dbGitPanel/snapshot') return { ok: true, value: { ok: true, value: changed } }
+        if (endpoint === 'dbGitPanel/snapshot') {
+          window.__changeFixture.snapshotReads += 1
+          return { ok: true, value: { ok: true, value: window.__changeFixture.snapshot } }
+        }
         if (endpoint === 'dbGitPanel/query') {
           const q = request.query
           if (q.kind === 'repo-list') {
@@ -739,11 +754,14 @@ await page.evaluate(async ({ snap }) => {
               { index: 0, sha: 'stash0sha', message: 'WIP on main: abc', branch: 'main', relTime: '2 hours ago' },
             ] } } }
           }
-          if (q.kind === 'diff') return { ok: true, value: { ok: true, value: { kind: 'diff', path: q.path, text: '', truncated: false } } }
+          if (q.kind === 'diff') {
+            window.__changeFixture.diffQueries.push(q)
+            return { ok: true, value: { ok: true, value: { kind: 'diff', path: q.path, text: '', truncated: false } } }
+          }
         }
         if (endpoint === 'dbGitPanel/run') {
           window.__runs.push({ action: request.action })
-          return { ok: true, value: { ok: true, snapshot: changed } }
+          return { ok: true, value: { ok: true, snapshot: window.__changeFixture.snapshot } }
         }
         return { ok: false, error: { code: 'git-error', message: 'unhandled ' + endpoint } }
       },
@@ -752,7 +770,7 @@ await page.evaluate(async ({ snap }) => {
   const registered = {}
   const dictionaries = {}
   const ctx = {
-    get: (key) => ({ connection, contextMenus: window.__contextMenusStub, sessions: window.__sessionsStub })[key],
+    get: (key) => ({ connection, contextMenus: window.__contextMenusStub, sessions: window.__sessionsStub, forgeChanges: window.__forgeChanges })[key],
     effect: (cb) => { try { cb() } catch { /* ignore */ } },
     on: () => () => {},
     inject: (_deps, cb) => cb(ctx),
@@ -767,7 +785,8 @@ await page.evaluate(async ({ snap }) => {
   }
   entry.apply(ctx)
   await new Promise((r) => setTimeout(r, 300))
-  window.ReactDOM.createRoot(document.getElementById('panel')).render(
+  window.__changesReactRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
+  window.__changesReactRoot.render(
     registered['conversation.view'].component({ sessionId: 'sess-changes', useContextMenu: window.__useContextMenuStub }),
   )
   await new Promise((r) => setTimeout(r, 500))
@@ -788,10 +807,11 @@ assert.ok(changeTarget, 'the change row binds a context menu')
 assert.equal(changeTarget.kind, 'gitPanel.change')
 assert.equal(changeTarget.value.path, 'a.txt')
 assert.equal(changeTarget.value.staged, false)
+assert.equal(changeTarget.value.checkoutRoot, ROOT, 'the change gesture captures the Git snapshot root')
 assert.deepEqual(
   await page.evaluate(() => window.__menuStub.state.offered.map((a) => a.id)),
-  ['open-diff', 'stage', 'discard'],
-  'the diff, the stage direction and the discard confirm',
+  ['open-in-app.file/sidebar', 'open-diff', 'open-review', 'stage', 'discard'],
+  'the single official file entry leads; diff, review, stage and discard retain their order',
 )
 assert.equal(await page.evaluate(() => window.__menuStub.invoke('stage')), 'ok')
 await page.waitForTimeout(200)
@@ -821,6 +841,8 @@ assert.equal(await page.evaluate(() => window.__menuStub.invoke('stash-apply')),
 await page.waitForTimeout(200)
 const applied = await page.evaluate(() => window.__runs.filter((r) => r.action && r.action.kind === 'stash-apply'))
 assert.equal(applied.length, 1, 'a stash that arrived after the panel rendered still applies')
+
+await changeOpenScenario(page, ROOT)
 
 assert.deepEqual(errors, [], 'no page errors')
 await browser.close()

@@ -90,9 +90,13 @@ async function mount({ composer, forge, draft = true, size = [960, 720], diff = 
       ...(draft ? { state: { getSnapshot: () => ({ draft: window.__review.draft }) } } : {}),
     }
     const scope = { get: (key) => (key === 'conversation' ? { input: { for: () => input } } : undefined) }
+    const directory = { getSnapshot: () => snap.root, subscribe: () => () => {} }
     const services = {
       connection,
-      ...(composer ? { sessions: { scope: () => scope } } : {}),
+      ...(composer || forge ? { sessions: {
+        scope: () => composer ? scope : undefined,
+        binding: () => ({ session: { projections: { faceOf: () => directory } } }),
+      } } : {}),
       ...(forge ? { forgeChanges: { open: (target, params) => { window.__review.opened.push({ target, params }) } } } : {}),
     }
     const registered = {}

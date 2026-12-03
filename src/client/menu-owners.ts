@@ -84,6 +84,8 @@ export interface CommitTargetValue extends MenuIdentity {
  * unstage) and whether discarding is possible at all. */
 export interface ChangeTargetValue extends MenuIdentity {
   readonly path: string
+  /** Git root captured at the gesture, independent of the file browser's root. */
+  readonly checkoutRoot: string | null
   /** The row is the index side (already staged). */
   readonly staged: boolean
 }
@@ -132,7 +134,7 @@ export type GitMenuValue =
  * identity the panel facade fills in. `repo` stays optional on purpose — a
  * repository row names its own checkout, everything else inherits the panel's.
  */
-type MenuSeed<T> = Omit<T, 'sessionId' | 'owner' | 'repo'> & { readonly repo?: string }
+type MenuSeed<T> = Omit<T, 'sessionId' | 'owner' | 'repo' | 'checkoutRoot'> & { readonly repo?: string }
 
 export type MenuValueSeed =
   | MenuSeed<TreeTargetValue>

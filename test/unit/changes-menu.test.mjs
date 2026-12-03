@@ -133,3 +133,18 @@ test('the stage direction helpers ignore keys with no known side', () => {
   assert.deepEqual(pickStageTargets(keys), ['a'])
   assert.deepEqual(pickUnstageTargets(keys), ['a', 'b'])
 })
+
+test('official review opens only the right-clicked path, regardless of the checked batch or side', async () => {
+  const rec = recorder()
+  const reviewed = []
+  rec.commands.openReview = (path) => reviewed.push(path)
+  for (const staged of [false, true]) {
+    const actions = changeMenuActions(row('src/a.ts', staged), env, rec.commands, { busy: true }, new Set(['src/a.ts:s', 'src/a.ts:w', 'src/b.ts:w']))
+    assert.deepEqual(actions.slice(0, 2).map((a) => a.id), ['open-diff', 'open-review'])
+    assert.equal(byId(actions).get('open-review').label, 'menu.openReview')
+    assert.equal(byId(actions).get('open-review').disabled, undefined)
+    await byId(actions).get('open-review').run()
+  }
+  assert.deepEqual(reviewed, ['src/a.ts', 'src/a.ts'])
+  assert.deepEqual(rec.calls, [], 'no Git action is run by review navigation')
+})

@@ -20,6 +20,8 @@ import { changeKey, pickDiscardTargets, pickStageTargets, pickUnstageTargets } f
 export interface ChangesMenuCommands {
   /** Open the row's diff (path + side). */
   readonly openDiff: (path: string, staged: boolean) => void
+  /** Official local-review navigation, absent without a proven matching checkout. */
+  readonly openReview?: (path: string) => void
   /** Stage / unstage a path list. */
   readonly stage: (paths: readonly string[], staged: boolean) => void
   /** Open the discard confirm for a path list (working-tree rows only). */
@@ -63,6 +65,10 @@ export function changeMenuActions(
       failureLabel: env.t('overview.diffFailed'),
       run: () => cmds.openDiff(value.path, value.staged),
     },
+    ...(cmds.openReview === undefined ? [] : [{
+      id: 'open-review', label: env.t('menu.openReview'), icon: menuIcon('changes'),
+      failureLabel: env.t('diff.openReviewViewFailed'), run: () => cmds.openReview?.(value.path),
+    }]),
     {
       id: 'stage',
       label: groupLabel(value.staged ? 'menu.unstagePicked' : 'menu.stagePicked'),
