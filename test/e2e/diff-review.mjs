@@ -54,11 +54,14 @@ const errors = []
 
 /** Mount the panel with an optional composer (whose draft may be unreadable)
  * and an optional review bundle, in a panel box of the given size. */
-async function mount({ composer, forge, draft = true, size = [960, 720], diff = null }) {
+async function mount({ composer, forge, draft = true, size = [960, 720], diff = null, missingGlyph = false }) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message))
   await page.goto(harness)
+  if (missingGlyph) await page.evaluate(() => {
+    delete window.MOD['@deepseek-ai/dsh-client-ui-primitives'].IconFilesDiffOutlineRegular
+  })
   await page.addStyleTag({ content: THEME })
   await page.addScriptTag({ path: resolve(E2E, 'mock-rpc.mjs') })
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
@@ -93,20 +96,22 @@ async function mount({ composer, forge, draft = true, size = [960, 720], diff = 
     const directory = { getSnapshot: () => snap.root, subscribe: () => () => {} }
     const services = {
       connection,
+      ...(forge ? { contextMenus: window.__contextMenusStub } : {}),
       ...(composer || forge ? { sessions: {
         scope: () => composer ? scope : undefined,
         binding: () => ({ session: { projections: { faceOf: () => directory } } }),
       } } : {}),
       ...(forge ? { forgeChanges: { open: (target, params) => { window.__review.opened.push({ target, params }) } } } : {}),
     }
-    const registered = {}
+    const { entries: registered, slots, icons } = window.createGitPanelSlotsMock()
+    window.__reviewIcons = icons
     const dictionaries = {}
     const ctx = {
       get: (k) => services[k],
       effect: (cb) => { try { cb() } catch { /* ignore */ } },
       on: () => () => {},
       inject: (_d, cb) => cb(ctx),
-      slots: { inject: (_n, p) => p(), register: (reg, component) => { registered[reg.name] = { reg, component }; return () => {} } },
+      slots,
       locale: {
         register: (ns, dict) => { dictionaries[ns] = dict },
         bind: (ns) => (key, params) => {
@@ -410,6 +415,38 @@ assert.deepEqual(await page.evaluate(() => window.__review.opened), [
   { target: { sessionId: 'sess-1', source: { kind: 'local' } }, params: { path: 'a.txt' } },
 ])
 await page.close()
+
+// Glyph exports and optional services are independent. Keep the public entry
+// functional when forgeChanges exists but the shell lacks its glyph export.
+const missingGlyph = await mount({ composer: true, forge: true, missingGlyph: true })
+const fallback = await missingGlyph.evaluate(() => {
+  const icons = window.__reviewIcons
+  const toolbar = document.querySelector('.gp-diff__review-btn svg')
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = window.ReactDOM.createRoot(host)
+  const render = (key) => {
+    window.ReactDOM.flushSync(() => root.render(window.React.createElement(icons.get(key), { size: 14 })))
+    return host.querySelector('svg')?.outerHTML
+  }
+  try {
+    const menu = render('git-panel.review')
+    return {
+      sameMarkup: menu !== undefined && menu === toolbar?.outerHTML,
+      distinctFromQuote: menu !== render('git-panel.quote'),
+      distinctFromDiff: menu !== render('git-panel.changes'),
+      width: toolbar?.getAttribute('width'),
+      hidden: toolbar?.getAttribute('aria-hidden'),
+    }
+  } finally { root.unmount(); host.remove() }
+})
+assert.deepEqual(fallback, { sameMarkup: true, distinctFromQuote: true, distinctFromDiff: true, width: '14', hidden: 'true' },
+  'missing export uses one dedicated, decorative review glyph for menu and toolbar')
+await missingGlyph.locator('.gp-diff__review-btn').click()
+assert.deepEqual(await missingGlyph.evaluate(() => window.__review.opened), [
+  { target: { sessionId: 'sess-1', source: { kind: 'local' } }, params: { path: 'a.txt' } },
+], 'glyph fallback does not change review availability or navigation')
+await missingGlyph.close()
 
 // ── compact, with a composer whose draft cannot be read ─────────────────
 const compact = await mount({ composer: true, forge: true, draft: false, size: [360, 480] })

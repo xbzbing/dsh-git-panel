@@ -772,14 +772,15 @@ await page.evaluate(async ({ snap }) => {
       },
     },
   }
-  const registered = {}
+  const { entries: registered, slots, icons } = window.createGitPanelSlotsMock()
+  window.__changeMenuIcons = icons
   const dictionaries = {}
   const ctx = {
     get: (key) => ({ connection, contextMenus: window.__contextMenusStub, sessions: window.__sessionsStub, forgeChanges: window.__forgeChanges })[key],
     effect: (cb) => { try { cb() } catch { /* ignore */ } },
     on: () => () => {},
     inject: (_deps, cb) => cb(ctx),
-    slots: { inject: (_n, p) => p(), register: (reg, component) => { registered[reg.name] = { reg, component }; return () => {} } },
+    slots,
     locale: {
       register: (ns, dict) => { dictionaries[ns] = dict },
       bind: (ns) => (key, params) => {
