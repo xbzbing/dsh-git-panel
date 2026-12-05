@@ -8,10 +8,8 @@
  * a panel that is no longer on screen. `observe` is resolved the same way: an
  * open menu follows the snapshot of the panel it belongs to, not every panel's.
  *
- * The service is optional and may arrive after this plugin, so it is waited for
- * through a deferred injection instead of the plugin's own `inject` list — a
- * host without the menu package (dsh < 0.2.2-alpha.3) must not hold the whole
- * plugin back.
+ * The optional service is awaited by `menu-mount.ts`; this module only registers
+ * contributions once that service is available.
  */
 import { MENU_KINDS, menuOwner, type GitMenuValue, type MenuKind } from './menu-owners.js'
 import type { ClientCtx } from './rpc.js'

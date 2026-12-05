@@ -1,11 +1,12 @@
 /**
- * The context-menu mount: wait for the platform's menu service, then hold the
- * plugin's contributions and glyphs for the plugin's lifetime.
+ * The optional context-menu service is awaited through deferred injection, not
+ * the plugin's own inject list: a shell without it must not block this plugin.
+ * Once available, contributions and glyphs are held for the plugin's lifetime.
  *
  * Kept apart from `menu-register.ts` (pure builders, re-exported by the unit
  * test kit) because this is the one place that reaches for the shell's own
- * glyph. The review entry must look like the diff toolbar's review button, and
- * that button wears the platform's "Local changes" tab glyph.
+ * glyph. Review navigation and the toolbar share the platform's "Local changes"
+ * tab glyph when available, otherwise their dedicated local fallback.
  */
 import { registerMenuIcons } from './menu-icons.js'
 import { contextMenusOf, registerGitMenus } from './menu-register.js'
