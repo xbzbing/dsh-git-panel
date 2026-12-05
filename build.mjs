@@ -109,7 +109,7 @@ await esbuild.build({
   outfile: resolve(ROOT, 'lib/client.mermaid.js'),
   logLevel: 'info',
   banner: {
-    js: 'window.__ModuleLoader__.load({ id: "@xbzbing/dsh-git-panel", chunk: "client.mermaid.js", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;',
+    js: '/*! @license Mermaid (MIT); Pele (MIT), Copyright (c) 2026 kepano; ELK (EPL-2.0), Copyright (c) 2017 Kiel University and others, Copyright (c) 2021 Kiel University and others. Bundled/minified; licenses and corresponding source: THIRD_PARTY_NOTICES.md. */\nwindow.__ModuleLoader__.load({ id: "@xbzbing/dsh-git-panel", chunk: "client.mermaid.js", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;',
   },
   footer: {
     js: 'return module.exports;\n} });',
@@ -132,7 +132,7 @@ await esbuild.build({
   outfile: resolve(ROOT, 'lib/client.editor.js'),
   logLevel: 'info',
   banner: {
-    js: 'window.__ModuleLoader__.load({ id: "@xbzbing/dsh-git-panel", chunk: "client.editor.js", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;',
+    js: '/*! @license CodeMirror (MIT), Copyright (C) 2018-2021 by Marijn Haverbeke and others. Bundled/minified; license: third-party-licenses/codemirror-LICENSE.txt. */\nwindow.__ModuleLoader__.load({ id: "@xbzbing/dsh-git-panel", chunk: "client.editor.js", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;',
   },
   footer: {
     js: 'return module.exports;\n} });',

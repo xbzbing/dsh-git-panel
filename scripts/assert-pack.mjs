@@ -43,6 +43,12 @@ const REQUIRED = [
   'locale/pt.json',
   'icon.svg',
   'LICENSE',
+  'THIRD_PARTY_NOTICES.md',
+  'third-party-licenses/mermaid-LICENSE.txt',
+  'third-party-licenses/mermaid-THIRD_PARTY_NOTICES.txt',
+  'third-party-licenses/elkjs-LICENSE.md',
+  'third-party-licenses/Apache-2.0.txt',
+  'third-party-licenses/codemirror-LICENSE.txt',
 ]
 
 /** Files npm always ships, whatever `files` says. */

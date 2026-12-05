@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { runMermaidSafety } from './mermaid-safety-scenario.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -76,6 +77,7 @@ try {
   const narrowed = result.frames.filter((f) => f.width !== result.base.width || f.left !== result.base.left)
   assert.equal(narrowed.length, 0, `the page and the composer never move during a draw (saw ${JSON.stringify(narrowed[0])})`)
   assert.equal(result.leftover, 0, 'the off-screen render host is removed after each draw')
+  await runMermaidSafety(page)
   assert.deepEqual(errors, [])
   console.log(`mermaid-layout: PASS (${result.frames.length} frames, page ${result.base.width}px stable)`)
 } finally {
