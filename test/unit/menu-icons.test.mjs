@@ -22,7 +22,7 @@ const identity = { sessionId: 's', owner: 'o', repo: '' }
 const value = { ...identity, path: 'src/a.ts', root: '/work', ignored: false }
 
 const overviewCommands = { switchBranch: () => {}, filterRef: () => {}, openTagCreate: () => {}, openBranchDelete: () => {}, openRemoteBranchDelete: () => {}, openBranchCreate: () => {}, openBranchMerge: () => {}, openCherryPick: () => {}, openRevert: () => {}, openReset: () => {}, quote: () => {} }
-const changesCommands = { openDiff: () => {}, stage: () => {}, openDiscard: () => {}, stashApply: () => {}, stashPop: () => {}, openStashDrop: () => {} }
+const changesCommands = { openDiff: () => {}, openReview: () => {}, stage: () => {}, openDiscard: () => {}, stashApply: () => {}, stashPop: () => {}, openStashDrop: () => {} }
 const reposCommands = { fetch: () => {} }
 const pillCommands = { openTab: () => {}, fetch: () => {} }
 
@@ -36,7 +36,7 @@ function everyMenu() {
     ['branch', branchMenuActions({ ...identity, name: 'main', isCurrent: false, isRemote: false }, env, overviewCommands, { busy: false, branchDelete: true, branchCreate: true, branchMerge: true, currentBranch: 'main' })],
     ['branch-remote', branchMenuActions({ ...identity, name: 'origin/x', isCurrent: false, isRemote: true, ref: 'refs/remotes/origin/x' }, env, overviewCommands, { busy: false, remoteBranchDelete: true, branchCreate: true, branchMerge: true, currentBranch: 'main' })],
     ['commit', commitMenuActions({ ...identity, hash: 'a'.repeat(40), shortHash: 'aaaaaaa', subject: 's' }, env, overviewCommands, { busy: false, branchCreate: true, cherryPick: true, currentBranch: 'main' })],
-    ['change', changeMenuActions({ ...identity, path: 'a.ts', staged: false }, env, changesCommands, { busy: false }, new Set(), false)],
+    ['change', changeMenuActions({ ...identity, path: 'a.ts', staged: false }, env, changesCommands, { busy: false }, new Set(), true)],
     ['changeDir', changeDirMenuActions({ ...identity, path: 'src', staged: false, paths: ['src/a.ts'], discardable: ['src/a.ts'] }, env, changesCommands, { busy: false })],
     ['stash', stashMenuActions({ ...identity, sha: 'abc', label: 'WIP' }, env, changesCommands, { busy: false })],
     ['repos', repoRowMenuActions({ ...identity, root: '/work' }, env, [], reposCommands, { canFetch: true })],
@@ -84,6 +84,11 @@ test('each family uses its own glyph, not one shared blob', () => {
   assert.equal(icons.get('discard'), MENU_ICONS.discard)
   assert.equal(icons.get('stash-apply'), MENU_ICONS.stash)
   assert.equal(icons.get('fetch-remote'), MENU_ICONS.fetch)
+  // The review entry opens the sidebar's local-changes tab, so it wears that
+  // tab's glyph; the plain diff entry next to it must not share it.
+  assert.equal(icons.get('open-review'), MENU_ICONS.review)
+  assert.equal(icons.get('open-diff'), MENU_ICONS.changes)
+  assert.notEqual(icons.get('open-review'), icons.get('open-diff'))
 })
 
 test('every declared glyph is registered into the platform icon slot', () => {
@@ -107,6 +112,25 @@ test('every declared glyph is registered into the platform icon slot', () => {
   const noop = registerMenuIcons(bare)
   assert.doesNotThrow(() => noop())
   released()
+})
+
+test('a shell-owned glyph can replace one declared fallback', () => {
+  const registrations = []
+  const ctx = {
+    slots: {
+      inject: (_name, thunk) => thunk(),
+      register: (reg, component) => { registrations.push({ reg, component }); return () => {} },
+    },
+  }
+  registerMenuIcons(ctx)
+  const fallback = registrations.find((r) => r.reg.key === MENU_ICONS.review).component
+  registrations.length = 0
+  const shellGlyph = () => null
+  registerMenuIcons(ctx, { review: shellGlyph })
+  assert.equal(registrations.find((r) => r.reg.key === MENU_ICONS.review).component, shellGlyph,
+    'the review key takes the shell glyph')
+  assert.notEqual(fallback, shellGlyph, 'the table still holds a local guard for a shell without it')
+  assert.equal(registrations.length, Object.values(MENU_ICONS).length, 'an override changes one glyph, not the key set')
 })
 
 test('the keys are namespaced and unique', () => {

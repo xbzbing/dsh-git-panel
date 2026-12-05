@@ -12,8 +12,8 @@ import type { GitPanelRemote } from './rpc.js'
 import type { GitKey } from './locales.js'
 import { DiffView, type DiffMode } from './DiffView.js'
 import { renderDiffExpand, renderDiffModes } from './diff-controls.js'
-import { IconFilesDiffOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { ArrowLeftIcon, CloseIcon, ExitFullscreenIcon, FullscreenIcon, QuoteIcon } from './icons.js'
+import { ArrowLeftIcon, CloseIcon, ExitFullscreenIcon, FullscreenIcon } from './icons.js'
+import { REVIEW_GLYPH } from './review-glyph.js'
 import { pathCopyButton } from './path-copy-button.js'
 import type { CopyFeedback } from './copy-feedback.js'
 import { DiffCardFocus, type DiffCard } from './diff-card.js'
@@ -124,15 +124,15 @@ export function ChangesDiffPane(props: ChangesDiffPaneProps): JSX.Element {
         }, h(cardOpen ? ExitFullscreenIcon : FullscreenIcon, { size: 14 }))
         // The platform's own review tab for the session checkout: the same file,
         // with its comment records and code-host actions (ADR-0039). It wears
-        // that tab's glyph, so the button reads as "open Local changes"; a shell
-        // without the glyph has no such tab either, the quote glyph is a guard.
+        // that tab's glyph through the shared binding the change-row menu also
+        // uses, so the two entry points cannot drift.
         const reviewBtn = onOpenReviewView === undefined ? null : h('button', {
           key: 'review', type: 'button',
           className: 'gp-icon-btn gp-diff__review-btn',
           title: t('diff.openReviewView'),
           'aria-label': t('diff.openReviewView'),
           onClick: () => onOpenReviewView(diffPath.path),
-        }, h(IconFilesDiffOutlineRegular ?? QuoteIcon, { size: 14 }))
+        }, h(REVIEW_GLYPH, { size: 14 }))
         const cardClose = cardOpen
           ? h('button', {
             key: 'cardclose', ref: card.closeRef, type: 'button',

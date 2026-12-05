@@ -11,12 +11,17 @@
  * The glyphs are this plugin's own 16×16 stroke icons: they inherit
  * `currentColor`, so a danger entry's red reaches its icon without a second
  * rule, and they take the popped menu's sizing like any platform glyph.
+ *
+ * The table is also the fallback for glyphs the shell owns: `registerMenuIcons`
+ * accepts overrides, so the review entry can wear the same platform glyph as
+ * the diff toolbar's review button while the pure bundle (unit tests, older
+ * shells) keeps a local guard and never imports the platform package.
  */
 import type { JSX } from 'react'
 import { BranchIcon, CherryPickIcon, CommitIcon, CopyIcon, DiffIcon, FilesIcon, HistoryIcon, ListIcon, MergeIcon, QuoteIcon, RefreshIcon, RevertIcon, ResetIcon, StashIcon, StagePickedIcon, TagIcon, TrashIcon } from './icons.js'
 import type { ClientCtx } from './rpc.js'
 /** What a platform glyph takes: the popup passes its own size and class. */
-interface IconProps {
+export interface IconProps {
   readonly size?: number
   readonly className?: string
 }
@@ -43,10 +48,13 @@ const MENU_ICON_TABLE = {
   fetch: { key: 'git-panel.fetch', Icon: RefreshIcon },
   overview: { key: 'git-panel.overview', Icon: ListIcon },
   changes: { key: 'git-panel.changes', Icon: DiffIcon },
+  review: { key: 'git-panel.review', Icon: QuoteIcon },
   files: { key: 'git-panel.files', Icon: FilesIcon },
 } as const
 
 type MenuIconEntry = (typeof MENU_ICON_TABLE)[keyof typeof MENU_ICON_TABLE]
+/** What one registered glyph receives (the platform passes the action's icon). */
+export type MenuGlyph = (props: IconProps) => JSX.Element
 
 /** Stable icon keys. Changing one silently drops that entry's glyph (the slot
  * has no fallback), so they are pinned by a unit test. */
@@ -73,14 +81,18 @@ interface IconSlotProps extends IconProps {
  * Called from the same deferred injection that registers the menu
  * contributions: a host without the context-menu package has no slot to fill,
  * and registering into a slot that never exists would be dead wiring.
+ *
+ * `glyphs` lets the mount hand in a shell-owned picture for a key (the review
+ * entry wears the platform's "Local changes" tab glyph). The table's own
+ * component stays the local guard for older shells and the pure test bundle.
  */
-export function registerMenuIcons(ctx: ClientCtx): () => void {
+export function registerMenuIcons(ctx: ClientCtx, glyphs: Partial<Record<MenuIconName, MenuGlyph>> = {}): () => void {
   const released: Array<() => void> = []
   for (const [name, entry] of Object.entries(MENU_ICON_TABLE) as Array<[MenuIconName, MenuIconEntry]>) {
     try {
       const handle = ctx.slots.inject('contextMenu.icon', () => ctx.slots.register(
         { name: 'contextMenu.icon', key: MENU_ICONS[name] },
-        entry.Icon as (props: IconSlotProps) => JSX.Element,
+        (glyphs[name] ?? entry.Icon) as (props: IconSlotProps) => JSX.Element,
       ))
       if (typeof handle === 'function') released.push(handle as () => void)
     } catch {

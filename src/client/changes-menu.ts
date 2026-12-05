@@ -83,7 +83,9 @@ export function changeMenuActions(
       run: () => cmds.openDiff(value.path, value.staged),
     },
     ...(!reviewable || cmds.openReview === undefined ? [] : [{
-      id: 'open-review', label: env.t('menu.openReview'), icon: menuIcon('changes'),
+      // Its own glyph: the same one the diff toolbar's review button wears.
+      // Reusing `changes` here would make it read as a second "open diff".
+      id: 'open-review', label: env.t('menu.openReview'), icon: menuIcon('review'),
       failureLabel: env.t('diff.openReviewViewFailed'), run: () => cmds.openReview?.(value.path),
     }]),
     {
