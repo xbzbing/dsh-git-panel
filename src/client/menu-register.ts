@@ -14,7 +14,6 @@
  * plugin back.
  */
 import { MENU_KINDS, menuOwner, type GitMenuValue, type MenuKind } from './menu-owners.js'
-import { registerMenuIcons } from './menu-icons.js'
 import type { ClientCtx } from './rpc.js'
 import type { ContextMenusService, MenuSource } from './menu-types.js'
 
@@ -104,19 +103,6 @@ export function registerGitMenus(menus: ContextMenusService): () => void {
     released = true
     for (const off of unregister) { try { off() } catch { /* ignore */ } }
   }
-}
-
-/** Wait for the menu service, then hold the registrations for this plugin's
- * lifetime. */
-export function mountGitMenus(ctx: ClientCtx): void {
-  ctx.inject(['contextMenus'], (ready) => {
-    const menus = contextMenusOf(ready)
-    if (menus === undefined) return
-    ready.effect(() => registerGitMenus(menus), 'dsh-git-panel: menus')
-    // The glyphs those entries name live in the platform's icon slot, which the
-    // same package provides: a host without it has no menus to draw either.
-    ready.effect(() => registerMenuIcons(ready), 'dsh-git-panel: menu icons')
-  })
 }
 
 /** Sources an open menu follows for one captured target. Exported for the unit

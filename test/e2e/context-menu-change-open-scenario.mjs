@@ -146,6 +146,8 @@ export async function changeOpenScenario(page, root) {
     assert.deepEqual(menu.actions.map((a) => a.id), [SIDEBAR, 'open-diff', 'open-review', 'stage', ...(staged ? [] : ['discard'])], path + ': full menu order')
     assert.equal(menu.actions[0].label, '查看文件', path + ': only the borrowed sidebar label is mapped')
     assert.equal(menu.actions.find((action) => action.id === 'open-review').label, '侧边栏审查', path + ': review names its destination')
+    assert.deepEqual(menu.actions.find((action) => action.id === 'open-review').icon, { key: 'git-panel.review' }, path + ': review wears its own glyph')
+    assert.deepEqual(menu.actions.find((action) => action.id === 'open-diff').icon, { key: 'git-panel.changes' }, path + ': the diff entry keeps its glyph')
     assert.deepEqual(menu.actions[0].icon, { key: 'official-file-sidebar' }, path + ': the official icon survives')
     assert.equal(menu.actions[0].disabled, path === 'missing.txt', path + ': official disabled state survives')
     if (!staged) {
