@@ -18,7 +18,7 @@
  * shells) keeps a local guard and never imports the platform package.
  */
 import type { JSX } from 'react'
-import { BranchIcon, CherryPickIcon, CommitIcon, CopyIcon, DiffIcon, FilesIcon, HistoryIcon, ListIcon, MergeIcon, QuoteIcon, RefreshIcon, RevertIcon, ResetIcon, StashIcon, StagePickedIcon, TagIcon, TrashIcon } from './icons.js'
+import { BranchIcon, CherryPickIcon, CommitIcon, CopyIcon, DiffIcon, FilesIcon, HistoryIcon, ListIcon, MergeIcon, QuoteIcon, RefreshIcon, ReviewFallbackIcon, RevertIcon, ResetIcon, StashIcon, StagePickedIcon, TagIcon, TrashIcon } from './icons.js'
 import type { ClientCtx } from './rpc.js'
 /** What a platform glyph takes: the popup passes its own size and class. */
 export interface IconProps {
@@ -48,7 +48,7 @@ const MENU_ICON_TABLE = {
   fetch: { key: 'git-panel.fetch', Icon: RefreshIcon },
   overview: { key: 'git-panel.overview', Icon: ListIcon },
   changes: { key: 'git-panel.changes', Icon: DiffIcon },
-  review: { key: 'git-panel.review', Icon: QuoteIcon },
+  review: { key: 'git-panel.review', Icon: ReviewFallbackIcon },
   files: { key: 'git-panel.files', Icon: FilesIcon },
 } as const
 

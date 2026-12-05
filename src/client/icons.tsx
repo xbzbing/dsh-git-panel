@@ -30,6 +30,17 @@ export function DiffIcon({ size }: IconProps): JSX.Element {
   return svg([h('path', { key: 'a', d: 'M4 2v8' }), h('path', { key: 'b', d: 'M2 4h4' }), h('circle', { key: 'c', cx: 4, cy: 12, r: 1.6 }), h('circle', { key: 'd', cx: 12, cy: 4, r: 1.6 }), h('path', { key: 'e', d: 'M12 6v4' }), h('path', { key: 'f', d: 'M10 12h4' })], size)
 }
 
+/** Stacked files with +/−: review navigation when the platform glyph is absent.
+ * Distinct from both the branch-shaped diff glyph and composer quote arrow. */
+export function ReviewFallbackIcon({ size, className }: IconProps): JSX.Element {
+  return svg([
+    h('path', { key: 'back', d: 'M5.5 5V2.5h7v9h-2' }),
+    h('rect', { key: 'front', x: 2.5, y: 5, width: 8, height: 9, rx: 1.3 }),
+    h('path', { key: 'plus', d: 'M6.5 7v3M5 8.5h3' }),
+    h('path', { key: 'minus', d: 'M5 11.5h3' }),
+  ], size, true, className)
+}
+
 /** Single-side preview of the old file: a page whose left pane is filled. */
 export function BeforeIcon({ size, className }: IconProps): JSX.Element {
   return svg([

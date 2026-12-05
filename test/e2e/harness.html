@@ -358,6 +358,29 @@
       },
     },
   };
+  // Each mount owns its slot registry. Keyed icons must not overwrite each
+  // other in the ordinary name-only entries used to retrieve panel components.
+  window.createGitPanelSlotsMock = function () {
+    var entries = {}
+    var icons = new Map()
+    return {
+      entries: entries,
+      icons: icons,
+      slots: {
+        inject: function (_name, provider) { return provider() },
+        register: function (reg, component) {
+          var entry = { reg: reg, component: component }
+          if (reg.name === 'contextMenu.icon') icons.set(reg.key, component)
+          else entries[reg.name] = entry
+          return function () {
+            if (reg.name === 'contextMenu.icon') {
+              if (icons.get(reg.key) === component) icons.delete(reg.key)
+            } else if (entries[reg.name] === entry) delete entries[reg.name]
+          }
+        },
+      },
+    }
+  };
   // ── context-menu stubs (dsh >= 0.2.2-alpha.3) ────────────────────────────
   // The platform's menu package is external to the plugin bundle, so the
   // harness supplies the two faces the plugin consumes: the `contextMenus`

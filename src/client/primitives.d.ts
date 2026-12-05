@@ -127,8 +127,8 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     readonly size?: number
     readonly className?: string
   }) => JSX.Element
-  /** The glyph of the platform's "Local changes" tab (dsh 0.2.3+, which also
-   * brings that tab). Undefined on an older shell, so callers keep a fallback. */
+  /** Glyph used by the optional "Local changes" tab, verified in 0.2.3-alpha.3.
+   * Export availability is separate from the review service; keep a fallback. */
   export const IconFilesDiffOutlineRegular: ((props: {
     readonly size?: number
     readonly className?: string

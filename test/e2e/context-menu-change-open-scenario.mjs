@@ -118,6 +118,28 @@ export async function changeOpenScenario(page, root) {
   assert.equal(before.active, 'a.txt', 'the left-click opened a.txt in the plugin diff')
   assert.ok(before.slider && before.slider[3] > 0, 'the active row has a measurable slider')
 
+  const reviewMenu = await openMenu(page, 'a.txt')
+  const glyph = await page.evaluate((key) => {
+    const Icon = window.__changeMenuIcons.get(key)
+    if (typeof Icon !== 'function') return null
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = window.ReactDOM.createRoot(host)
+    try {
+      window.ReactDOM.flushSync(() => root.render(window.React.createElement(Icon, { size: 14 })))
+      const svg = host.querySelector('svg')
+      const toolbar = document.querySelector('.gp-diff__review-btn svg')
+      return {
+        platformComponent: Icon === window.MOD['@deepseek-ai/dsh-client-ui-primitives'].IconFilesDiffOutlineRegular,
+        menuMark: svg?.hasAttribute('data-files-diff'),
+        toolbarMark: toolbar?.hasAttribute('data-files-diff'),
+        sameMarkup: svg?.outerHTML === toolbar?.outerHTML,
+      }
+    } finally { root.unmount(); host.remove() }
+  }, reviewMenu.actions.find((action) => action.id === 'open-review').icon.key)
+  assert.deepEqual(glyph, { platformComponent: true, menuMark: true, toolbarMark: true, sameMarkup: true },
+    'the real apply/mount registers the same platform glyph rendered by the review toolbar')
+
   // The change target needs its own keyboard regression: the file browser's
   // Shift+F10 binding does not prove checkoutRoot is captured for this family.
   await page.evaluate(() => window.__menuStub.clear())

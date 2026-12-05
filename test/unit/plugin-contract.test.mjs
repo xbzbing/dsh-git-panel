@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import * as host from '../../lib/host/index.js'
+import { MENU_ICONS } from '../../lib/testkit.mjs'
 
 test('host bundle exports the plugin object + GitPanelService', () => {
   const plugin = host.default
@@ -122,12 +123,12 @@ test('cordis.patch.yml config matches DEFAULT_CONFIG', () => {
 })
 
 /** One React/react-dom stub, shared by every client-factory test. */
-function sandboxRequire() {
+function sandboxRequire(primitives = { MarkdownText: () => ({}) }) {
   return (spec) => {
     if (spec === 'react') return { createElement: () => ({}), useState: () => [null, () => {}], useEffect: () => {}, useRef: () => ({ current: null }), useMemo: (f) => f(), useCallback: (f) => f, useLayoutEffect: () => {}, memo: (c) => c, Fragment: 'fragment', createContext: (value) => ({ _value: value, Provider: 'provider' }), useContext: () => undefined }
     if (spec === 'react-dom') return { createPortal: () => ({}) }
     if (spec === 'react/jsx-runtime') return { jsx: () => ({}), jsxs: () => ({}), Fragment: 'fragment' }
-    if (spec === '@deepseek-ai/dsh-client-ui-primitives') return { MarkdownText: () => ({}) }
+    if (spec === '@deepseek-ai/dsh-client-ui-primitives') return primitives
     throw new Error('unexpected require: ' + spec)
   }
 }
@@ -216,6 +217,50 @@ test('apply registers the conversation.view panel and input.left marker', () => 
   // The two halves meet on one name: the client registers its dictionaries
   // (and prefixes every RPC endpoint) with the host's service key.
   assert.deepEqual([...new Set(namespaces)], [host.SERVICE_KEY], 'client namespace equals the host service key')
+})
+
+/** Exercise the shipped apply → deferred mount → keyed slot registration chain,
+ * not just registerMenuIcons' ability to accept an arbitrary override. */
+function mountedMenuIcons(primitives) {
+  const plugin = loadClient().factory(sandboxRequire(primitives))
+  const icons = new Map()
+  const disposers = []
+  const ctx = {
+    get: (key) => key === 'contextMenus' ? { register: () => () => {} } : undefined,
+    effect: (cb) => { const off = cb(); if (typeof off === 'function') disposers.push(off) },
+    on: () => () => {},
+    inject: (_deps, cb) => cb(ctx),
+    slots: {
+      inject: (_name, provider) => provider(),
+      register: (reg, component) => {
+        if (reg.name === 'contextMenu.icon') icons.set(reg.key, component)
+        return () => { if (reg.name === 'contextMenu.icon') icons.delete(reg.key) }
+      },
+    },
+    locale: { register: () => () => {}, bind: () => (k) => k },
+  }
+  plugin.apply(ctx)
+  return { icons, dispose: () => { for (const off of disposers.reverse()) off() } }
+}
+
+test('shipped menu mount registers the platform review glyph and releases its slots', () => {
+  const platformGlyph = () => null
+  const mounted = mountedMenuIcons({ IconFilesDiffOutlineRegular: platformGlyph })
+  assert.equal(mounted.icons.get(MENU_ICONS.review), platformGlyph,
+    'apply must pass REVIEW_GLYPH to the review key, not leave its fallback')
+  assert.deepEqual([...mounted.icons.keys()].sort(), Object.values(MENU_ICONS).sort())
+  assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.quote))
+  mounted.dispose()
+  assert.equal(mounted.icons.size, 0, 'plugin teardown releases the keyed icon registrations')
+})
+
+test('shipped menu mount without the platform glyph keeps review distinct from quote and diff', () => {
+  const mounted = mountedMenuIcons({})
+  assert.equal(typeof mounted.icons.get(MENU_ICONS.review), 'function')
+  assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.quote),
+    'glyph availability cannot make the review entry look like a composer quote')
+  assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.changes))
+  mounted.dispose()
 })
 
 // DSH STORE's catalog automation blocks install when an install-time lifecycle
