@@ -131,6 +131,7 @@ export function useRowSlider({ activeSelector, deps, collapsed = false, host: sh
   }, [activeSelector, measure, ref])
 
   const slider = h('span', {
+    key: 'row-slider',
     className: 'gp-rowslider'
       + (box === null || !shown ? ' gp-rowslider--off' : '')
       + (settled ? ' gp-rowslider--settled' : ''),

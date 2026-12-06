@@ -9,45 +9,71 @@
  * `_tmp-ceiling.mjs` themselves — this module starts no git process on import.
  */
 import { spawn as nodeSpawn } from 'node:child_process'
+import assert from 'node:assert/strict'
 import { createGitRunner, DEFAULT_CONFIG } from '../../lib/host/index.js'
 
 /** child_process-backed subprocess service matching SubprocessLike.
- * Mirrors the production collector's bounds: stdout/stderr past the spec's
- * `maxBytes` kill the child and are reported `lossy` (the spill-file half of
- * the production contract has no meaning here — the test runner reads only
- * the in-memory tail). */
+ * Keeps the same byte-bounded tail as a provider with unavailable spill storage.
+ * Full spill recovery is exercised separately against the pinned real providers. */
 export const subprocess = {
   spawn(spec) {
+    const maxOut = spec.stdio.stdout.maxBytes
+    const maxErr = spec.stdio.stderr.maxBytes
+    assert.ok(Number.isSafeInteger(maxOut) && maxOut > 0, 'stdout needs a flat finite byte cap')
+    assert.ok(Number.isSafeInteger(maxErr) && maxErr > 0, 'stderr needs a flat finite byte cap')
+    if (spec.signal?.aborted) {
+      const error = new Error('aborted before spawn')
+      error.name = 'AbortError'
+      throw error
+    }
     const child = nodeSpawn(spec.argv[0], spec.argv.slice(1), {
       cwd: spec.cwd,
       env: { ...process.env, ...(spec.env ?? {}) },
     })
-    if (typeof spec.stdio.stdin === 'object') child.stdin.end(spec.stdio.stdin.data)
-    else child.stdin.end()
-    const maxOut = spec.stdio.stdout?.collect?.maxBytes ?? Infinity
-    const maxErr = spec.stdio.stderr?.collect?.maxBytes ?? Infinity
-    let out = ''
-    let err = ''
+    let out = Buffer.alloc(0)
+    let err = Buffer.alloc(0)
     let outLossy = false
     let errLossy = false
-    const overflow = () => { child.kill('SIGKILL') }
     child.stdout.on('data', (d) => {
-      if (out.length + d.length > maxOut) { outLossy = true; overflow(); return }
-      out += d
+      outLossy ||= out.length + d.length > maxOut
+      out = Buffer.concat([out, d]).subarray(-maxOut)
     })
     child.stderr.on('data', (d) => {
-      if (err.length + d.length > maxErr) { errLossy = true; overflow(); return }
-      err += d
+      errLossy ||= err.length + d.length > maxErr
+      err = Buffer.concat([err, d]).subarray(-maxErr)
     })
     const done = new Promise((resolve, reject) => {
-      child.on('error', reject)
-      child.on('close', (code, signal) => resolve({ exitCode: code, signal }))
+      let settled = false
+      let aborting = false
+      let killTimer
+      const cleanup = () => {
+        settled = true
+        clearTimeout(killTimer)
+        spec.signal?.removeEventListener('abort', onAbort)
+        child.removeListener('error', onError)
+        child.removeListener('close', onClose)
+      }
+      const onError = (error) => { cleanup(); reject(error) }
+      const onClose = (code, signal) => { cleanup(); resolve({ exitCode: code, signal }) }
+      const onAbort = () => {
+        if (settled || aborting) return
+        aborting = true
+        // Node terminates Windows children immediately; POSIX gets TERM then KILL.
+        killTimer = setTimeout(() => { if (!settled) child.kill('SIGKILL') }, spec.graceMs ?? 200)
+        child.kill('SIGTERM')
+      }
+      child.once('error', onError)
+      child.once('close', onClose)
+      spec.signal?.addEventListener('abort', onAbort, { once: true })
+      if (spec.signal?.aborted) onAbort()
     })
+    if (typeof spec.stdio.stdin === 'object') child.stdin.end(spec.stdio.stdin.data)
+    else child.stdin.end()
     return {
       done,
       collected: {
-        stdout: { readFrom: () => ({ text: out, lossy: outLossy }) },
-        stderr: { readFrom: () => ({ text: err, lossy: errLossy }) },
+        stdout: { readFrom: () => ({ text: out.toString('utf8'), lossy: outLossy }) },
+        stderr: { readFrom: () => ({ text: err.toString('utf8'), lossy: errLossy }) },
       },
     }
   },

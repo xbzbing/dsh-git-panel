@@ -74,10 +74,10 @@ export interface BranchScrollProps {
  * measured from. */
 export function BranchScroll({ tree, treeError, activeRef, closed, cbs, trees }: BranchScrollProps): JSX.Element {
   const slider = useRowSlider({ activeSelector: '.gp-branch-row--active', deps: [activeRef, tree, trees, closed] })
-  return h('div', { className: 'gp-col-left__scroll', ref: slider.ref }, [
+  return h('div', { className: 'gp-col-left__scroll', ref: slider.ref },
     slider.slider,
     renderBranchList(tree, treeError, activeRef, closed, cbs, trees),
-  ])
+  )
 }
 
 function renderBranchList(tree: BranchTree | null, treeError: boolean, activeRef: string | null, closed: ReadonlySet<string>, cb: BranchCbs, trees: BranchTrees): JSX.Element {
@@ -261,4 +261,3 @@ function BranchSheet({ tree, treeError, activeRef, closed, cb, trees, lead }: {
   ]))
   return createPortal(sheet, document.body, 'branch-filter-sheet')
 }
-

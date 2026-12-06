@@ -18,6 +18,7 @@ import { chromium, devices } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import { watchPageErrors } from './page-errors.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const THEME = `body{margin:0;font:13px system-ui,sans-serif;--dsh-composer-height:0px;
@@ -104,8 +105,7 @@ async function openPanel(snapshot, { panelWidth = 1000, panelHeight = 764, phone
   const page = await browser.newPage(phone
     ? { ...devices['Pixel 5'], viewport: { width: 390, height: 844 } }
     : { viewport: { width: 1440, height: 900 } })
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
-  page.on('pageerror', (error) => consoleErrors.push('PAGEERROR ' + error.message))
+  watchPageErrors(page, consoleErrors)
   await mountPanel(page, snapshot, { panelWidth, panelHeight, folded })
   return page
 }
@@ -413,6 +413,6 @@ async function menuState(page) {
   await page.close()
 }
 
-assert.deepEqual(consoleErrors, [], 'zero console errors')
 await browser.close()
+assert.deepEqual(consoleErrors, [], 'zero console warnings, errors or page exceptions')
 console.log('commit-split: ok')

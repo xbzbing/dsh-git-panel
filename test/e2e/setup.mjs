@@ -1,12 +1,12 @@
 /**
- * E2E fixture setup: copy the built client bundle and the React UMD runtimes
- * into test/e2e/ so harness.html can load them via <script>. Run before the
- * e2e runners. Idempotent; the copied files are gitignored.
+ * Bundle the selected React ESM entry points into a synchronous file:// script.
+ * Both lanes use the real renderer and jsx-runtime; React 19 has no UMD build.
  */
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import { build } from 'esbuild'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(DIR, '..', '..')
@@ -16,47 +16,47 @@ function need(path, hint) {
   return path
 }
 
-// Runtime deps resolve by Node's own up-the-tree rules (a git worktree has no
-// node_modules of its own; the shared install lives in the main checkout).
-// React's `exports` map hides the /umd subpath, so anchor on package.json.
-const require = createRequire(import.meta.url)
-function dep(pkg, rel, hint) {
-  let root
-  try {
-    root = dirname(require.resolve(`${pkg}/package.json`))
-  } catch {
-    throw new Error(`missing ${pkg} — ${hint}`)
+export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 'lib') } = {}) {
+  const require = createRequire(resolve(reactDir, 'package.json'))
+  for (const name of ['client.js', 'client.editor.js']) {
+    copyFileSync(need(resolve(libDir, name), 'run `node build.mjs` first'), resolve(dir, name))
   }
-  return need(resolve(root, rel), hint)
+  await build({
+    stdin: {
+      contents: [
+        'import * as React from "react";',
+        'import * as DOM from "react-dom";',
+        'import * as Client from "react-dom/client";',
+        'import * as JSX from "react/jsx-runtime";',
+        'window.React = React; window.ReactDOMModule = DOM;',
+        'window.ReactDOMClient = Client; window.ReactDOM = {...DOM, ...Client};',
+        'window.jsxRuntime = JSX;',
+      ].join('\n'),
+      resolveDir: reactDir,
+    },
+    bundle: true, format: 'iife', platform: 'browser', target: 'es2022',
+    // Match the shipped shell; opt into development mode for warning diagnosis.
+    define: { 'process.env.NODE_ENV': JSON.stringify(process.env.E2E_REACT_MODE ?? 'production') },
+    outfile: resolve(dir, 'react-runtime.js'),
+  })
+  await build({
+    entryPoints: [resolve(ROOT, 'src/client/inert.ts')],
+    bundle: true, format: 'iife', globalName: 'inertFixture', external: ['react'],
+    outfile: resolve(dir, 'inert-fixture.js'),
+    // The helper must consume this lane's same React, never a bundled second copy.
+    banner: { js: '(function(){const require = () => window.React;' },
+    footer: { js: 'window.inertFixture = inertFixture;})();' },
+  })
+  await build({
+    entryPoints: [resolve(ROOT, 'src/client/ImageZoom.tsx')],
+    bundle: true, format: 'iife', globalName: 'imageFixture', external: ['react', 'react-dom'],
+    outfile: resolve(dir, 'image-fixture.js'),
+    banner: { js: '(function(){const require = (id) => id === "react" ? window.React : window.ReactDOMModule;' },
+    footer: { js: 'window.imageFixture = imageFixture;})();' },
+  })
+  const version = require('react/package.json').version
+  console.log(`e2e fixtures: React ${version} in ${dir}`)
+  return version
 }
 
-// Built client bundle.
-need(resolve(ROOT, 'lib/client.js'), 'run `node build.mjs` first')
-copyFileSync(resolve(ROOT, 'lib/client.js'), resolve(DIR, 'client.js'))
-// The editor chunk is loaded for real (harness.html `require.async`), so the
-// e2e runs exercise the shipped CodeMirror bundle.
-need(resolve(ROOT, 'lib/client.editor.js'), 'run `node build.mjs` first')
-copyFileSync(resolve(ROOT, 'lib/client.editor.js'), resolve(DIR, 'client.editor.js'))
-
-// React + ReactDOM UMD production builds. NOTE: React 19 removed the /umd
-// entrypoints; this fixture (and the pinned react 18.3.1 devDep) depends on
-// them, so bumping React past 18 requires vendoring these files instead.
-copyFileSync(dep('react', 'umd/react.production.min.js', 'install react (18.x; React 19 dropped /umd)'), resolve(DIR, 'react.production.min.js'))
-copyFileSync(dep('react-dom', 'umd/react-dom.production.min.js', 'install react-dom (18.x; React 19 dropped /umd)'), resolve(DIR, 'react-dom.production.min.js'))
-
-// Minimal jsx-runtime shim over React.createElement (UMD ships none).
-writeFileSync(resolve(DIR, 'react-jsx-runtime.js'), `(function(){
-  var R = window.React;
-  function jsx(type, props, key){
-    var config = {}; for (var k in props) if (k !== 'children') config[k] = props[k];
-    if (key !== undefined) config.key = key;
-    var children = props && props.children;
-    if (children === undefined) return R.createElement(type, config);
-    if (Array.isArray(children)) return R.createElement.apply(null, [type, config].concat(children));
-    return R.createElement(type, config, children);
-  }
-  window.jsxRuntime = { jsx: jsx, jsxs: jsx, Fragment: R.Fragment };
-})();
-`)
-
-console.log('e2e fixtures ready in', DIR)
+if (process.argv[1] === fileURLToPath(import.meta.url)) await setup()

@@ -149,9 +149,13 @@ export function ZoomableImage({ src, alt, t, viewportClass, fullscreen = true, o
     anchorRef.current = null
     gestureRef.current = null
     setMode('fit')
-    setNat(null)
+    // A cached image can load before passive effects; keep its decoded size.
+    const img = imgRef.current
+    const loaded = img !== null && img.complete && img.naturalWidth > 0
+    setNat(loaded ? { w: img.naturalWidth, h: img.naturalHeight } : null)
     setFitPct(null)
-  }, [src])
+    if (loaded) measureFit()
+  }, [src, measureFit])
 
   // One-time listeners on the wrapper (bubbling covers img + bar). Registered
   // with refs so handlers never need re-registering mid-gesture.
@@ -277,7 +281,7 @@ export function ZoomableImage({ src, alt, t, viewportClass, fullscreen = true, o
 
   const onLoaded = useCallback((): void => {
     const img = imgRef.current
-    if (img === null) return
+    if (img === null || !img.complete || img.naturalWidth === 0) return
     setNat({ w: img.naturalWidth, h: img.naturalHeight })
     if (modeRef.current === 'fit') measureFit()
   }, [measureFit])

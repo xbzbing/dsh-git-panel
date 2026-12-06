@@ -23,12 +23,17 @@ graphify-out/
 coverage/
 .nyc_output/
 
-# E2E vendored artifacts (copied at test time by test/e2e/setup.mjs)
+# E2E artifacts (copied/bundled at test time by test/e2e/setup.mjs)
 test/e2e/client.js
 test/e2e/client.editor.js
 test/e2e/react.production.min.js
 test/e2e/react-dom.production.min.js
 test/e2e/react-jsx-runtime.js
+test/e2e/react-runtime.js
+test/e2e/inert-fixture.js
+test/e2e/image-fixture.js
+test/compat/react19/.fixtures-*/
+test/compat/.fixtures-*/
 
 # Playwright browser cache / reports
 ms-playwright/

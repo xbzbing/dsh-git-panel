@@ -31,6 +31,8 @@ import { fileURLToPath } from 'node:url'
 // carry no assertions, so they could never fail — run them by hand for visual
 // review instead of spending gate time on an always-green exit.
 const RUNNERS = [
+  'react-runtime',
+  'image-load',
   // run2 / run4 are scenario modules now, merged into run and run3.
   'run', 'run3', 'run5',
   'branch-tree-review', 'filtered-graph', 'graph-filter-transition',
@@ -158,7 +160,10 @@ function run(runner) {
   })
 }
 
-const queue = [...RUNNERS]
+// A focused iteration still goes through this aggregator; unknown names fail.
+const selected = process.env.E2E_RUNNERS?.split(',') ?? RUNNERS
+if (selected.some((runner) => !RUNNERS.includes(runner))) throw new Error('unknown E2E_RUNNERS selection')
+const queue = [...selected]
 const failed = []
 const worker = async () => {
   while (queue.length > 0) {
@@ -176,11 +181,11 @@ const worker = async () => {
   }
 }
 
-console.log(`e2e: ${RUNNERS.length} runners, ${CONCURRENCY} at a time` + (requested !== CONCURRENCY ? ` (requested ${requested})` : ''))
-await Promise.all(Array.from({ length: Math.min(CONCURRENCY, RUNNERS.length) }, worker))
+console.log(`e2e: ${selected.length} runners, ${CONCURRENCY} at a time` + (requested !== CONCURRENCY ? ` (requested ${requested})` : ''))
+await Promise.all(Array.from({ length: Math.min(CONCURRENCY, selected.length) }, worker))
 
 if (failed.length > 0) {
-  console.error(`\ne2e: ${failed.length}/${RUNNERS.length} runners FAILED:\n  - ${failed.join('\n  - ')}`)
+  console.error(`\ne2e: ${failed.length}/${selected.length} runners FAILED:\n  - ${failed.join('\n  - ')}`)
   process.exit(1)
 }
-console.log(`\ne2e: all ${RUNNERS.length} runners PASS`)
+console.log(`\ne2e: all ${selected.length} runners PASS`)

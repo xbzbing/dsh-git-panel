@@ -1,47 +1,16 @@
 /**
  * Git command execution over the host subprocess service.
  *
- * Only a tiny slice of the subprocess contract is needed; it is declared
- * structurally here so the plugin builds standalone while staying wire
- * compatible with the host `subprocess` service.
+ * Only a tiny slice of the subprocess contract is needed; its types come from
+ * the host so output dispositions cannot drift behind a structural cast.
  */
 import { readFile } from 'node:fs/promises'
+import type { SubprocessHandle, SubprocessOutputRead, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { FILE_COPY_MAX_BYTES } from './types.js'
 
-interface CollectDisposition {
-  readonly collect: {
-    readonly maxBytes: number
-    readonly spill?: { readonly maxBytes: number }
-  }
-}
-
-interface SpawnSpec {
-  readonly argv: readonly string[]
-  readonly cwd: string
-  readonly stdio: {
-    readonly stdin: 'ignore' | { readonly data: string }
-    readonly stdout: CollectDisposition
-    readonly stderr: CollectDisposition
-  }
-  readonly graceMs: number
-  readonly signal?: AbortSignal
-  /** Explicit child env entries merged onto the service's scrubbed base. */
-  readonly env?: Readonly<Record<string, string | undefined>>
-}
-
-interface OutputRead {
-  readonly text: string
-  readonly lossy: boolean
-  readonly spillPath?: string
-}
-
-interface SpawnHandle {
-  readonly done: Promise<{ readonly exitCode: number | null; readonly signal: NodeJS.Signals | null }>
-  readonly collected: {
-    readonly stdout?: { readFrom(fromByte: number): OutputRead }
-    readonly stderr?: { readFrom(fromByte: number): OutputRead }
-  }
-}
+type SpawnSpec = Pick<SubprocessSpawnSpec, 'argv' | 'cwd' | 'stdio' | 'graceMs' | 'signal' | 'env'>
+type OutputRead = Pick<SubprocessOutputRead, 'text' | 'lossy' | 'spillPath'>
+type SpawnHandle = Pick<SubprocessHandle, 'done' | 'collected'>
 
 /** Minimal subprocess service face the adapter consumes. */
 export interface SubprocessLike {
@@ -101,44 +70,45 @@ export function createGitRunner(subprocess: SubprocessLike, timeoutMs: number, m
         const signal = opts.signal === undefined
           ? controller.signal
           : AbortSignal.any([controller.signal, opts.signal])
-        const handle = subprocess.spawn({
-          argv,
-          cwd: opts.cwd,
-          env: {
-            // Never let a network command (fetch/pull) block on an interactive
-            // credential or host-key prompt: with stdin ignored git would hang
-            // until the timeout. GIT_TERMINAL_PROMPT=0 makes it fail fast instead,
-            // and is harmless for the non-network commands that share this runner.
-            GIT_TERMINAL_PROMPT: '0',
-            // Read-only commands (`status`, `diff`) refresh the stat cache and
-            // write `.git/index` behind an `index.lock`; a user or agent running
-            // `git add` at that moment then fails on the lock. Optional locks off
-            // keeps those refresh writes out of the index; commands that must
-            // write it (add/commit/restore) take their own lock as usual.
-            GIT_OPTIONAL_LOCKS: '0',
-            // Path arguments are work-tree paths from git's own output, never
-            // patterns: with pathspec expansion on, a name containing glob
-            // metacharacters (`app/[id].tsx`) or magic (`:/`) also matches other
-            // files, so a discard would rewrite them. Commands that consume
-            // pathspecs themselves (`check-ignore`, `stash -u`) reject or misread
-            // the literal flag. The opposite case is `log` / `rev-list`, whose
-            // pattern this plugin builds: a GIT_*PATHSPECS setting inherited from
-            // the shell would silently change that pattern (literal or no-glob
-            // finds nothing, glob stops `*` at a `/`), so their expansion mode is
-            // pinned as well. See pathspecEnv.
-            ...pathspecEnv(argv),
-            ...opts.env,
-          },
-          stdio: {
-            stdin: opts.stdinData === undefined ? 'ignore' : { data: opts.stdinData },
-            stdout: { collect: { maxBytes: stdoutMaxBytes, spill: { maxBytes: spillMaxBytes } } },
-            stderr: { collect: { maxBytes, spill: { maxBytes: spillMaxBytes } } },
-          },
-          graceMs: 200,
-          signal,
-        })
+        let handle: SpawnHandle
         let outcome: Awaited<SpawnHandle['done']>
         try {
+          handle = subprocess.spawn({
+            argv,
+            cwd: opts.cwd,
+            env: {
+              // Never let a network command (fetch/pull) block on an interactive
+              // credential or host-key prompt: with stdin ignored git would hang
+              // until the timeout. GIT_TERMINAL_PROMPT=0 makes it fail fast instead,
+              // and is harmless for the non-network commands that share this runner.
+              GIT_TERMINAL_PROMPT: '0',
+              // Read-only commands (`status`, `diff`) refresh the stat cache and
+              // write `.git/index` behind an `index.lock`; a user or agent running
+              // `git add` at that moment then fails on the lock. Optional locks off
+              // keeps those refresh writes out of the index; commands that must
+              // write it (add/commit/restore) take their own lock as usual.
+              GIT_OPTIONAL_LOCKS: '0',
+              // Path arguments are work-tree paths from git's own output, never
+              // patterns: with pathspec expansion on, a name containing glob
+              // metacharacters (`app/[id].tsx`) or magic (`:/`) also matches other
+              // files, so a discard would rewrite them. Commands that consume
+              // pathspecs themselves (`check-ignore`, `stash -u`) reject or misread
+              // the literal flag. The opposite case is `log` / `rev-list`, whose
+              // pattern this plugin builds: a GIT_*PATHSPECS setting inherited from
+              // the shell would silently change that pattern (literal or no-glob
+              // finds nothing, glob stops `*` at a `/`), so their expansion mode is
+              // pinned as well. See pathspecEnv.
+              ...pathspecEnv(argv),
+              ...opts.env,
+            },
+            stdio: {
+              stdin: opts.stdinData === undefined ? 'ignore' : { data: opts.stdinData },
+              stdout: { maxBytes: stdoutMaxBytes, spill: { maxBytes: spillMaxBytes } },
+              stderr: { maxBytes },
+            },
+            graceMs: 200,
+            signal,
+          })
           outcome = await handle.done
         } catch (error) {
           const cancelled = opts.signal?.aborted === true && !controller.signal.aborted

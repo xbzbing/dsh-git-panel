@@ -100,14 +100,70 @@ test('a per-run collect ceiling can be raised for one read and is clamped', asyn
     cwd: '/repo',
     collectMaxBytes: 4096,
   })
-  assert.equal(subprocess.specs[0].stdio.stdout.collect.maxBytes, 4096, 'stdout uses the per-run ceiling')
-  assert.equal(subprocess.specs[0].stdio.stderr.collect.maxBytes, 1024, 'stderr keeps the configured ceiling')
+  assert.equal(subprocess.specs[0].stdio.stdout.maxBytes, 4096, 'stdout uses the per-run ceiling')
+  assert.equal(subprocess.specs[0].stdio.stderr.maxBytes, 1024, 'stderr keeps the configured ceiling')
+  assert.equal('collect' in subprocess.specs[0].stdio.stdout, false, 'host output mode is flat')
+  assert.equal('collect' in subprocess.specs[0].stdio.stderr, false, 'host output mode is flat')
+  assert.deepEqual(subprocess.specs[0].stdio.stdout, { maxBytes: 4096, spill: { maxBytes: 1024 * 16 } }, 'stdout keeps the configured 16x complete spill budget')
+  assert.deepEqual(subprocess.specs[0].stdio.stderr, { maxBytes: 1024 }, 'stderr never requests an unused spill artifact')
 
   const huge = recordingSubprocess()
   await runner(huge).run(['git', 'cat-file', 'blob', 'HEAD:a.txt'], {
     cwd: '/repo',
     collectMaxBytes: 64 * 1024 * 1024,
   })
-  const cap = huge.specs[0].stdio.stdout.collect.maxBytes
+  const cap = huge.specs[0].stdio.stdout.maxBytes
   assert.ok(cap <= FILE_COPY_MAX_BYTES + 64 * 1024, `an arbitrary request is clamped (${cap})`)
+})
+
+test('pre-aborted spawn is classified as cancellation, not a spawn failure', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const subprocess = {
+    spawn(spec) {
+      assert.equal(spec.signal.aborted, true)
+      const error = new Error('aborted before spawn')
+      error.name = 'AbortError'
+      throw error
+    },
+  }
+  assert.deepEqual(await runner(subprocess).run(['git', 'status'], { cwd: '/repo', signal: controller.signal }), {
+    exitCode: null, stdout: '', stderr: '', timedOut: false, cancelled: true, stdoutLossy: false,
+  })
+})
+
+test('non-aborted synchronous spawn failures still reject', async () => {
+  const error = new Error('missing executable')
+  const subprocess = { spawn() { throw error } }
+  await assert.rejects(runner(subprocess).run(['git', 'status'], { cwd: '/repo' }), (actual) => actual === error)
+})
+
+test('caller cancellation of done preserves cancellation classification', async () => {
+  const controller = new AbortController()
+  const subprocess = {
+    spawn(spec) {
+      return { done: new Promise((_, reject) => {
+        spec.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }) }
+    },
+  }
+  const running = runner(subprocess).run(['git', 'status'], { cwd: '/repo', signal: controller.signal })
+  controller.abort()
+  const result = await running
+  assert.equal(result.cancelled, true)
+  assert.equal(result.timedOut, false)
+})
+
+test('timeout retains precedence when caller and runner signals both abort', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const controller = new AbortController()
+  let rejectDone
+  const subprocess = { spawn() { return { done: new Promise((_, reject) => { rejectDone = reject }) } } }
+  const running = createGitRunner(subprocess, 20, 4).run(['git', 'status'], { cwd: '/repo', signal: controller.signal })
+  controller.abort()
+  t.mock.timers.tick(20)
+  rejectDone(new Error('aborted'))
+  const result = await running
+  assert.equal(result.cancelled, false)
+  assert.equal(result.timedOut, true)
 })
