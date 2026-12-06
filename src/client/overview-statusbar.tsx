@@ -77,7 +77,7 @@ function repoLabel(webUrl: string): string {
  * one offers the merge-based sync (ADR-0036).
  */
 export function renderStatusBar(snapshot: GitSnapshot, cb: StatusBarCbs): JSX.Element {
-  return h(StatusBar, { snapshot, cb })
+  return h(StatusBar, { key: 'statusbar', snapshot, cb })
 }
 
 function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }): JSX.Element {

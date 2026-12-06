@@ -768,20 +768,22 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // Every layout hosts the repository list where the branch tree lives (and,
   // outside compact, at the top of the changes column), so the bar never needs
   // a tab for it.
-  const tabOrder: SubTab[] = ['overview', 'changes', 'files']
-  const allTabs: Array<{ key: SubTab; label: string; icon: JSX.Element }> = tabOrder.map((key) => ({
+  type PanelTab = { key: SubTab; label: string; icon: JSX.Element }
+  const tabFor = (key: SubTab): PanelTab => ({
     key,
     label: t(shortLabels ? tabLabelKeys[key].short : tabLabelKeys[key].full),
     icon: tabIcons[key],
-  }))
+  })
   // A non-git directory exposes the browser alone: without a checkout behind
-  // it the overview has no content to render.
-  const tabs = filesOnly ? allTabs.filter((tb) => tb.key === 'files') : allTabs
+  // it the overview has no content to render. Both sets have a first tab.
+  const tabs: [PanelTab, ...PanelTab[]] = filesOnly
+    ? [tabFor('files')]
+    : [tabFor('overview'), tabFor('changes'), tabFor('files')]
   // The switcher is the platform SegmentedTabs primitive: it owns the tablist
   // role, the sliding indicator and the keyboard walk; we own the panes and
   // wire them up with instance-scoped ids (a panel can be mounted per session).
   const tabsId = useId()
-  const tabItems: Array<SegmentedTab> = tabs.map((tb) => ({
+  const tabItem = (tb: PanelTab): SegmentedTab => ({
     value: tb.key,
     label: [
       h('span', { key: 'i', className: 'gp-tab__icon' }, tb.icon),
@@ -791,7 +793,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     ],
     id: `${tabsId}-${tb.key}`,
     panelId: `${tabsId}-${tb.key}-panel`,
-  }))
+  })
+  const tabItems: [SegmentedTab, ...SegmentedTab[]] = [tabItem(tabs[0]), ...tabs.slice(1).map(tabItem)]
   // SegmentedTabs requires the value to belong to items; before a snapshot lands
   // (cold/loading/no-cwd) there is no active pane, so show the first tab. The
   // tab set can also shrink under the selection (a cwd turning files-only),

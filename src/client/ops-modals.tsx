@@ -203,7 +203,7 @@ export interface ModalShellProps {
  * through this so the shell markup and dismiss contract live in one place. */
 export function renderModalShell(props: ModalShellProps): JSX.Element | null {
   if (typeof document === 'undefined') return null
-  return h(ModalShell, props)
+  return h(ModalShell, { ...props, key: props.portalKey })
 }
 
 function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, busyLabel, overlay, portalKey, container, trapFocus, restoreFocusRef, variant, contained = false, t }: ModalShellProps): JSX.Element {
