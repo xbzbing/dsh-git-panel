@@ -40,7 +40,7 @@ function moduleLiteral(name) {
 }
 
 /** Cascade order: base first, layout overrides last. */
-const ORDER = ['base', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'layout', 'repos', 'stacked']
+const ORDER = ['base', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'info-tip', 'layout', 'repos', 'stacked']
 
 test('the sheet is exactly the declared modules, in cascade order', () => {
   assert.deepEqual(CSS_PARTS.map(([name]) => name), ORDER)
@@ -119,4 +119,9 @@ test('a module cannot silently swallow another (each part appears once)', () => 
     assert.ok(first >= 0, `${name}'s body must be in the sheet`)
     assert.equal(STYLESHEET.indexOf(needle, first + 1), -1, `${name}'s body must appear exactly once`)
   }
+})
+
+test('disabled toolbar controls leave hover hit-testing to their tooltip anchor', () => {
+  assert.match(STYLESHEET, /\.gp-tip-wrap>button:disabled\{pointer-events:none\}/,
+    'file/edit/find buttons use the same disabled-anchor contract as Git action buttons')
 })
