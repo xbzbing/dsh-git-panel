@@ -384,7 +384,7 @@ try {
     })
     await page.hover('.gp-pill')
     await page.waitForTimeout(200)
-    const notes = await page.evaluate(() => [...document.querySelectorAll('.gp-tip__note')].map((n) => n.textContent))
+    const notes = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent.split('\n') ?? [])
     assert.ok(
       notes.some((n) => n.includes('pill.opensSidebar')),
       `the tooltip explains the sidebar target (got ${JSON.stringify(notes)})`,
@@ -403,7 +403,7 @@ try {
     await page.mouse.move(0, 0)
     await page.hover('.gp-pill')
     await page.waitForTimeout(200)
-    const closeNotes = await page.evaluate(() => [...document.querySelectorAll('.gp-tip__note')].map((n) => n.textContent))
+    const closeNotes = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent.split('\n') ?? [])
     assert.ok(
       closeNotes.some((n) => n.includes('pill.closesSidebar')),
       `the tooltip explains the close target (got ${JSON.stringify(closeNotes)})`,
@@ -447,7 +447,7 @@ try {
     })
     await page.hover('.gp-pill')
     await page.waitForTimeout(200)
-    const notes = await page.evaluate(() => [...document.querySelectorAll('.gp-tip__note')].map((n) => n.textContent))
+    const notes = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent.split('\n') ?? [])
     assert.ok(
       notes.some((n) => n.includes('pill.opensSidebar')),
       `the tooltip keeps the open wording with another page present (got ${JSON.stringify(notes)})`,
@@ -480,7 +480,7 @@ try {
     })
     await page.locator('.gp-pill').tap()
     await page.waitForTimeout(400)
-    assert.equal(await page.locator('.gp-tip').count(), 0, 'tapping the pill leaves no tooltip behind')
+    assert.equal(await page.locator('[role="tooltip"], [data-gp-tip-kind="info"], .gp-tip').count(), 0, 'tapping the pill leaves no tooltip behind')
     await page.close()
   }
 
@@ -496,7 +496,7 @@ try {
     })
     await page.hover('.gp-pill')
     await page.waitForTimeout(200)
-    const notes = await page.evaluate(() => [...document.querySelectorAll('.gp-tip__note')].map((n) => n.textContent))
+    const notes = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent.split('\n') ?? [])
     assert.ok(
       !notes.some((n) => n.includes('pill.opensSidebar')),
       'the tooltip does not mention the sidebar when the tab is the target',

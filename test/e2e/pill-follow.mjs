@@ -129,7 +129,7 @@ async function boot(page, options = {}) {
 const state = (page) => page.evaluate((key) => ({
   branch: document.querySelector('.gp-pill__branch')?.textContent ?? null,
   repo: document.querySelector('.gp-pill__repo')?.textContent ?? null,
-  root: document.querySelector('.gp-tip__path')?.textContent ?? null,
+  root: document.querySelector('.gp-pill-wrap [data-tip]')?.getAttribute('data-tip')?.split('\n')[0] ?? null,
   panels: document.querySelectorAll('.gp-panel').length,
   calls: window.__ctl.calls, opens: window.__ctl.opens, stored: sessionStorage.getItem(key),
 }), KEY)
@@ -145,7 +145,7 @@ async function pill(page, branch, repo) {
 }
 async function root(page, expected) {
   await page.locator('.gp-pill').hover()
-  await page.waitForFunction((path) => document.querySelector('.gp-tip__path')?.textContent === path, expected)
+  await page.waitForFunction((path) => document.querySelector('.gp-pill-wrap [data-tip]')?.getAttribute('data-tip')?.split('\n')[0] === path, expected)
   await page.mouse.move(0, 0)
 }
 async function phase(name, options, run) {

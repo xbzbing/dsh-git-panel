@@ -61,7 +61,7 @@ await page.evaluate(async (snap) => {
           if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
           if (q.kind === 'dir-list') {
             return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries: q.path === ''
-              ? [{ name: 'README.md', dir: false, size: 24 }, { name: 'b.md', dir: false, size: 24 }, { name: 'a.txt', dir: false, size: 12 }]
+              ? ['README.md', 'b.md', 'a.txt', 'large.txt', 'a.html', 'picture.png'].map((name) => ({ name, dir: false, size: 24 }))
               : [] } } }
           }
           if (q.kind === 'file-content') {
@@ -69,9 +69,17 @@ await page.evaluate(async (snap) => {
             // state observable; every other read answers at once.
             const delay = window.__fileContentDelay || 0
             if (delay > 0) await new Promise((r) => setTimeout(r, delay))
+            if (q.path === 'picture.png') return { ok: true, value: { ok: true, value: {
+              kind: 'file-content', path: q.path, variant: 'image',
+              dataUrl: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="blue"/></svg>'),
+            } } }
             const md = typeof q.path === 'string' && q.path.endsWith('.md')
-            const content = md ? `# ${q.path}\n\nbody line\n` : 'const x = 1\n'
-            return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content, lines: md ? 3 : 1 } } }
+            const content = q.path === 'large.txt' ? 'line\n'.repeat(2001)
+              : q.path === 'a.html' ? '<!doctype html><h1>Preview</h1>'
+              : md ? `# ${q.path}\n\nbody line\n` : 'const x = 1\n'
+            return { ok: true, value: { ok: true, value: {
+              kind: 'file-content', path: q.path, variant: 'text', content, lines: content.split('\n').length,
+            } } }
           }
           if (q.kind === 'last-commit-message') return { ok: true, value: { ok: true, value: { kind: 'last-commit-message', message: '' } } }
         }
@@ -98,6 +106,8 @@ await page.evaluate(async (snap) => {
     },
   }
   entry.apply(ctx)
+  const ns = Object.keys(dictionaries)[0]
+  window.__t = (key) => dictionaries[ns]?.zh?.[key] ?? key
   await new Promise((r) => setTimeout(r, 600))
   const panelHost = document.getElementById('panel')
   panelHost.style.width = '390px'
@@ -237,6 +247,108 @@ assert.equal(switchStability.during.propsDisabled, false, 'the properties entry 
 assert.equal(switchStability.after.height, switchStability.before.height, 'the bar height is unchanged once the document lands')
 assert.deepEqual(switchStability.after.buttons, switchStability.before.buttons, 'the content actions are unchanged once the document lands')
 assert.match(switchStability.after.body, /b\.md/, 'the new document replaces the loading placeholder')
+
+// ── Public hints on browser, source, reader, Find and image controls ─────────
+async function tip(selector, key, keyboard = false) {
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.activeElement?.blur())
+  const button = page.locator(selector)
+  const expected = await page.evaluate((k) => window.__t(k), key)
+  assert.equal(await button.getAttribute('title'), null, `${key}: no native title competes with the public bubble`)
+  assert.equal(await button.evaluate((b) => b.closest('[data-tip]')?.getAttribute('data-tip')), expected, `${key}: the public anchor names the action`)
+  if (keyboard) {
+    await page.keyboard.press('Tab')
+    await button.focus()
+  } else await (await button.isDisabled() ? button.locator('..') : button).hover()
+  await page.waitForFunction((label) => [...document.querySelectorAll('[role="tooltip"]')].some((b) => b.textContent === label), expected)
+  assert.equal(await page.locator('.gp-tip').count(), 0, `${key}: the old bubble is absent`)
+}
+const barButton = async (key) => `.gp-files__bar button[aria-label=${JSON.stringify(await page.evaluate((k) => window.__t(k), key))}]`
+await page.evaluate(() => window.__openFile('a.txt'))
+for (const key of ['files.copyContent', 'files.wrap', 'files.fullscreen', 'files.propsTitle']) await tip(await barButton(key), key)
+await tip('.gp-files__refresh', 'files.refresh')
+await tip(await barButton('files.fullscreen'), 'files.fullscreen', true)
+await page.evaluate(() => {
+  window.__tipButton = document.querySelector('.gp-files__bar button[aria-label="' + window.__t('files.fullscreen') + '"]')
+  ;[...document.querySelectorAll('.gp-files__tree .gp-tree-row')].find((r) => r.textContent.includes('b.md'))?.click()
+})
+await page.waitForFunction(() => document.querySelector('.gp-files__path')?.textContent.includes('b.md'))
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+assert.equal(await page.evaluate(() => window.__tipButton === document.querySelector('.gp-files__bar button[aria-label="' + window.__t('files.fullscreen') + '"]') && document.activeElement === window.__tipButton), true, 'file switching withdraws the hint without replacing the focused toolbar button')
+await tip(await barButton('files.fullscreen'), 'files.fullscreen')
+await page.evaluate(() => document.querySelector('.gp-files__mode-seg [role="tab"]')?.click())
+await page.waitForFunction(() => document.querySelector('.gp-files__code') !== null)
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+
+await page.evaluate(() => window.__openFile('large.txt'))
+const wrapSelector = await barButton('files.wrap')
+assert.equal(await page.locator(wrapSelector).isDisabled(), true, 'oversize source retains its unavailable wrap action')
+await tip(wrapSelector, 'files.wrapDisabled')
+
+await page.evaluate(() => window.__openFile('a.html'))
+// The source/render preference is sticky between files.
+await page.evaluate(() => [...document.querySelectorAll('.gp-files__mode-seg [role="tab"]')].find((b) => b.textContent === window.__t('files.render'))?.click())
+await tip('.gp-files__scripts', 'files.scriptsOn')
+await page.locator('.gp-files__scripts').click()
+await tip('.gp-files__scripts', 'files.scriptsOff')
+
+await page.evaluate(() => window.__openFile('a.txt'))
+await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
+await page.waitForSelector('.gp-find__input')
+const findNext = '.gp-find button[aria-label=' + JSON.stringify(await page.evaluate(() => window.__t('files.findNext'))) + ']'
+assert.equal(await page.locator(findNext).isDisabled(), true, 'empty Find keeps match navigation disabled')
+await tip(findNext, 'files.findNext')
+await page.locator('.gp-find__input').fill('const')
+await page.waitForFunction(() => document.querySelector('.gp-find__count')?.textContent === '1/1')
+for (const key of ['files.findCase', 'files.findPrev', 'files.findNext', 'files.findClose']) {
+  const selector = '.gp-find button[aria-label=' + JSON.stringify(await page.evaluate((k) => window.__t(k), key)) + ']'
+  await tip(selector, key, key === 'files.findClose')
+}
+await page.keyboard.press('Escape')
+await page.waitForFunction(() => document.querySelector('.gp-find') === null && document.querySelector('[role="tooltip"]') === null)
+
+await page.evaluate(() => window.__openFile('picture.png'))
+await page.waitForSelector('.gp-zoom__bar')
+for (const key of ['files.zoomOut', 'files.zoomIn', 'files.zoomFullscreen']) {
+  await tip('.gp-zoom__bar button[aria-label=' + JSON.stringify(await page.evaluate((k) => window.__t(k), key)) + ']', key)
+}
+await tip('.gp-zoom__pct', 'files.zoomActual', true)
+await page.locator('.gp-zoom__bar button[aria-label=' + JSON.stringify(await page.evaluate(() => window.__t('files.zoomFullscreen'))) + ']').click()
+await page.waitForSelector('.gp-zl-close')
+await tip('.gp-zl-close', 'common.close', true)
+await page.locator('.gp-zl-close').click()
+await page.waitForFunction(() => document.querySelector('.gp-zl-backdrop') === null && document.querySelector('[role="tooltip"]') === null)
+
+await page.evaluate(() => window.__openFile('a.txt'))
+await page.locator(await barButton('files.fullscreen')).click()
+await page.waitForSelector('.gp-files__fsbar')
+await tip('.gp-files__fs-screen', 'files.enterFullscreen')
+await tip('.gp-files__fsbar .gp-modal__close', 'common.close', true)
+await page.keyboard.press('Escape')
+await page.waitForFunction(() => document.querySelector('.gp-files__fsbar') === null)
+await tip(await barButton('files.fullscreen'), 'files.fullscreen')
+await page.evaluate(() => {
+  window.__hiddenTipButton = document.querySelector('.gp-files__bar button[aria-label="' + window.__t('files.fullscreen') + '"]')
+  document.querySelector('.gp-tabbar [role="tab"]')?.click()
+})
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+assert.equal(await page.evaluate(() => window.__hiddenTipButton?.isConnected), true, 'a visited hidden Files tab keeps its toolbar DOM')
+await page.evaluate(() => [...document.querySelectorAll('.gp-tabbar [role="tab"]')].find((t) => t.textContent.includes('文件'))?.click())
+await tip(await barButton('files.fullscreen'), 'files.fullscreen')
+assert.equal(await page.evaluate(() => window.__hiddenTipButton === document.querySelector('.gp-files__bar button[aria-label="' + window.__t('files.fullscreen') + '"]')), true, 'returning to Files reuses the anchor and allows a fresh hint')
+await page.mouse.move(0, 0)
+await page.evaluate(() => {
+  const button = document.querySelector('.gp-files__bar button[aria-label="' + window.__t('files.fullscreen') + '"]')
+  document.activeElement?.blur()
+  button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }))
+  button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+  button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'touch' }))
+  button.focus()
+})
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+assert.equal(await page.locator('[role="tooltip"], .gp-tip').count(), 0, 'touch and its resulting focus never show a toolbar hint')
+assert.deepEqual(errors, [], 'toolbar and tooltip interactions report no console errors')
 
 await browser.close()
 console.log('e2e files-bar-review.mjs: PASS')

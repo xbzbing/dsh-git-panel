@@ -58,7 +58,7 @@ async function flush(page) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
 }
 
-async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewportWidth = 1440, touch = false } = {}) {
+async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewportWidth = 1440, touch = false, menus = false } = {}) {
   // A touch page emulates the phone: the tap sequence it produces (mouse enter
   // without a leave) is what the hints below have to survive.
   const page = await browser.newPage(touch ? { ...devices['Pixel 5'] } : { viewport: { width: viewportWidth, height: 764 } })
@@ -67,7 +67,7 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
   await page.goto(new URL('./harness.html', import.meta.url).href)
   await page.addStyleTag({ content: THEME })
   for (const file of ['client.js', 'mock-rpc.mjs']) await page.addScriptTag({ path: resolve(DIR, file) })
-  await page.evaluate(({ snapshot, panelWidth, leftWidth }) => {
+  await page.evaluate(({ snapshot, panelWidth, leftWidth, menus }) => {
     const panel = document.getElementById('panel')
     panel.style.width = panelWidth + 'px'
     panel.style.height = '764px'
@@ -115,7 +115,7 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
     // Minimal configForms so the wide font stepper can write fontDelta.
     const configState = { fontDelta: 0 }
     const ctx = {
-      get: (key) => key === 'connection' ? connection : key === 'configForms' ? {
+      get: (key) => key === 'connection' ? connection : menus && key === 'contextMenus' ? window.__contextMenusStub : menus && key === 'sessions' ? window.__sessionsStub : key === 'configForms' ? {
         describe: () => ({
           getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { showInputPill: {} } } }] }, revision: 0, writable: true }),
           subscribe: () => () => {},
@@ -147,8 +147,8 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
       },
     }
     window.__getLoaded().apply(ctx)
-    window.ReactDOM.createRoot(panel).render(registered['conversation.view']({ sessionId: 'toolbar-session' }))
-  }, { snapshot, panelWidth, leftWidth })
+    window.ReactDOM.createRoot(panel).render(registered['conversation.view']({ sessionId: 'toolbar-session', ...(menus ? { useContextMenu: window.__useContextMenuStub } : {}) }))
+  }, { snapshot, panelWidth, leftWidth, menus })
   await page.locator('[role="tab"]').nth(1).waitFor()
   await page.locator('[role="tab"]').nth(1).click()
   await page.locator('.gp-changes__toolbar').waitFor()
@@ -287,21 +287,165 @@ async function tipsAndStageScenario() {
   for (let i = 0; i < ACTIONS.length; i++) {
     const button = page.locator('.gp-changes__' + ACTIONS[i])
     await button.hover()
-    await page.waitForFunction((text) => document.querySelector('.gp-tip')?.textContent === text, TIPS[i])
-    assert.equal(await page.locator('.gp-tip').evaluate((tip) => tip.parentElement === document.body), true, 'hover hint is portaled')
+    await page.waitForFunction((text) => document.querySelector('[role="tooltip"]')?.textContent === text, TIPS[i])
+    assert.equal(await page.getByRole('tooltip').evaluate((tip) => tip.parentElement === document.body), true, 'hover hint is portaled')
     await page.mouse.move(1430, 750)
-    await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+    await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
   }
   assert.equal((await counts(page)).actions, before.actions, 'hovering writes nothing')
   await page.locator('.gp-changes__stage-all').hover()
-  await page.waitForSelector('.gp-tip')
+  await page.getByRole('tooltip').waitFor()
   await page.locator('.gp-changes__stage-all').click()
   await page.waitForFunction(() => window.__gpFixture.actions.length === 1)
   await page.waitForFunction(() => !document.querySelector('.gp-changes__unstage-all').disabled)
-  assert.equal(await page.locator('.gp-tip').count(), 0, 'click dismisses the tooltip')
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'click dismisses the tooltip')
   await page.locator('.gp-changes__unstage-all').click()
   await page.waitForFunction(() => window.__gpFixture.actions.length === 2)
   assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [{ kind: 'stage-all' }, { kind: 'unstage-all' }], 'existing stage/unstage RPC kinds remain unchanged')
+  await page.close()
+}
+
+/** Row keyboard activation and both menu owners keep press feedback separate. */
+async function rowHintModesScenario() {
+  const page = await openPanel({ ...DIRTY, ahead: 5 }, { menus: true })
+  const row = page.locator('.gp-file-row', { hasText: 'a.txt' })
+  const pick = row.locator('input.gp-check')
+  const discard = row.locator('.gp-file-row__actions button').last()
+  const stage = row.locator('.gp-file-row__actions button').first()
+  // Reach the checkbox through the real tab order, without a pointer hover.
+  // Its row must expose actions through :focus-within before they can receive
+  // focus; programmatically focusing a visibility:hidden button silently fails.
+  for (let step = 0; step < 40 && !await pick.evaluate((control) => document.activeElement === control); step++) {
+    await page.keyboard.press('Tab')
+  }
+  assert.equal(await pick.evaluate((control) => document.activeElement === control), true, 'the row checkbox is reachable through native keyboard Tab')
+  assert.equal(await stage.isVisible(), true, 'keyboard focus-within exposes row actions without mouse hover')
+  await page.keyboard.press('Tab')
+  assert.equal(await stage.evaluate((control) => document.activeElement === control), true, 'the next Tab reaches the native stage button')
+  await page.keyboard.press('Tab')
+  assert.equal(await discard.evaluate((control) => document.activeElement === control), true, 'the next Tab reaches the native discard button')
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '放弃此文件在工作区的改动（不可恢复）；再点一次确认')
+  assert.equal(await page.locator('.gp-tip').count(), 0, 'keyboard focus uses the public Tooltip, not press feedback')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('.gp-tip')?.textContent === '再点一次即放弃此文件的改动，不可恢复')
+  assert.equal(await discard.getAttribute('aria-label'), '再次点击以确认放弃', 'keyboard first press arms without changing focus')
+  assert.equal(await discard.evaluate((button) => document.activeElement === button), true, 'first press preserves native button focus')
+  assert.equal((await counts(page)).actions, 0, 'first keyboard press sends no discard')
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'press feedback withdraws keyboard hover')
+  await stage.hover()
+  await page.waitForTimeout(300)
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'another row control cannot overlap pinned confirmation')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  await discard.focus()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => window.__gpFixture.actions.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [{ kind: 'discard', paths: ['a.txt'] }], 'deliberate second keyboard press keeps the existing scoped action')
+  assert.equal(await page.locator('.gp-diff__path').count(), 0, 'row action never bubbles into opening a file diff')
+
+  // Open a context menu without pointerdown: owner suppression, not an outside
+  // press, must withdraw the feedback. The armed business state remains intact.
+  await discard.evaluate((button) => button.click())
+  await page.waitForFunction(() => document.querySelector('.gp-tip') !== null)
+  await row.dispatchEvent('contextmenu', { bubbles: true, clientX: 180, clientY: 200 })
+  await page.waitForFunction(() => window.__menuStub.state.last?.kind === 'gitPanel.change')
+  await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  await stage.hover()
+  await page.waitForTimeout(300)
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'context menu suppresses row hover')
+  assert.equal(await discard.getAttribute('aria-label'), '再次点击以确认放弃', 'menu suppression does not consume the business confirmation')
+  await page.evaluate(() => window.__menuStub.clear())
+  await page.mouse.move(1430, 750)
+  await page.locator('.gp-commit-split__caret').hover()
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '选择提交动作')
+  await page.locator('.gp-commit-split__caret').click()
+  await page.getByRole('menu').waitFor()
+  // The caret owns focus and the pointer has left the file row. Re-enter the
+  // row before its hover-revealed action, just as a real pointer user must.
+  await row.hover()
+  await stage.hover()
+  await page.waitForTimeout(300)
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'commit caret menu suppresses ordinary row hints')
+  await page.keyboard.press('Escape')
+  await page.getByRole('menu').waitFor({ state: 'detached' })
+  await page.close()
+  // No pointerdown here either: a hidden tab must not retain body-portaled
+  // feedback. Its armed state is deliberately not cleared by visibility.
+  const hidden = await openPanel(DIRTY)
+  await hidden.locator('.gp-file-row', { hasText: 'a.txt' }).locator('.gp-file-row__actions button').last().evaluate((button) => button.click())
+  await hidden.waitForFunction(() => document.querySelector('.gp-tip') !== null)
+  const beforeHidden = (await counts(hidden)).actions
+  await hidden.locator('[role="tab"]').nth(0).evaluate((button) => button.click())
+  await hidden.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  assert.equal(await hidden.getByRole('tooltip').count(), 0, 'hiding Changes also withdraws ordinary hints')
+  assert.equal((await counts(hidden)).actions, beforeHidden, 'hiding a page sends no write')
+  await hidden.close()
+}
+
+/** Directory/stash/commit short hints all use the public surface and keep layout. */
+async function remainingShortHintsScenario() {
+  const page = await openPanel({ ...DIRTY, changesView: 'tree', changes: [
+    { path: 'src/a.txt', status: 'modified', staged: false, isDirectory: false },
+    { path: 'src/b.txt', status: 'modified', staged: false, isDirectory: false },
+  ], staged: 0, modified: 2, stats: { ...DIRTY.stats, staged: 0, modified: 2 } })
+  const directory = page.locator('.gp-dir-row').first()
+  const dirPick = directory.locator('input.gp-check')
+  const dirToggle = directory.locator('.gp-dir-row__toggle')
+  const dirStage = directory.locator('button[aria-label="暂存此目录"]')
+  const dirDiscard = directory.locator('button[aria-label="放弃此目录的更改"]')
+  for (let step = 0; step < 40 && !await dirPick.evaluate((control) => document.activeElement === control); step++) {
+    await page.keyboard.press('Tab')
+  }
+  assert.equal(await dirPick.evaluate((control) => document.activeElement === control), true, 'directory checkbox is reachable through native keyboard Tab')
+  assert.equal(await dirStage.isVisible(), true, 'directory focus-within exposes actions without mouse hover')
+  for (const control of [dirToggle, dirStage, dirDiscard]) {
+    await page.keyboard.press('Tab')
+    assert.equal(await control.evaluate((button) => document.activeElement === button), true, 'directory toggle/stage/discard retain the native focus order')
+  }
+  await page.keyboard.press('Tab')
+  for (const [control, label, owner] of [
+    [dirToggle, '折叠或展开此目录', directory],
+    [dirStage, '暂存此目录下 2 个文件的改动', directory],
+    [dirDiscard, '放弃此目录下 2 个文件在工作区的改动（不可恢复）', directory],
+    [page.locator('.gp-commitbox__actions > .gp-tip-wrap').first(), 'AI 生成'],
+    [page.locator('.gp-commit-split__main').locator('..'), '提交'],
+  ]) {
+    // Each preceding probe leaves the row. Enter it again to expose its fixed
+    // action lane before aiming at a control hidden by visibility until hover.
+    if (owner !== undefined) await owner.hover()
+    await control.hover()
+    await page.waitForFunction((text) => document.querySelector('[role="tooltip"]')?.textContent === text, label)
+    assert.equal(await page.locator('.gp-tip').count(), 0, 'ordinary directory/commit hover never uses press feedback')
+    await page.mouse.move(1430, 750)
+    await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+  }
+  assert.equal(await page.locator('.gp-commit-split__main').isDisabled(), true, 'empty commit stays disabled but hoverable')
+  await page.evaluate(() => { window.__gpFixture.stashes = [{ index: 0, sha: 'stash-hint', message: 'saved changes', branch: 'main', relTime: 'now' }] })
+  await refresh(page)
+  await page.locator('.gp-stash > .gp-group-head').click()
+  const drop = page.locator('.gp-stash-row button[aria-label="丢弃"]')
+  await drop.hover()
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '丢弃')
+  assert.equal(await drop.getAttribute('title'), null, 'stash drop no longer has native tooltip')
+  await drop.click()
+  await page.locator('.gp-modal--sm').waitFor()
+  assert.equal((await counts(page)).actions, 0, 'stash drop still only opens its confirmation')
+  await page.locator('.gp-modal--sm .gp-modal__footer .gp-btn').first().click()
+  // Busy disables row controls, but their non-disabled short-tip shells remain
+  // hoverable and never make a second write possible.
+  await page.evaluate(() => { window.__gpFixture.snapshot = { ...window.__gpFixture.snapshot, ahead: 5 }; window.__gpFixture.holdPush = true })
+  await refresh(page)
+  await page.locator('.gp-changes__push').click()
+  await page.waitForFunction(() => window.__gpFixture.releasePush !== null)
+  const rowStage = page.locator('.gp-file-row').first().locator('.gp-file-row__actions button').first()
+  assert.equal(await rowStage.isDisabled(), true, 'busy locks the file action')
+  await page.locator('.gp-file-row').first().hover()
+  await rowStage.locator('..').hover()
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '暂存此文件，下一次提交会包含它的改动')
+  await rowStage.evaluate((button) => button.click())
+  assert.equal((await counts(page)).actions, 1, 'hovering or clicking a disabled file action cannot add a write')
+  await page.evaluate(() => { window.__gpFixture.holdPush = false; window.__gpFixture.releasePush() })
+  await page.waitForFunction(() => document.querySelector('.gp-changes__refresh')?.disabled === false)
   await page.close()
 }
 
@@ -697,10 +841,10 @@ async function disabledTipScenario() {
   const shell = page.locator('.gp-tip-wrap', { has: page.locator('.gp-changes__stage-all') })
   assert.equal(await page.locator('.gp-changes__stage-all').isDisabled(), true, 'stage-all is disabled on a clean repo')
   await shell.hover()
-  await page.waitForFunction(() => document.querySelector('.gp-tip')?.textContent === '全部暂存')
-  assert.equal(await page.locator('.gp-tip').evaluate((tip) => tip.parentElement === document.body), true, 'disabled hover hint is portaled')
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '全部暂存')
+  assert.equal(await page.getByRole('tooltip').evaluate((tip) => tip.parentElement === document.body), true, 'disabled hover hint is portaled')
   await page.mouse.move(1430, 750)
-  await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
   // The tip shell must not change the button box (geometry suite still pins it).
   const box = await page.locator('.gp-changes__stage-all').boundingBox()
   assert.ok(box !== null && box.width >= 24 && box.height >= 24, 'disabled button keeps its geometry')
@@ -709,9 +853,9 @@ async function disabledTipScenario() {
   const pickedShell = page.locator('.gp-tip-wrap', { has: page.locator('.gp-changes__stage-picked') })
   assert.equal(await page.locator('.gp-changes__stage-picked').isDisabled(), true, 'stage-picked is disabled with nothing picked')
   await pickedShell.hover()
-  await page.waitForFunction(() => document.querySelector('.gp-tip')?.textContent === '暂存勾选文件在工作区的改动，未勾选的文件不受影响')
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '暂存勾选文件在工作区的改动，未勾选的文件不受影响')
   await page.mouse.move(1430, 750)
-  await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
   await page.close()
 }
 
@@ -734,11 +878,21 @@ async function touchHintScenario() {
     return document.activeElement === button
   })
   await clean.waitForTimeout(400)
-  const afterFocus = await clean.locator('.gp-tip').count()
-  // The mouse half is untouched: hovering still explains the same control.
+  const afterFocus = await clean.getByRole('tooltip').count()
+  // A real key restores keyboard modality; the platform bubble then explains
+  // the focused control. (A touch-only surface reports no hover-capable
+  // pointer, so the platform suppresses the synthetic mouse-enter — the old
+  // bespoke tip ignored that and could stick after a tap.)
+  await clean.keyboard.press('Tab')
+  await clean.evaluate(() => document.querySelector('.gp-changes__refresh').focus())
+  await clean.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === '刷新当前仓库状态')
+  const afterHover = await clean.getByRole('tooltip').textContent()
+  await clean.evaluate(() => document.activeElement?.blur())
+  await clean.mouse.move(1430, 750)
+  await clean.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
   await clean.locator('.gp-changes__refresh').hover()
-  await clean.waitForFunction(() => document.querySelector('.gp-tip')?.textContent === '刷新当前仓库状态')
-  const afterHover = await clean.locator('.gp-tip').textContent()
+  await clean.waitForTimeout(300)
+  const hoverAfterTouch = await clean.getByRole('tooltip').count()
   // An empty list must not scroll. The clean-tree note fills the space under
   // the two (0) headers and centers in it, so the list stays one box high; the
   // no-scroll assertion is the guard against the flex fill overflowing.
@@ -766,17 +920,29 @@ async function touchHintScenario() {
   const armed = await dirty.evaluate(() => ({
     tip: document.querySelector('.gp-tip')?.textContent ?? null,
     armedAria: document.querySelector('.gp-file-row button[aria-label="再次点击以确认放弃"]') !== null,
+    ordinaryTips: document.querySelectorAll('[role="tooltip"]').length,
+    firstTapActions: window.__gpFixture.actions.length,
   }))
-  await dirty.locator('.gp-stats').tap()
-  await dirty.waitForTimeout(250)
+  // On a scaled mobile viewport Chromium can adjust a non-interactive stats
+  // tap onto a nearby toolbar button. Use a neutral region away from actions
+  // to test outside dismissal, rather than accidentally opening a dialog.
+  await dirty.locator('.gp-changes__right .gp-empty').tap()
+  await dirty.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  assert.equal(await dirty.locator('.gp-modal-backdrop').count(), 0, 'outside touch targets a neutral region, not a nearby action')
+  assert.equal((await counts(dirty)).actions, 0, 'outside touch does not execute another action')
   const dismissed = await dirty.locator('.gp-tip').count()
+  await discard.tap()
+  await dirty.waitForFunction(() => window.__gpFixture.actions.length === 1)
+  const secondTapActions = await dirty.evaluate(() => window.__gpFixture.actions)
   await dirty.close()
-  return { focused, afterFocus, afterHover, emptyScroll, ...armed, dismissed }
+  return { focused, afterFocus, afterHover, hoverAfterTouch, emptyScroll, ...armed, dismissed, secondTapActions }
 }
 
 try {
   await geometryScenario()
   await tipsAndStageScenario()
+  await rowHintModesScenario()
+  await remainingShortHintsScenario()
   await stagePickedScenario()
   await disabledTipScenario()
   await errorDismissScenario()
@@ -789,7 +955,11 @@ try {
   const touch = await touchHintScenario()
   assert.equal(touch.focused, true, 'the finger press leaves focus on the control, so the focus half is exercised')
   assert.equal(touch.afterFocus, 0, 'a touch press never raises a hover hint')
-  assert.equal(touch.afterHover, '刷新当前仓库状态', 'the mouse half still explains controls on a touch device')
+  assert.equal(touch.afterHover, '刷新当前仓库状态', 'a real key restores keyboard hints on a touch device')
+  // This lane drives the fixture's pointer-mouse branch (the stand-in does not
+  // model hover capability); the real touch-only suppression is covered by the
+  // alpha.4 lane, which removes hover capability for real.
+  assert.equal(touch.hoverAfterTouch, 1, 'the mouse half still explains controls on a hybrid touch device')
   // Empty pane, phone width: nothing to scroll, so no scrollbar.
   assert.equal(touch.emptyScroll?.layout, 'compact', 'the empty-list check runs in the compact layout')
   assert.equal(touch.emptyScroll?.scrollH, touch.emptyScroll?.clientH, `an empty changes list does not scroll (${touch.emptyScroll?.scrollH} vs ${touch.emptyScroll?.clientH})`)
@@ -801,7 +971,10 @@ try {
   assert.ok(Math.abs((touch.emptyScroll?.paneH ?? 0) - leftover) <= 1, `the clean-tree note fills the leftover box (${touch.emptyScroll?.paneH}px vs ${leftover}px)`)
   assert.ok(touch.tip !== null, `the press-driven confirmation still reaches a finger (got ${JSON.stringify(touch.tip)})`)
   assert.equal(touch.armedAria, true, 'the first tap arms the two-step discard')
+  assert.equal(touch.ordinaryTips, 0, 'a touch first press only shows independent confirmation, never ordinary hover')
+  assert.equal(touch.firstTapActions, 0, 'first touch press sends no write')
   assert.equal(touch.dismissed, 0, 'a press elsewhere drops the touch-raised confirmation')
+  assert.deepEqual(touch.secondTapActions, [{ kind: 'discard', paths: ['a.txt'] }], 'second deliberate touch press keeps scoped discard behavior')
   assert.deepEqual(consoleErrors, [], 'no frontend errors')
   console.log('e2e changes-toolbar.mjs: PASS', JSON.stringify({ screenshot: SCREENSHOT, actions: ACTIONS }))
 } catch (error) {

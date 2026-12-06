@@ -89,6 +89,7 @@ await discard.evaluate((el) => el.click())
 await page.waitForTimeout(250)
 report.armedAria = await discard.getAttribute('aria-label')
 report.tipText = await page.locator('.gp-tip').textContent()
+report.ordinaryTipsOnPress = await page.getByRole('tooltip').count()
 report.tipOnBody = await page.locator('.gp-tip').evaluate((tip) => tip.parentElement === document.body)
 // Compact layout centres the bubble on the row icon it explains.
 report.centering = await page.evaluate(() => {

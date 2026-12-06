@@ -117,6 +117,7 @@ out.pathIdle = await page.evaluate(() => {
 assert.equal(out.pathIdle.tag, 'BUTTON', 'the header path is a button')
 assert.equal(out.pathIdle.text, 'src/client/testkit.ts', 'idle it shows the whole relative path')
 assert.equal(out.pathIdle.live, '', 'the live region starts quiet')
+assert.equal(out.pathIdle.title, null, 'the information card replaces the native path tooltip')
 out.pathCopied = await page.evaluate(async () => {
   const tb = document.querySelector('.gp-diff__toolbar')
   const toolbarBefore = tb === null ? 0 : tb.getBoundingClientRect().height
@@ -143,7 +144,7 @@ assert.equal(out.pathCopied.cls, true, 'the confirmation state lands on the path
 assert.equal(out.pathCopied.hasCheck, true, 'the directory slot trades places with a check mark')
 assert.equal(out.pathCopied.name, 'testkit.ts', 'the filename stays on screen')
 assert.equal(out.pathCopied.dirGone, true, 'only the directory slot is swapped out')
-assert.equal(out.pathCopied.title, '路径已复制 src/client/testkit.ts', 'the tooltip leads with the confirmation')
+assert.equal(out.pathCopied.title, null, 'no native tooltip duplicates the hover bubble')
 assert.equal(out.pathCopied.aria, '路径已复制 src/client/testkit.ts', 'the accessible name announces the outcome')
 assert.equal(out.pathCopied.live, '路径已复制', 'the phrase rides the visually-hidden live region')
 assert.equal(
@@ -151,6 +152,11 @@ assert.equal(
   out.pathCopied.toolbarBefore,
   `the confirmation never changes the toolbar height (${out.pathCopied.toolbarBefore} → ${out.pathCopied.toolbarAfter})`,
 )
+await page.locator('.gp-diff__path').hover()
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === 'src/client/testkit.ts\n路径已复制')
+assert.equal(await page.getByRole('tooltip').count(), 1, 'the copied path keeps one information bubble')
+await page.mouse.move(0, 0)
+await page.getByRole('tooltip').waitFor({ state: 'detached' })
 await page.waitForTimeout(1700)
 out.pathReverted = await page.evaluate(() => {
   const p = document.querySelector('.gp-diff__path')
@@ -163,8 +169,12 @@ out.pathReverted = await page.evaluate(() => {
 })
 assert.equal(out.pathReverted.cls, false, 'the confirmation clears on its timer')
 assert.equal(out.pathReverted.text, 'src/client/testkit.ts', 'the whole path shows again')
-assert.equal(out.pathReverted.title, 'src/client/testkit.ts', 'the tooltip returns to the plain path')
+assert.equal(out.pathReverted.title, null, 'the reverted path still has no native tooltip')
 assert.equal(out.pathReverted.live, '', 'the live region goes quiet')
+await page.locator('.gp-diff__path').hover()
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === 'src/client/testkit.ts\n复制相对路径')
+await page.mouse.move(0, 0)
+await page.getByRole('tooltip').waitFor({ state: 'detached' })
 await page.evaluate(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } })
 })
@@ -239,7 +249,12 @@ assert.ok(
 assert.equal(onNewFile[0].live, '', 'the live region is quiet for the new file')
 assert.equal(out.crossFile.settled.text, 'src/index.ts', 'the settled header shows the second file')
 assert.equal(out.crossFile.settled.copied, false, 'no delayed confirmation arrives for the previous file')
-assert.equal(out.crossFile.settled.title, 'src/index.ts', 'the tooltip names the new file')
+assert.equal(out.crossFile.settled.title, null, 'switching files does not restore a native tooltip')
+await page.locator('.gp-diff__path').hover()
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.textContent === 'src/index.ts\n复制相对路径')
+assert.equal(await page.getByRole('tooltip').count(), 1, 'the new file does not inherit the previous copy outcome')
+await page.mouse.move(0, 0)
+await page.getByRole('tooltip').waitFor({ state: 'detached' })
 
 // Back to the first file: the rest of this runner drives that one.
 await page.evaluate(() => {
@@ -272,6 +287,11 @@ out.open = await page.evaluate(() => {
     backdrop: document.querySelector('.gp-diff-backdrop') !== null,
     closeBtn: document.querySelector('.gp-diff__card-close') !== null,
     pressed: modalBtn?.getAttribute('aria-pressed') ?? null,
+    // The card trigger wears the shell's hover bubble, not a native title: the
+    // harness Tooltip stand-in surfaces the platform label as data-tip.
+    modalTip: modalBtn?.getAttribute('data-tip') ?? null,
+    modalAria: modalBtn?.getAttribute('aria-label') ?? null,
+    modalTitle: modalBtn?.getAttribute('title') ?? null,
     expandIsIcon: expand?.querySelector('svg') !== null,
     // Compare the actually-visible geometry, not borderTopColor: with
     // border-style:none the computed color mirrors `color`, which the pressed
@@ -307,6 +327,8 @@ assert.equal(out.open.sameNode, true, 'the SAME DOM node carried over — no rem
 assert.equal(out.open.backdrop, true, 'the backdrop covers the page')
 assert.equal(out.open.closeBtn, true, 'a close button appears in the card bar')
 assert.equal(out.open.pressed, 'true', 'the trigger reports its pressed state')
+assert.equal(out.open.modalTip, out.open.modalAria, 'the enlarged-card trigger carries the platform hover label')
+assert.equal(out.open.modalTitle, null, 'the trigger drops the slow native title')
 assert.equal(out.open.expandIsIcon, true, 'expand-all renders as an icon')
 assert.equal(out.open.iconStylesMatch, true, 'the two toolbar icons share one style')
 // Every control in the row wears one box: the three mode switches and the

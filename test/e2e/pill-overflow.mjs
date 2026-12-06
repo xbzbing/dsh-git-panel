@@ -182,17 +182,17 @@ async function tipLines(snap, sessionId, hostId) {
   await mount(snap, sessionId, hostId)
   const pill = page.locator(`#${hostId} .gp-pill`)
   await pill.hover()
-  await page.waitForTimeout(200)
+  await page.getByRole('tooltip').waitFor()
   const lines = await page.evaluate(() => {
-    // The tip is portaled to the body, outside the mount host.
-    const tip = document.querySelector('.gp-tip')
-    return tip === null ? [] : [...tip.children].map((node) => node.textContent)
+    // The tip is portaled to the body, outside the mount host, and is the
+    // platform's text bubble: one line per fact.
+    const tip = document.querySelector('[role="tooltip"]')
+    return tip === null ? [] : tip.textContent.split('\n')
   })
   await page.evaluate(() => {
     window.__pillRoot?.unmount()
-    document.querySelectorAll('.gp-tip').forEach((node) => node.remove())
   })
-  await page.waitForTimeout(50)
+  await page.getByRole('tooltip').waitFor({ state: 'detached' })
   return lines
 }
 

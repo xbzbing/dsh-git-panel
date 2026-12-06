@@ -54,6 +54,12 @@ await page.evaluate(async ({ snap, tree }) => {
         if (endpoint === 'dbGitPanel/snapshot') return { ok: true, value: { ok: true, value: snap } }
         if (endpoint === 'dbGitPanel/query') {
           const q = request.query
+          if (q.kind === 'show') {
+            window.__previewShows.push(q.ref)
+            return { ok: true, value: { ok: true, value: { kind: 'show', ref: q.ref,
+              commit: { hash: q.ref }, body: Array.from({ length: 80 }, (_, index) => 'preview body line ' + index).join('\n'),
+              stats: [], insertions: 0, deletions: 0 } } }
+          }
           if (q.kind === 'dir-list') {
             const entries = (tree[q.path] || []).map(([name, dir]) => (dir ? { name, dir } : { name, dir, size: 12 }))
             return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
@@ -96,6 +102,7 @@ await page.evaluate(async ({ snap, tree }) => {
     },
   }
   window.__runs = []
+  window.__previewShows = []
   const registered = {}
   const dictionaries = {}
   const ctx = {
@@ -511,14 +518,33 @@ await page.keyboard.press('Escape')
 await page.waitForTimeout(150)
 
 // ── the hover card steps aside for an open menu ───────────────────────────
-// The card is a portal anchored at the pointer and the popup is drawn above
+// The card is a portal anchored at the row and the popup is drawn above
 // it, so the history raises no card while a menu is up: the right-click drops
 // the one already shown, and moving across rows stays quiet until it closes.
 await page.evaluate(() => window.__menuStub.clear())
 const commitRows = page.locator('.gp-commit-row')
+assert.deepEqual(await page.evaluate(() => window.__previewShows), [], 'non-visible commit previews perform no show reads')
 await commitRows.first().hover()
 await page.waitForSelector('.gp-hovercard', { timeout: 3000 })
 assert.equal(await page.locator('.gp-hovercard').count(), 1, 'hovering a commit row raises the card')
+await page.locator('.gp-hovercard__body').waitFor()
+assert.equal(await page.evaluate(() => window.__previewShows.length), 1, 'only mounted visible content reads its body')
+const cardSurface = page.locator('[data-fixture-tip-surface="preview"]')
+await cardSurface.hover()
+await cardSurface.click()
+assert.equal(await page.locator('.gp-commit-row--active').count(), 0, 'reading the card never selects its row')
+const readable = await page.locator('.gp-hovercard__body').evaluate((body) => {
+  const range = document.createRange(); range.selectNodeContents(body)
+  const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range)
+  return { selected: selection.toString(), userSelect: getComputedStyle(body).userSelect }
+})
+assert.ok(readable.selected.includes('preview body line 79'), 'the full preview body remains selectable')
+assert.equal(readable.userSelect, 'text', 'preview text is not a pointer-only decoration')
+const beforeScroll = await cardSurface.evaluate((node) => ({ top: node.scrollTop, height: node.clientHeight, total: node.scrollHeight }))
+assert.ok(beforeScroll.total > beforeScroll.height, 'a long body has a bounded scrollable viewport')
+await page.mouse.wheel(0, 250)
+await page.waitForFunction(() => document.querySelector('[data-fixture-tip-surface="preview"]')?.scrollTop > 0)
+assert.equal(await page.locator('.gp-hovercard').count(), 1, 'body scroll does not dismiss the card')
 
 await commitRows.first().click({ button: 'right' })
 await page.evaluate(() => window.__menuStub.resolvePending())
@@ -534,6 +560,7 @@ assert.equal(await page.locator('.gp-hovercard').count(), 0, 'the right-click dr
 await commitRows.nth(1).hover()
 await page.waitForTimeout(400)
 assert.equal(await page.locator('.gp-hovercard').count(), 0, 'no card is raised while the menu is open')
+assert.equal(await page.evaluate(() => window.__previewShows.length), 1, 'menu suppression also prevents hidden body reads')
 
 // Dismissing the popup restores the hover.
 await page.evaluate(() => window.__contextMenusStub.close())
@@ -542,6 +569,7 @@ await page.waitForTimeout(120)
 await commitRows.first().hover()
 await page.waitForSelector('.gp-hovercard', { timeout: 3000 })
 assert.equal(await page.locator('.gp-hovercard').count(), 1, 'the card returns once the menu is gone')
+assert.equal(await page.evaluate(() => window.__previewShows.length), 1, 'reopening the same preview uses the shared show cache')
 
 // The binding answers the keyboard gesture too (Shift+F10 / the ContextMenu
 // key): a row that only opens a menu on right-click is unreachable without a

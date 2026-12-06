@@ -160,6 +160,7 @@ async function phoneScenario() {
     result.aiLabel = ai?.textContent ?? null
     result.aiAria = ai?.getAttribute('aria-label') ?? null
     result.aiTitle = ai?.getAttribute('title') ?? null
+    result.aiTip = ai?.getAttribute('data-tip') ?? ai?.closest('.gp-tip-wrap')?.getAttribute('data-tip') ?? null
     result.aiIcon = ai?.querySelector('svg') !== null
     result.aiDisabled = ai?.disabled ?? null
     result.commitDisabled = commit?.disabled ?? null
@@ -360,7 +361,8 @@ try {
   assert.equal(p.aiShown, true, 'the folded bar carries an AI entry')
   assert.equal(p.aiLabel, 'AI', 'the folded AI entry shows the two letters only')
   assert.equal(p.aiAria, 'AI 生成', 'the folded AI entry keeps the full accessible name')
-  assert.equal(p.aiTitle, 'AI 生成', 'the folded AI entry explains itself on hover/long-press')
+  assert.equal(p.aiTitle, null, 'the folded AI entry has no duplicate native tooltip')
+  assert.equal(p.aiTip, 'AI 生成', 'the folded AI entry uses the same public hover label')
   assert.equal(p.aiIcon, true, 'the folded AI entry carries the sparkle icon')
   assert.equal(p.aiDisabled, false, 'the AI entry is enabled while there are changes')
   assert.equal(p.aiCompact, true, 'the folded AI entry is narrow enough for the row')

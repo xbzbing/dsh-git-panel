@@ -2,7 +2,7 @@
 window.runConfirmationStateScenarios = async (fixture, { waitFor, flushUI, click, releaseAndParkNext }) => {
   const messageBox = () => document.querySelector('.gp-commitbox__msg')
   const amend = () => document.querySelector('.gp-commitbox__amend input')
-  const suggest = () => document.querySelector('.gp-commitbox button[title="commit.suggest"]')
+  const suggest = () => document.querySelector('.gp-commitbox button[aria-label="commit.suggest"]')
   const row = () => [...document.querySelectorAll('.gp-file-row')].find((node) => (node.textContent || '').includes('a.txt'))
   const discard = () => row()?.querySelector('button[aria-label="changes.discard"], button[aria-label="changes.discardConfirm"]')
   const armedDiscard = () => discard()?.getAttribute('aria-label') === 'changes.discardConfirm'

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { verifyPublishedFileTooltips, verifyPublishedTooltips } from './tooltip-scenario.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const target = resolve(ROOT, 'test/compat/dsh-alpha4')
@@ -43,7 +44,7 @@ try {
   const services = harness.slice(harness.indexOf('  window.createGitPanelSlotsMock'), harness.indexOf('  var LOADED = null;'))
   assert.ok(services.includes('window.__sessionsStub') && !services.includes('var MOD'))
   writeFileSync(join(temporary, 'services.js'), services)
-  writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>alpha4 release fixture</title><div id="panel"></div><div id="second"></div>')
+  writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>alpha4 release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div>')
   browser = await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
   const errors = []
@@ -53,6 +54,7 @@ try {
   await page.route(/^https?:/, (route) => { external.push(route.request().url()); return route.abort() })
   await page.goto(pathToFileURL(join(temporary, 'index.html')).href)
   await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{width:1000px;height:620px}#second{height:280px}' })
+  await page.addStyleTag({ content: 'body{--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#fafafa;--dsw-alias-tooltip-bg:#25272c;--dsw-alias-tooltip-label:#fff;--dsw-specific-menu:#fff;--dsw-alias-hovercard-bg:#fff;--dsw-radius-lg:12px;--dsw-radius-sm:6px;--dsw-elevation-panel:0 8px 24px #0002;--dsw-shadow-lv3:0 8px 24px #0002}' })
   await page.addScriptTag({ path: join(temporary, 'seed.js') })
   await page.evaluate(() => {
     window.__ModuleLoader__ = { mode: 'queue', pendingQueue: [], load(entry) { this.pendingQueue.push(entry) } }
@@ -99,11 +101,11 @@ try {
   const cold = await page.evaluate(async ({ pluginId }) => {
     let missing = ''
     try { await window.modules.import('fixture-missing-dependency') } catch (error) { missing = error.message }
-    return { version: window.React.version, same: window.plugin === await window.modules.import(pluginId), styles: window.releaseStyles, exports: ['SegmentedTabs', 'MarkdownText', 'Menu', 'useCodeHighlighter', 'StateDot'].filter((key) => key in window.primitives), missing, lazy: window.arrivals.filter((url) => /client\.(editor|mermaid)\.js/.test(url)), owners: [...window.modules.activeRecords()].filter((record) => record.id === 'react' || record.id === 'react-dom/client').map((record) => record.ownerId) }
+    return { version: window.React.version, same: window.plugin === await window.modules.import(pluginId), styles: window.releaseStyles, exports: ['SegmentedTabs', 'MarkdownText', 'Menu', 'useCodeHighlighter', 'StateDot', 'Tooltip', 'HoverCard', 'HoverCardGroup'].filter((key) => key in window.primitives), missing, lazy: window.arrivals.filter((url) => /client\.(editor|mermaid)\.js/.test(url)), owners: [...window.modules.activeRecords()].filter((record) => record.id === 'react' || record.id === 'react-dom/client').map((record) => record.ownerId) }
   }, { pluginId })
   assert.equal(cold.version, '19.3.1')
   assert.equal(cold.same, true, 'root/client names share the actual loader record')
-  assert.equal(cold.exports.length, 5)
+  assert.equal(cold.exports.length, 8)
   assert.ok(cold.styles > 0, 'actual deferred release stylesheet metadata is injected')
   assert.deepEqual(cold.lazy, [], 'plugin cold load does not download editor/mermaid')
   assert.equal(cold.owners.length, 2)
@@ -117,10 +119,26 @@ try {
     mock.fixture.snapshot.allowFileEdit = true
     window.fixture = mock.fixture
     mock.fixture.repos = [{ path: '', root: snap.root, name: 'fixture-only', kind: 'workspace' }, { path: 'site', root: `${snap.root}/site`, name: 'site', kind: 'nested' }]
+    window.longTipRoot = `${snap.root}/${'long-path-segment-'.repeat(30)}/unreachable`
+    mock.fixture.repos.push({ path: 'unreachable', root: window.longTipRoot, name: 'unreachable', kind: 'worktree', role: 'linked', disabled: 'uncertified' })
+    window.previewShowCalls = []
+    window.holdPreviewShow = false
     const markdown = '# Release heading\n\n## Second heading\n\n```typescript\nconst count = 1\n```\n'
     const call = mock.connection.rpc.call
     mock.connection.rpc.call = (channel, endpoint, payload) => {
       const query = payload?.args?.request?.query
+      if (query?.kind === 'show') {
+        window.previewShowCalls.push(query.ref)
+        const result = Promise.resolve(call(channel, endpoint, payload)).then((response) => {
+          response.value.value.body = `Published tooltip preview\n${'Long readable preview content.\n'.repeat(70)}`
+          return response
+        })
+        if (window.holdPreviewShow) {
+          window.holdPreviewShow = false
+          return new Promise((resolve) => { window.releasePreviewShow = () => result.then(resolve) })
+        }
+        return result
+      }
       if (query?.kind !== 'file-content' || !['README.md', 'a.txt'].includes(query.path)) return call(channel, endpoint, payload)
       const content = query.path === 'README.md' ? markdown : 'line1\nline2\n'
       return Promise.resolve({ ok: true, value: { ok: true, value: { kind: 'file-content', path: query.path, variant: 'text', content, lines: content.split('\n').length - 1, size: content.length, sha256: 'a'.repeat(64), edit: { ok: true, eol: 'lf', bom: false } } } })
@@ -138,17 +156,21 @@ try {
     window.roots = ['panel', 'second'].map((id) => window.ReactDOM.createRoot(document.getElementById(id)))
     const component = slots.entries['conversation.view'].component
     window.roots.forEach((root) => root.render(window.React.createElement(component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub })))
-    window.disposeFixture = () => { window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
+    window.pillRoot = window.ReactDOM.createRoot(document.getElementById('pill'))
+    window.pillRoot.render(window.React.createElement(slots.entries['conversation.input.left'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
+    window.disposeFixture = () => { window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
   })
   await page.waitForSelector('#panel .gp-tabbar [role="tab"]')
   assert.equal(await page.locator('.gp-panel').count(), 2)
   const tabs = page.locator('#panel .gp-tabbar [role="tab"]')
   assert.ok(await tabs.count() >= 3)
   assert.equal(await tabs.first().evaluate((tab) => getComputedStyle(tab.parentElement).position), 'relative', 'real SegmentedTabs CSS positions the indicator')
+  await verifyPublishedTooltips(page)
   await tabs.filter({ hasText: 'Files' }).click()
   await page.locator('#panel .gp-files__entry').filter({ hasText: 'README.md' }).dblclick()
   await page.waitForSelector('#panel h1')
   assert.equal(await page.locator('#panel h1').textContent(), 'Release heading')
+  await verifyPublishedFileTooltips(page)
   await page.locator('#panel .gp-files__toc-open').click()
   assert.ok(await page.locator('#panel .gp-files__toc').count() === 1, 'TOC reads real release headings')
   await page.waitForFunction(() => document.querySelector('#panel pre code span[style]') !== null)
@@ -170,9 +192,16 @@ try {
   await tabs.filter({ hasText: 'Overview' }).click()
   const repoHead = page.locator('#panel .gp-repolist__head').filter({ visible: true })
   if (await repoHead.getAttribute('aria-expanded') !== 'true') await repoHead.click()
+  await page.locator('#panel .gp-commit-row').first().hover()
+  await page.waitForSelector('[data-gp-tip-kind="detail"]')
+  const beforeUncachedSwitch = await page.evaluate(() => window.previewShowCalls.length)
   await page.evaluate(() => { window.fixture.holdSnapshot = true })
-  await page.locator('#panel .gp-repolist__item').filter({ hasText: 'site', visible: true }).click()
+  // Keep the pointer on the open preview while selecting an uncached checkout:
+  // pointer leave must not hide a missing owner-level switching gate.
+  await page.locator('#panel .gp-repolist__item').filter({ hasText: 'site', visible: true }).evaluate((button) => button.click())
   await page.waitForSelector('#panel .gp-body[inert]')
+  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
+  assert.equal(await page.evaluate(() => window.previewShowCalls.length), beforeUncachedSwitch, 'uncached repository switch never sends the old row hash through the new remote')
   assert.equal(await page.locator('#panel .gp-body').getAttribute('aria-busy'), 'true')
   assert.equal(await page.locator('#panel .gp-body').evaluate((body) => { const button = body.querySelector('button'); button?.focus(); return button !== null && body.inert && document.activeElement !== button }), true, 'React 19 inert prevents body keyboard focus while switching')
   await page.evaluate(() => { window.fixture.holdSnapshot = false; window.fixture.snapshot = { ...window.fixture.snapshot, root: '/fixture-only/site' }; window.fixture.releaseSnapshot() })
@@ -192,7 +221,7 @@ try {
   await page.evaluate(async () => { window.disposeFixture(); await window.modules.dispose() })
   assert.equal(await page.locator('.gp-panel').count(), 0, 'both roots unmount cleanly')
   assert.deepEqual(errors, [], 'teardown remains error/warning-free')
-  console.log('DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
+   console.log('DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, three tooltip classes, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
 } finally {
   try { await browser?.close() } finally {
   assert.ok(dirname(temporary) === realpathSync.native(tmpdir()) && basename(temporary).startsWith('git-panel-alpha4-ui-'))

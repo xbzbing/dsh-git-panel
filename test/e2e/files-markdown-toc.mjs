@@ -243,6 +243,7 @@ const collapsed = await page.evaluate(() => {
     text: (button?.textContent || '').trim(),
     label: button?.getAttribute('aria-label'),
     title: button?.getAttribute('title'),
+    tip: button?.getAttribute('data-tip'),
     name: window.__t('files.toc'),
     action: window.__t('files.tocExpand'),
     position: button === null ? null : getComputedStyle(button).position,
@@ -259,7 +260,8 @@ assert.equal(collapsed.hasCard, false, 'and starts collapsed: no card covers the
 assert.equal(collapsed.rows, 0, 'no rows are rendered until it is opened')
 assert.equal(collapsed.text, collapsed.name, 'the button is the outline by name')
 assert.equal(collapsed.label, collapsed.action, 'its label names what clicking it does')
-assert.equal(collapsed.title, collapsed.action, 'and hovering it says the same')
+assert.equal(collapsed.title, null, 'the outline uses no competing native tooltip')
+assert.equal(collapsed.tip, collapsed.action, 'its public tooltip names the same action')
 assert.equal(collapsed.position, 'absolute', 'it floats over the document rather than taking a column')
 assert.equal(collapsed.insideWrap, true, 'it belongs to the document pane, so it leaves with it')
 assert.equal(collapsed.topGap, 8, 'it sits 8px below the pane top')
@@ -267,6 +269,21 @@ assert.equal(collapsed.rightGap, 13, 'and 13px in from the right edge — clear 
 assert.ok(collapsed.buttonSize !== null && collapsed.buttonSize.width < 100 && collapsed.buttonSize.height <= 30,
   `the collapsed outline is a button, not a card (${JSON.stringify(collapsed.buttonSize)})`)
 assert.equal(collapsed.columnKeptFullWidth, true, 'the document keeps the full column width')
+
+async function outlineTip(selector, key, keyboard = false) {
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.activeElement?.blur())
+  const button = page.locator(selector)
+  const expected = await page.evaluate((k) => window.__t(k), key)
+  assert.equal(await button.getAttribute('title'), null, `${key}: no native bubble`)
+  if (keyboard) { await page.keyboard.press('Tab'); await button.focus() }
+  else await button.hover()
+  await page.waitForFunction((label) => [...document.querySelectorAll('[role="tooltip"]')].some((b) => b.textContent === label), expected)
+  assert.equal(await page.locator('.gp-tip').count(), 0, `${key}: no legacy bubble`)
+}
+await outlineTip('.gp-files__toc-open', 'files.tocExpand', true)
+await page.mouse.move(0, 0)
+await page.evaluate(() => document.activeElement?.blur())
 
 const buttonStacking = await bannerHit('.gp-files__toc-open')
 assert.equal(buttonStacking.bannerStuck, 0, 'the probe really sticks to the top of the scroll box')
@@ -328,6 +345,21 @@ assert.equal(outline.width, 142, `the open card is about 60% of its old width ($
 assert.ok(outline.wrapWidth * 0.35 > 142, 'the px branch of min() is the one in play here')
 assert.equal(outline.columnKeptFullWidth, true, 'the document keeps the full column width')
 assert.equal(outline.scrollable, true, 'fixture is long enough to scroll')
+
+await outlineTip('.gp-files__toc-fold', 'files.tocCollapse')
+await outlineTip('.gp-files__toc-close', 'files.tocHide', true)
+await page.mouse.move(0, 0)
+await page.evaluate(() => {
+  const button = document.querySelector('.gp-files__toc-close')
+  document.activeElement?.blur()
+  button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }))
+  button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+  button.focus()
+})
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+assert.equal(await page.locator('[role="tooltip"], .gp-tip').count(), 0, 'touch and its resulting focus never open an outline hint')
+await page.evaluate(() => document.activeElement?.blur())
 
 // ── A narrower column opens a narrower card ───────────────────────────────
 // The 142px cap is the wide case; below ~406px of column the 35% takes over, so
