@@ -569,6 +569,138 @@ test('useCommitDetail caches show per hash and re-selection hits the cache', asy
   h.unmount()
 })
 
+function controlledShow() {
+  const requests = []
+  const remote = { query: (request) => new Promise((resolve, reject) => requests.push({ ...request, resolve, reject })) }
+  const reply = (request, body = 'current') => request.resolve({ ok: true, value: {
+    kind: 'show', ref: request.query.ref, commit: { hash: request.query.ref },
+    body, stats: [], insertions: 0, deletions: 0,
+  } })
+  return { remote, requests, reply }
+}
+
+test('useCommitDetail visible preview and selection share one show and one cache', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  assert.equal(requests.length, 0, 'mount alone must not read any show')
+  const preview = h.value.readPreview('same')
+  h.value.select({ hash: 'same' })
+  assert.equal(requests.length, 1, 'selection joins the preview already in flight')
+  assert.deepEqual(requests[0].query, { kind: 'show', ref: 'same' })
+  reply(requests[0], 'shared body')
+  assert.equal(await preview, 'shared body')
+  await h.settle()
+  assert.equal(h.value.detail.body, 'shared body')
+  assert.equal(await h.value.readPreview('same'), 'shared body')
+  h.value.select({ hash: 'same' }); await h.settle()
+  assert.equal(requests.length, 1, 'both consumers reuse the completed record')
+})
+
+for (const switchScope of ['remote', 'session']) {
+  test(`useCommitDetail ${switchScope} switch rejects old same-hash answer, callback and cache`, async (t) => {
+    const old = controlledShow(), fresh = controlledShow()
+    const props = { remote: old.remote, sid: 'old' }
+    const h = mount(() => useCommitDetail(props.remote, props.sid, 'unified'))
+    t.after(() => h.unmount())
+    const staleRead = h.value.readPreview
+    const oldAnswer = staleRead('same')
+    h.value.select({ hash: 'same' })
+    if (switchScope === 'remote') props.remote = fresh.remote
+    else props.sid = 'new'
+    h.rerender()
+    const active = switchScope === 'remote' ? fresh : old
+    const currentAnswer = h.value.readPreview('same')
+    h.value.select({ hash: 'same' })
+    const currentRequest = active.requests.at(-1)
+    assert.notEqual(currentRequest, old.requests[0], 'new scope never joins old pending show')
+    old.reply(old.requests[0], 'stale')
+    assert.equal(await oldAnswer, null)
+    await h.settle()
+    assert.equal(h.value.detail, null, 'old selection completion cannot populate the new pane')
+    assert.equal(await staleRead('other'), null, 'old callback cannot start queries in the new scope')
+    active.reply(currentRequest, 'fresh')
+    assert.equal(await currentAnswer, 'fresh')
+    await h.settle()
+    assert.equal(h.value.detail.body, 'fresh')
+    const count = active.requests.length
+    assert.equal(await h.value.readPreview('same'), 'fresh')
+    assert.equal(active.requests.length, count, 'new-scope cache holds only the fresh reply')
+  })
+}
+
+for (const gate of ['visible', 'menuOpen', 'previewEnabled', 'page']) {
+  test(`useCommitDetail ${gate} gates previews before show and rejects mid-request answers`, async (t) => {
+    const listeners = new Set()
+    const originalDocument = globalThis.document
+    const doc = { hidden: false, addEventListener: (_type, listener) => listeners.add(listener), removeEventListener: (_type, listener) => listeners.delete(listener) }
+    globalThis.document = doc
+    const { remote, requests, reply } = controlledShow()
+    const props = { visible: true, menuOpen: false, previewEnabled: true }
+    const h = mount(() => useCommitDetail(remote, 's', 'unified', props.visible, props.menuOpen, props.previewEnabled))
+    t.after(() => { h.unmount(); globalThis.document = originalDocument })
+    const close = () => {
+      if (gate === 'page') { doc.hidden = true; for (const listener of [...listeners]) listener() }
+      else { props[gate] = gate === 'menuOpen'; h.rerender() }
+    }
+    const open = () => {
+      if (gate === 'page') { doc.hidden = false; for (const listener of [...listeners]) listener() }
+      else { props[gate] = gate !== 'menuOpen'; h.rerender() }
+    }
+    close()
+    assert.equal(await h.value.readPreview('blocked'), null)
+    assert.equal(requests.length, 0, 'closed gate starts no show')
+    open()
+    const pending = h.value.readPreview('in-flight')
+    assert.equal(requests.length, 1)
+    close(); open()
+    reply(requests[0], 'finished while closed')
+    assert.equal(await pending, null, 'closing and reopening cannot revive the old visible-content consumer')
+    assert.equal(await h.value.readPreview('in-flight'), 'finished while closed', 'immutable show remains reusable in the same checkout')
+    assert.equal(requests.length, 1)
+  })
+}
+
+test('useCommitDetail empty body is distinct from failure, and failed show can retry', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  const empty = h.value.readPreview('empty')
+  reply(requests[0], '')
+  assert.equal(await empty, '', 'no message is not a failed read')
+  const failure = h.value.readPreview('failure')
+  requests[1].reject(new Error('disconnected'))
+  assert.equal(await failure, null)
+  const retry = h.value.readPreview('failure')
+  assert.equal(requests.length, 3, 'failure is not a cached terminal record')
+  reply(requests[2], 'recovered')
+  assert.equal(await retry, 'recovered')
+})
+
+test('useCommitDetail unmount invalidates an in-flight preview and retained callbacks', async () => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  const retained = h.value.readPreview
+  const pending = retained('pending')
+  h.unmount()
+  reply(requests[0], 'late')
+  assert.equal(await pending, null)
+  assert.equal(await retained('new'), null)
+  assert.equal(requests.length, 1, 'unmounted callback cannot start another show')
+})
+
+test('useCommitDetail direct preview writes share the 50-entry cache with selection', async (t) => {
+  const counter = { n: 0 }
+  const h = mount(() => useCommitDetail(showRemote(counter), 's', 'unified'))
+  t.after(() => h.unmount())
+  for (let i = 0; i < 55; i++) assert.equal(await h.value.readPreview('p' + i), 'b')
+  assert.equal(counter.n, 55)
+  h.value.select({ hash: 'p54' }); await h.settle()
+  assert.equal(counter.n, 55, 'selection hits a preview-populated cache')
+  assert.equal(await h.value.readPreview('p0'), 'b')
+  assert.equal(counter.n, 56, 'oldest preview record was evicted')
+})
+
 test('useCommitDetail evicts the oldest entries past the 50 cap', async () => {
   const counter = { n: 0 }
   const remote = showRemote(counter)

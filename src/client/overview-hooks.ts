@@ -318,14 +318,12 @@ export function useHistory(
  * Right column + hover card: the selected commit's detail and its changed-file
  * diffs. Owns an LRU `show` cache (immutable per hash) shared by the detail
  * pane and the hover card, the full-width file-diff overlay (generation-guarded
- * + Esc-to-close), and the hover fetch (debounced, unmount-safe).
+ * + Esc-to-close), and hover reads (visible-content or debounced fallback).
  *
- * `menuOpen` is the shared context-menu popup's presence: the card is anchored
- * to the pointer, so while a popup is up it would be drawn underneath it. The
- * hook drops the card and refuses new ones for that stretch (see the two
- * `menuOpenRef` reads below).
+ * `menuOpen` is the shared context-menu popup's presence. Preview reads and the
+ * pointer-card fallback stay suppressed while that popup owns the gesture.
  */
-export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defaultDiffView: DiffViewMode, visible = true, menuOpen = false): {
+export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defaultDiffView: DiffViewMode, visible = true, menuOpen = false, previewEnabled = true): {
   selected: GraphCommit | null
   detail: CommitDetail | null
   detailError: boolean
@@ -356,6 +354,8 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   hoverBody: string | null
   onHoverEnter: (commit: GraphCommit, x: number, y: number) => void
   onHoverLeave: () => void
+  /** Called only by mounted public-card content, after the platform's dwell. */
+  readPreview: (hash: string) => Promise<string | null>
 } {
   const [selected, setSelected] = useState<GraphCommit | null>(null)
   const [detail, setDetail] = useState<CommitDetail | null>(null)
@@ -371,6 +371,18 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   const fileDiffOpen = useRef<{ readonly path: string; readonly hash: string } | null>(null)
   const selectedHash = useRef<string | null>(null)
   const detailCache = useRef(new Map<string, CommitDetail>())
+  const detailPending = useRef(new Map<string, Promise<CommitDetail | null>>())
+  const scopeRef = useRef({ remote, sessionId, serial: 0 })
+  if (scopeRef.current.remote !== remote || scopeRef.current.sessionId !== sessionId) {
+    scopeRef.current = { remote, sessionId, serial: scopeRef.current.serial + 1 }
+    detailCache.current = new Map()
+    detailPending.current = new Map()
+    selectedHash.current = null
+    fileDiffSeq.current += 1
+  }
+  const scope = scopeRef.current.serial
+  const mounted = useRef(true)
+  const lifetime = useRef(0)
 
   // Write a commit's detail into the LRU cache, evicting oldest past the cap.
   // Both the select and hover paths fetch `show`, so both must go through here
@@ -384,6 +396,28 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       cache.delete(first)
     }
   }, [])
+
+  // Selection and a visible preview may request the same immutable show at once.
+  // Share that read, but never publish or cache a reply from another checkout.
+  const readDetail = useCallback((hash: string): Promise<CommitDetail | null> => {
+    if (!mounted.current || scopeRef.current.serial !== scope) return Promise.resolve(null)
+    const cached = detailCache.current.get(hash)
+    if (cached !== undefined) return Promise.resolve(cached)
+    const pending = detailPending.current.get(hash)
+    if (pending !== undefined) return pending
+    const requests = detailPending.current
+    const epoch = lifetime.current
+    const request = remote.query({ sessionId, query: { kind: 'show', ref: hash } }).then((res) => {
+      if (!mounted.current || lifetime.current !== epoch || scopeRef.current.serial !== scope) return null
+      const show = queryAs(res, 'show')
+      if (show === null) return null
+      const d = detailFromShow(show)
+      putDetail(hash, d)
+      return d
+    }).catch(() => null).finally(() => { requests.delete(hash) })
+    requests.set(hash, request)
+    return request
+  }, [remote, sessionId, scope, putDetail])
 
   const clearSelection = useCallback(() => {
     setSelected(null)
@@ -401,6 +435,8 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   }, [])
 
   const select = useCallback(async (commit: GraphCommit) => {
+    if (!mounted.current || scopeRef.current.serial !== scope) return
+    const epoch = lifetime.current
     selectedHash.current = commit.hash
     setSelected(commit)
     setDetailError(false)
@@ -413,19 +449,15 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     const cached = detailCache.current.get(commit.hash)
     if (cached !== undefined) { setDetail(cached); return }
     setDetail(null)
-    const res = await remote.query({ sessionId, query: { kind: 'show', ref: commit.hash } })
-    if (selectedHash.current !== commit.hash) return
-    const show = queryAs(res, 'show')
-    if (show !== null) {
-      const d = detailFromShow(show)
-      putDetail(commit.hash, d)
-      setDetail(d)
-    } else {
-      setDetailError(true)
-    }
-  }, [remote, sessionId, putDetail])
+    const d = await readDetail(commit.hash)
+    if (!mounted.current || lifetime.current !== epoch || scopeRef.current.serial !== scope || selectedHash.current !== commit.hash) return
+    if (d !== null) setDetail(d)
+    else setDetailError(true)
+  }, [readDetail, scope])
 
   const openFileDiff = useCallback(async (path: string, hash: string, shortHash: string, expand = false, contextOnly = false) => {
+    if (!mounted.current || scopeRef.current.serial !== scope) return
+    const epoch = lifetime.current
     const seq = ++fileDiffSeq.current
     const previous = fileDiffOpen.current
     fileDiffOpen.current = { path, hash }
@@ -439,13 +471,13 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     setFileDiffError(false)
     setFileDiffExpanded(expand)
     const res = await remote.query({ sessionId, query: { kind: 'diff', path, base: 'commit', commit: hash, ...(expand ? { context: DIFF_EXPAND_CONTEXT } : {}) } })
-    if (seq !== fileDiffSeq.current) return
+    if (!mounted.current || lifetime.current !== epoch || scopeRef.current.serial !== scope || seq !== fileDiffSeq.current) return
     const diff = queryAs(res, 'diff')
     if (diff !== null) {
       setFileDiffData({ text: diff.text, newLines: diff.newLines, truncated: diff.truncated })
       setFileDiffDataExpanded(expand)
     } else { setFileDiffData(null); setFileDiffError(true) }
-  }, [remote, sessionId])
+  }, [remote, sessionId, scope])
 
   const closeFileDiff = useCallback(() => {
     fileDiffSeq.current += 1
@@ -468,33 +500,40 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   const [hoverBody, setHoverBody] = useState<string | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hoverHash = useRef<string | null>(null)
-  const visibleRef = useRef(visible)
-  visibleRef.current = visible
-  // Read by the debounced timer and by the enter gesture: the popup can open
-  // or close between the pointer entering a row and the 260ms elapse.
-  const menuOpenRef = useRef(menuOpen)
-  menuOpenRef.current = menuOpen
+  // The menu/layout/visibility may change during either the dwell or show read.
+  const previewRef = useRef({ enabled: visible && !menuOpen && previewEnabled, serial: 0 })
+  const previewAllowed = visible && !menuOpen && previewEnabled
+  if (previewRef.current.enabled !== previewAllowed) {
+    previewRef.current = { enabled: previewAllowed, serial: previewRef.current.serial + 1 }
+  }
+  const readPreview = useCallback(async (hash: string): Promise<string | null> => {
+    if (!mounted.current || !previewRef.current.enabled || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return null
+    const serial = previewRef.current.serial
+    const d = await readDetail(hash)
+    if (!mounted.current || scopeRef.current.serial !== scope || previewRef.current.serial !== serial
+      || !previewRef.current.enabled || !pageVisibility.isVisible()) return null
+    return d?.body ?? null
+  }, [readDetail, scope])
 
   const onHoverEnter = useCallback((commit: GraphCommit, x: number, y: number) => {
-    if (menuOpenRef.current) return
+    if (!previewRef.current.enabled || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
+    const serial = previewRef.current.serial
     if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
     hoverTimer.current = setTimeout(() => {
-      if (menuOpenRef.current || !visibleRef.current || !pageVisibility.isVisible()) return
+      if (!previewRef.current.enabled || previewRef.current.serial !== serial
+        || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
       hoverHash.current = commit.hash
       setHover({ commit, x, y })
       const cached = detailCache.current.get(commit.hash)
       if (cached !== undefined) { setHoverBody(cached.body); return }
       setHoverBody(null)
-      void remote.query({ sessionId, query: { kind: 'show', ref: commit.hash } }).then((res) => {
-        if (hoverHash.current !== commit.hash) return
-        const show = queryAs(res, 'show')
-        if (show !== null) {
-          putDetail(commit.hash, detailFromShow(show))
-          setHoverBody(show.body)
-        } else setHoverBody('')
+      void readPreview(commit.hash).then((body) => {
+        if (!mounted.current || scopeRef.current.serial !== scope || previewRef.current.serial !== serial
+          || !previewRef.current.enabled || !pageVisibility.isVisible() || hoverHash.current !== commit.hash) return
+        setHoverBody(body ?? '')
       })
     }, 260)
-  }, [remote, sessionId, putDetail])
+  }, [readPreview, scope])
 
   const onHoverLeave = useCallback(() => {
     if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
@@ -503,20 +542,39 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     setHoverBody(null)
   }, [])
 
-  useEffect(() => { if (!visible) onHoverLeave() }, [visible, onHoverLeave])
-  // A right-click drops the card before the popup opens (the commit row's own
-  // handler); this covers the rest of the stretch — the pointer usually stays
-  // over the list, so moving across rows would otherwise raise a fresh card
-  // behind the open menu.
-  useEffect(() => { if (menuOpen) onHoverLeave() }, [menuOpen, onHoverLeave])
-
-  // Clear a pending hover timer on unmount so it can't setState after teardown.
-  useEffect(() => () => { if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current) }, [])
+  useEffect(() => { if (!previewAllowed) onHoverLeave() }, [previewAllowed, onHoverLeave])
+  const resetScope = useRef(scope)
+  useEffect(() => {
+    if (resetScope.current === scope) return
+    resetScope.current = scope
+    clearSelection()
+    closeFileDiff()
+    onHoverLeave()
+  }, [scope, clearSelection, closeFileDiff, onHoverLeave])
+  useEffect(() => pageVisibility.subscribe(() => {
+    if (pageVisibility.isVisible()) return
+    previewRef.current.serial += 1
+    onHoverLeave()
+  }), [onHoverLeave])
+  // Invalidate callbacks and pending replies after teardown, including the
+  // public card's content read (which has no fallback hover timer).
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      lifetime.current += 1
+      fileDiffSeq.current += 1
+      // StrictMode replays setup in the same hook instance. Its fresh reads must
+      // not join a pending request owned by the cleaned-up effect lifetime.
+      detailPending.current = new Map()
+      previewRef.current.serial += 1
+      if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
+    }
+  }, [])
 
   return {
     selected, detail, detailError, select, resyncSelected, clearSelection,
     fileDiff, fileDiffData, fileDiffError, fileDiffMode, setFileDiffMode, fileDiffExpanded, fileDiffDataExpanded, openFileDiff, closeFileDiff,
-    hover, hoverBody, onHoverEnter, onHoverLeave,
+    hover, hoverBody, onHoverEnter, onHoverLeave, readPreview,
   }
 }
-
