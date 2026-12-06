@@ -251,6 +251,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Virtualized change-list viewport, tracked by the shared hook (re-attaches
   // across the compact list↔diff remount).
   const { setEl: setListEl, viewport } = useViewportTracker()
+  const [rowTipResetKey, setRowTipResetKey] = useState(0)
   // Only first-press discard feedback is controlled here. Ordinary hover/focus
   // uses the public platform Tooltip, which has no controlled-open contract.
   const { tipNode, hideTip, showTipNow } = usePressTip({ placement: 'above', maxWidth: 300 })
@@ -327,11 +328,6 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Clamping to the new bottom keeps that first paint whole.
   const winTop = Math.min(viewport.top, Math.max(0, totalH - effHeight))
   const { first, last } = windowRange(tops, winTop, effHeight, VOVERSCAN * ROW_H.file)
-
-  // A hovered row can vanish without a mouseleave — the virtualized window
-  // slides, a snapshot refresh replaces the list, or the tree collapses above
-  // the row — so drop the bubble with whatever moved.
-  useEffect(() => { hideTip() }, [first, last, snapshot, items, hideTip])
 
   // The fill travels between files (see row-slider.tsx). The list is
   // virtualized, so the mounted window is part of what can move the row.
@@ -747,6 +743,15 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Stacked only reads it here (hooks run unconditionally); the shared split
   // keeps this tab's bands aligned with the overview and files tabs.
   const split = useStackedSplit(t('resizer.resetHeight'))
+  const rowColumnWidth = !compact && !stacked ? leftCol.width : 0
+  const rowBandRatio = stacked ? split.pct : 0
+  // A focused row can move without leaving the mounted window. Include pane
+  // dimensions as well as scrolling: native divider dragging preserves focus
+  // and need not change either the list height or its overscan boundaries.
+  useEffect(() => {
+    hideTip()
+    setRowTipResetKey((key) => key + 1)
+  }, [viewport, first, last, snapshot, items, compact, stacked, cramped, rowColumnWidth, rowBandRatio, hideTip])
 
   // Open a file's diff; in compact drill into the diff pane.
   const openDiff = (path: string, base: 'worktree' | 'staged'): void => {
@@ -957,6 +962,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     activeBase: diffPath?.base ?? null,
     busy,
     armedDiscard,
+    tipResetKey: rowTipResetKey,
     t,
     hideTip,
     showTipNow,

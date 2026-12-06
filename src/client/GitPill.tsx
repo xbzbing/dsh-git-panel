@@ -76,6 +76,7 @@ function useNotice(): {
   render: () => JSX.Element | null
   show: (lines: readonly string[]) => void
   hide: () => void
+  active: boolean
 } {
   const [notice, setNotice] = useState<readonly string[] | null>(null)
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
@@ -130,7 +131,7 @@ function useNotice(): {
       document.body,
     )
   }
-  return { bind, render, show, hide }
+  return { bind, render, show, hide, active }
 }
 
 /**
@@ -174,6 +175,7 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   const { hide: hideNotice } = tip
   const menuActive = useMenuActive(contextMenusOf(ctx)?.active)
   useEffect(() => { if (menuActive || !pageVisible) hideNotice() }, [menuActive, pageVisible, hideNotice])
+  const infoSuppressed = menuActive || !pageVisible || tip.active
   const [wrap, setWrap] = useState<HTMLElement | null>(null)
   const compact = useCompactMarker(wrap)
   // Stable owner token for this pill instance (multi-pane shells run several).
@@ -241,7 +243,7 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
     if (view.error.code === 'not-a-git-repo' || view.error.code === 'git-unavailable') return null
     const degradedText = isTextMarker(appearance) ? ' gp-pill--text' : ''
     return h(InfoTip, {
-      disabled: menuActive || !pageVisible,
+      disabled: infoSuppressed,
       content: view.error.detail ?? t('pill.unavailable'),
       children: h('span', { className: `gp-pill gp-pill--degraded${degradedText}` }, t('pill.unavailable')),
     })
@@ -310,7 +312,7 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   return h('span', { className: 'gp-pill-wrap', ref: setWrap }, [
     h(InfoTip, {
       key: 'info',
-      disabled: menuActive || !pageVisible,
+      disabled: infoSuppressed,
       content: () => tipLines.current().join('\n'),
       children: h('button', {
         key: 'btn', type: 'button',

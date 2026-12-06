@@ -96,6 +96,8 @@ export interface RowActions {
   active: boolean
   busy: boolean
   armed: boolean
+  /** Withdraw ordinary feedback when the surviving row moves or is reused. */
+  tipResetKey: number
   onToggle: () => void
   onOpen: () => void
   onStage: () => void
@@ -130,6 +132,7 @@ export interface ChangeRowCtx {
   readonly activeBase: 'staged' | 'worktree' | null
   readonly busy: boolean
   readonly armedDiscard: string | null
+  readonly tipResetKey: number
   readonly t: (key: GitKey, params?: Record<string, string | number>) => string
   readonly hideTip: () => void
   readonly showTipNow: (el: HTMLElement, text: string) => void
@@ -221,6 +224,7 @@ export function renderChangeRow(row: ChangeListRow, ctx: ChangeRowCtx, top: numb
       count: row.changes.length,
       pick: groupPickState(ctx.selected, row.changes),
       busy: ctx.busy,
+      tipResetKey: ctx.tipResetKey,
       toggleTitle: ctx.t('changes.dirToggle'),
       selectAllLabel: ctx.t('changes.selectAllDir', { n: row.changes.length }),
       stage: stage === null ? null : {
@@ -257,6 +261,7 @@ export function renderChangeRow(row: ChangeListRow, ctx: ChangeRowCtx, top: numb
     active: ctx.activePath === c.path && ctx.activeBase === base,
     busy: ctx.busy,
     armed: ctx.armedDiscard === rowKey,
+    tipResetKey: ctx.tipResetKey,
     onToggle: () => ctx.onToggleRow(rowKey),
     onOpen: () => ctx.onOpenRow(c.path, base),
     onStage: () => ctx.onStageRow(c),
@@ -302,6 +307,7 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
       // wrapper so a busy (`disabled`) row still explains itself on hover.
       h(ShortTip, {
         key: 'stg', label: c.staged ? a.t('changes.unstageTip') : a.t('changes.stageTip'), side: 'top', maxWidth: 300, delayMs: 140,
+        resetKey: a.tipResetKey,
         children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': c.staged ? a.t('changes.unstage') : a.t('changes.stage'),
@@ -313,6 +319,7 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
       // (and a staged delete makes the command fail outright).
       c.staged ? null : h(ShortTip, {
         key: 'dis', label: a.armed ? a.t('changes.discardTipArmed') : a.t('changes.discardTip'), side: 'top', maxWidth: 300, delayMs: 140,
+        resetKey: a.tipResetKey,
         children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': a.armed ? a.t('changes.discardConfirm') : a.t('changes.discard'),
@@ -350,6 +357,7 @@ export interface DirRowActions {
   /** Tri-state of the directory's rows against the current selection. */
   readonly pick: GroupPickState
   readonly busy: boolean
+  readonly tipResetKey: number
   /** Stage / unstage of the subtree; null when it has nothing to act on. */
   readonly stage: DirRowButton | null
   /** Working-tree discard of the subtree; null on the index side. */
@@ -389,7 +397,7 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
     })),
     // The fold control fills the row between the pick and the actions, so a
     // click anywhere in that stretch folds it.
-    h(PlatformTip, { key: 'toggle', label: a.toggleTitle, side: 'top', children: h('button', {
+    h(PlatformTip, { key: 'toggle', label: a.toggleTitle, side: 'top', resetKey: a.tipResetKey, children: h('button', {
       type: 'button', className: 'gp-dir-row__toggle',
       'aria-expanded': !a.collapsed,
       onClick: a.onToggle,
@@ -400,13 +408,13 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
       h('span', { key: 'cnt', className: 'gp-dir-row__count' }, a.count),
     ]) }),
     h('span', { key: 'act', className: 'gp-dir-row__actions' }, [
-      stage === null ? null : h(ShortTip, { key: 'stg', label: stage.tip, side: 'top', maxWidth: 300, delayMs: 140, children: h('button', {
+      stage === null ? null : h(ShortTip, { key: 'stg', label: stage.tip, side: 'top', maxWidth: 300, delayMs: 140, resetKey: a.tipResetKey, children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': stage.label,
         disabled: a.busy,
         onClick: () => { a.hideTip(); stage.onAct() },
       }, stage.glyph) }),
-      discard === null ? null : h(ShortTip, { key: 'dis', label: discard.tip, side: 'top', maxWidth: 300, delayMs: 140, children: h('button', {
+      discard === null ? null : h(ShortTip, { key: 'dis', label: discard.tip, side: 'top', maxWidth: 300, delayMs: 140, resetKey: a.tipResetKey, children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': discard.label,
         disabled: a.busy,

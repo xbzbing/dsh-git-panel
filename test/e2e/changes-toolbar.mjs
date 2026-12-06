@@ -9,6 +9,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, devices } from 'playwright-core'
+import { survivingRowScroll } from './tooltip-interactions-scenario.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const SCREENSHOT = resolve(DIR, '../../docs/local/review/changes-toolbar.png')
@@ -303,6 +304,15 @@ async function tipsAndStageScenario() {
   await page.waitForFunction(() => window.__gpFixture.actions.length === 2)
   assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [{ kind: 'stage-all' }, { kind: 'unstage-all' }], 'existing stage/unstage RPC kinds remain unchanged')
   await page.close()
+}
+
+async function rowScrollScenario() {
+  const changes = Array.from({ length: 80 }, (_, i) => ({ path: `file${String(i).padStart(3, '0')}.txt`, status: 'modified', staged: false, isDirectory: false }))
+  const page = await openPanel({
+    ...CLEAN, dirty: true, modified: changes.length, changes, refreshIntervalMs: 600000,
+    stats: { ...CLEAN.stats, fileCount: changes.length, modified: changes.length, insertions: changes.length },
+  })
+  try { await survivingRowScroll(page) } finally { await page.close() }
 }
 
 /** Row keyboard activation and both menu owners keep press feedback separate. */
@@ -941,6 +951,7 @@ async function touchHintScenario() {
 try {
   await geometryScenario()
   await tipsAndStageScenario()
+  await rowScrollScenario()
   await rowHintModesScenario()
   await remainingShortHintsScenario()
   await stagePickedScenario()
