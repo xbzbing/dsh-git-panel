@@ -1905,7 +1905,8 @@ const out = await page.evaluate(async (snap) => {
   // instead of vanishing and silently discarding the preference.
   const bigWrapBtn = document.querySelector('.gp-files__bar [aria-label="files.wrap"]')
   result.bigWrapDisabled = bigWrapBtn !== null && bigWrapBtn.disabled === true
-    && bigWrapBtn.getAttribute('title') === 'files.wrapDisabled'
+    && bigWrapBtn.getAttribute('title') === null
+    && (bigWrapBtn.getAttribute('data-tip') ?? bigWrapBtn.closest('.gp-tip-wrap')?.getAttribute('data-tip')) === 'files.wrapDisabled'
   // Virtualization: the 5101-line big.js mounts only a windowed subset of rows,
   // not all of them, while the spacer height reflects the full line count.
   result.bigMountedRows = document.querySelectorAll('.gp-files__row').length
@@ -2001,7 +2002,7 @@ const out = await page.evaluate(async (snap) => {
   result.findHitCount = document.querySelectorAll('.gp-find-hit').length
   result.findActiveCount = document.querySelectorAll('.gp-find-hit--active').length
   result.findCountLabel = document.querySelector('.gp-find__count')?.textContent
-  document.querySelector('.gp-find__btn[title="files.findNext"]')?.click()
+  document.querySelector('.gp-find__btn[aria-label="files.findNext"]')?.click()
   await new Promise((r) => setTimeout(r, 60))
   result.findCountAfterNext = document.querySelector('.gp-find__count')?.textContent
   if (findInput) {
@@ -2363,8 +2364,8 @@ const realInput = await (async () => {
   return { before, after: await read() }
 })()
 
-// Real pointer hover on the content-copy icon: its label rides the plugin's
-// portaled tip (140ms), with no native title underneath doubling the hint.
+// Real pointer hover on the content-copy icon: the public Tooltip owns the
+// portaled hint, with no native title underneath doubling it.
 const copyTip = await (async () => {
   const picked = await page.evaluate(async () => {
     const settle = async () => {
@@ -2381,7 +2382,7 @@ const copyTip = await (async () => {
   await page.locator('.gp-files__copy-icon').hover()
   await page.waitForTimeout(260)
   const tip = await page.evaluate(() => {
-    const el = document.querySelector('div.gp-tip.gp-tip--sb')
+    const el = document.querySelector('[role="tooltip"]')
     const btn = document.querySelector('.gp-files__copy-icon')
     if (el === null || btn === null) return null
     const t = el.getBoundingClientRect()
@@ -2398,7 +2399,7 @@ const copyTip = await (async () => {
   // A pointer that leaves the control takes the hover tip with it.
   await page.mouse.move(4, 4)
   await page.waitForTimeout(160)
-  const hoverDismissed = await page.evaluate(() => document.querySelector('div.gp-tip.gp-tip--sb') === null)
+  const hoverDismissed = await page.evaluate(() => document.querySelector('[role="tooltip"]') === null)
   // A press on the control dismisses the bubble it raised (the onClick path).
   await page.locator('.gp-files__copy-icon').hover()
   await page.waitForTimeout(200)
@@ -2407,21 +2408,22 @@ const copyTip = await (async () => {
     document.querySelector('.gp-files__copy-icon')?.click()
   })
   await page.waitForTimeout(80)
-  const hiddenOnClick = await page.evaluate(() => document.querySelector('div.gp-tip.gp-tip--sb') === null)
+  const hiddenOnClick = await page.evaluate(() => document.querySelector('[role="tooltip"]') === null)
   // Re-hover inside the 1.6 s confirmation window: the tip must report the
   // outcome, since the live region is screen-reader only.
   await page.mouse.move(4, 4)
   await page.waitForTimeout(60)
   await page.locator('.gp-files__copy-icon').hover()
   await page.waitForTimeout(260)
-  const feedbackTip = await page.evaluate(() => document.querySelector('div.gp-tip.gp-tip--sb')?.textContent ?? null)
+  const feedbackTip = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent ?? null)
   // Let the confirmation expire, then raise the tip from the keyboard: focus is
   // the compensation for having no native title to fall back on.
   await page.mouse.move(4, 4)
   await page.waitForTimeout(1400)
+  await page.keyboard.press('Tab')
   await page.evaluate(() => document.querySelector('.gp-files__copy-icon')?.focus())
   await page.waitForTimeout(260)
-  const focused = await page.evaluate(() => document.querySelector('div.gp-tip.gp-tip--sb')?.textContent ?? null)
+  const focused = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent ?? null)
   // A focus-raised tip ends on blur or a press elsewhere (the documented
   // dismissal for a bubble the pointer does not own).
   await page.evaluate(() => {
@@ -2429,7 +2431,7 @@ const copyTip = await (async () => {
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
   })
   await page.waitForTimeout(160)
-  const dismissed = await page.evaluate(() => document.querySelector('div.gp-tip.gp-tip--sb') === null)
+  const dismissed = await page.evaluate(() => document.querySelector('[role="tooltip"]') === null)
   return tip === null ? null : { ...tip, hoverDismissed, hiddenOnClick, feedbackTip, focused, dismissed }
 })()
 out.copyTip = copyTip

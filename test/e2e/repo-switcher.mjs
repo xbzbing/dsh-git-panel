@@ -1669,24 +1669,16 @@ async function mount(repos, action, options = {}) {
 async function hoverRowTip(page, rowSelector, nameSelector, name, exit) {
   const row = page.locator(rowSelector + ':visible', { has: page.locator(nameSelector, { hasText: name }) })
   await row.hover()
-  await page.waitForFunction(() => document.querySelector('.gp-tip') !== null)
-  // Structured rows tip: icon-led lines with a hairline above the path, so the
-  // probe reads the shape — plain textContent would concatenate the lines.
-  const shape = await page.locator('.gp-tip').evaluate((tip) => {
-    const lineInfo = [...tip.querySelectorAll('.gp-tip__line')].map((node) => ({
-      text: node.textContent,
-      kind: ['reason', 'branch', 'path'].find((key) => node.classList.contains('gp-tip__line--' + key)) ?? '',
-    }))
-    return {
-      lines: lineInfo.map((line) => line.text),
-      kinds: lineInfo.map((line) => line.kind),
-      icons: tip.querySelectorAll('.gp-tip__ic svg').length,
-      seps: tip.querySelectorAll('.gp-tip__sep').length,
-      onBody: tip.parentElement === document.body,
-    }
-  })
+  await page.getByRole('tooltip').waitFor()
+  // The information hint is the platform text bubble: one line per fact, in
+  // the order the row composes them.
+  const shape = await page.getByRole('tooltip').evaluate((tip) => ({
+    lines: tip.textContent.split('\n'),
+    pointer: getComputedStyle(tip).pointerEvents,
+    onBody: tip.parentElement === document.body,
+  }))
   await page.locator(exit).hover()
-  await page.waitForFunction(() => document.querySelector('.gp-tip') === null)
+  await page.getByRole('tooltip').waitFor({ state: 'detached' })
   return { ...shape, gone: true }
 }
 
@@ -1973,12 +1965,12 @@ const failures = []
     assert.equal(hover.error, undefined, 'the hover probe ran: ' + hover.error)
     assert.deepEqual(hover.worktree, {
       lines: ['fixture-repo/.agents/worktrees/feat/sidebar'],
-      kinds: ['path'], icons: 1, seps: 0, onBody: true, gone: true,
+      pointer: 'none', onBody: true, gone: true,
     }, 'hovering a worktree row tips the absolute root: the branch is already the label')
     assert.deepEqual(hover.disabled, {
       lines: ['repos.disabled.stale', 'fixture-repo/gone'],
-      kinds: ['reason', 'path'], icons: 1, seps: 1, onBody: true, gone: true,
-    }, 'a disabled row leads with its reason (no icon), then the ruled path')
+      pointer: 'none', onBody: true, gone: true,
+    }, 'a disabled row leads with its reason, then the path')
     // The disabled rows must be inert: no request, no switch, no movement.
     assert.equal(seen.disabledTap.switching, false, 'a disabled row never starts a switch')
     assert.deepEqual(seen.disabledTap.active, [true, false, false, false, false, false], 'the selection does not move')
@@ -2060,8 +2052,8 @@ const failures = []
     assert.equal(hover.error, undefined, 'the hover probe ran: ' + hover.error)
     assert.deepEqual(hover.goneRow, {
       lines: ['repos.disabled.stale', 'fixture-repo/gone'],
-      kinds: ['reason', 'path'], icons: 1, seps: 1, onBody: true, gone: true,
-    }, 'a disabled row tips its reason and the ruled path — the branch is already the label')
+      pointer: 'none', onBody: true, gone: true,
+    }, 'a disabled row tips its reason and the path — the branch is already the label')
     assert.deepEqual(seen.disabledTap.active, [true, false, false, false, false, false], 'a tap on a disabled row changes nothing')
     assert.deepEqual(seen.disabledTap.snapshots, [], 'and asks for nothing')
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors))

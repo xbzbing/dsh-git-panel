@@ -100,6 +100,7 @@ Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面
 
 - **Host**（`lib/host/`）：`dbGitPanel` 命名空间上的 Cordis + typert `GitPanelService`（服务键全局唯一；重复挂载的条目保持惰性，不再激活失败），暴露 `snapshot` / `run` / `query` / `suggest` / `version` / `openFile` / `writeFile` 七个端点，仅做端点委托与生命周期接线；git 命令经宿主 `subprocess` 服务执行（argv 数组、无 shell、cwd 锁仓库根、超时 + 输出上限）；`suggest` 端点经宿主 `llm` 服务用你已配置的模型一次性生成提交信息。
 - **Client**（`lib/client.js`）：一个 React 包，注册 `conversation.view` 面板和 `conversation.input.left` 标记。每会话一个快照控制器（轮询 + turn 完成后刷新 + 连接重置重拉），标记、变更记录页和统计条共用同一份快照，避免重复 git 命令。另由每会话一个共享检出生命周期统一仓库列表、实时目录跟随和选择修复；多个标记 / 面板共用同一轮扫描，不各自发起 `repo-list` 或快照。
+- **提示浮层**：常用按钮（含变更文件/目录操作、文件浏览与编辑工具栏）的短提示及仓库/路径的多行信息复用官方 `Tooltip`，信息气泡不拦截点击；提交详情复用公开 `HoverCard`，可停留阅读、选择文本。旧宿主缺少对应导出时保留回退。提交预览只在卡片显示后读取，与详情共用有界缓存及同 hash 的在途请求；读取有界并发，当前选择优先，关闭的预览不再启动排队读取。键盘聚焦提交行可预览，Enter/Space 打开详情。普通 hover 不因触摸出现，复制反馈与丢弃二次确认保持原有行为；丢弃首击的持久确认提示与普通 hover 分开，不叠加显示。
 
 ## 开发
 

@@ -29,7 +29,7 @@ import type { JSX } from 'react'
 import type { GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
 import { DownloadIcon, GitHubIcon, LinkIcon, RefreshIcon, SyncIcon, UploadIcon } from './icons.js'
-import { TipWrapper, useHoverTip } from './tip.js'
+import { PlatformTip, ShortTip } from './platform-tip.js'
 import { pushIntent as pushIntentOf } from './push-policy.js'
 import { useElementWidth } from './use-element-width.js'
 import { STATUSBAR_ACTION_BP, STATUSBAR_REPO_BP } from './panel-fit.js'
@@ -82,8 +82,6 @@ export function renderStatusBar(snapshot: GitSnapshot, cb: StatusBarCbs): JSX.El
 
 function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }): JSX.Element {
   const { t } = cb
-  // Snappy tooltip anchored above the footer controls (shared hook).
-  const { tipProps, tipNode, hideTip } = useHoverTip({ placement: 'above' })
   // The bar's own width decides both degradations. The layout tier only
   // approximates it: the left column is user-resizable and the stacked band
   // clamps to 38%, so 0 (not measured yet) keeps the widest rendering rather
@@ -107,7 +105,8 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
     const icon = h(GitHubIcon, { size: 14 })
     if (remote.webUrl === null) {
       // A GitHub remote we couldn't turn into a web URL: icon only, URL in the tooltip.
-      return h('span', { key: 'r', className: 'gp-statusbar__repo gp-statusbar__repo--none', 'aria-label': remote.url, ...tipProps(remote.url) }, h('span', { className: 'gp-statusbar__ic' }, icon))
+      return h(PlatformTip, { key: 'r', label: remote.url, side: 'top',
+        children: h('span', { className: 'gp-statusbar__repo gp-statusbar__repo--none', 'aria-label': remote.url }, h('span', { className: 'gp-statusbar__ic' }, icon)) })
     }
     // `!= null` on purpose: an older host that predates `host` sends nothing,
     // and `!== null` would take that undefined into the string and label the
@@ -115,10 +114,10 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
     // and `hasUpstream` above.
     const title = remote.host != null ? t('status.openRepoOn', { host: remote.host }) : t('status.openRepo')
     const label = `${repoLabel(remote.webUrl)} · ${title}`
-    return h('a', {
-      key: 'r', className: 'gp-statusbar__repo', href: remote.webUrl, target: '_blank', rel: 'noreferrer',
-      'aria-label': label, ...tipProps(label),
-    }, h('span', { className: 'gp-statusbar__ic' }, icon))
+    return h(PlatformTip, { key: 'r', label, side: 'top', children: h('a', {
+      className: 'gp-statusbar__repo', href: remote.webUrl, target: '_blank', rel: 'noreferrer',
+      'aria-label': label,
+    }, h('span', { className: 'gp-statusbar__ic' }, icon)) })
   })()
 
   // ── right: sync state + actions ──
@@ -136,13 +135,11 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
   // existing queries keep finding the cell; the sentence rides the accessible
   // name (role=img, so the glyph itself is not read as punctuation) and the
   // shared hover tip.
-  const symbol = (glyph: string, label: string, tone = ''): JSX.Element => h('span', {
-    key: 'sym',
+  const symbol = (glyph: string, label: string, tone = ''): JSX.Element => h(PlatformTip, { key: 'sym', label, side: 'top', children: h('span', {
     className: `gp-statusbar__state gp-statusbar__state--symbol${tone}`,
     role: 'img',
     'aria-label': label,
-    ...tipProps(label),
-  }, glyph)
+  }, glyph) })
   const stateNode = ((): JSX.Element => {
     if (cb.switchBusy || cb.mergeSyncBusy || cb.pullBusy || cb.pushBusy || cb.setUpstreamBusy) {
       const text = cb.switchBusy
@@ -189,50 +186,50 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
   const actions: (JSX.Element | null)[] = [
     // Fetch-check is offered whenever a remote exists (even without an upstream,
     // a fetch can populate the tracking refs the first time).
-    remote !== null ? h(TipWrapper, {
-      key: 'check', tipProps: tipProps(t('status.checkTitle')),
-    }, h('button', {
+    remote !== null ? h(ShortTip, {
+      key: 'check', label: t('status.checkTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-icon-btn gp-statusbar__btn',
       disabled: cb.syncBusy || cb.mergeSyncBusy, 'aria-label': t('status.check'),
-      onClick: () => { hideTip(); cb.onCheck() },
-    }, h(RefreshIcon, { size: 13 }))) : null,
-    canPull ? h(TipWrapper, {
-      key: 'pull', tipProps: tipProps(t('status.pullTitle')),
-    }, h('button', {
+      onClick: cb.onCheck,
+    }, h(RefreshIcon, { size: 13 })) }) : null,
+    canPull ? h(ShortTip, {
+      key: 'pull', label: t('status.pullTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.pullBusy || cb.mergeSyncBusy, 'aria-label': t('status.pullTitle'),
-      onClick: () => { hideTip(); cb.onPull() },
-    }, [h(DownloadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.pull'))])) : null,
-    intent === 'sync' ? h(TipWrapper, {
-      key: 'sync', tipProps: tipProps(t('status.syncTitle')),
-    }, h('button', {
+      onClick: cb.onPull,
+    }, [h(DownloadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.pull'))]) }) : null,
+    intent === 'sync' ? h(ShortTip, {
+      key: 'sync', label: t('status.syncTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull gp-statusbar__merge',
       disabled: cb.mergeSyncBusy || cb.syncBusy || cb.pullBusy || cb.pushBusy || cb.publishBusy || cb.setUpstreamBusy || cb.switchBusy,
       'aria-label': t('status.syncTitle'),
-      onClick: () => { hideTip(); cb.onSync() },
-    }, [h(SyncIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.sync'))])) : null,
-    intent === 'push' ? h(TipWrapper, {
-      key: 'push', tipProps: tipProps(t('status.pushTitle')),
-    }, h('button', {
+      onClick: cb.onSync,
+    }, [h(SyncIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.sync'))]) }) : null,
+    intent === 'push' ? h(ShortTip, {
+      key: 'push', label: t('status.pushTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.pushBusy || cb.mergeSyncBusy, 'aria-label': t('status.pushTitle'),
-      onClick: () => { hideTip(); cb.onPush() },
-    }, [h(UploadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.push'))])) : null,
-    intent === 'set-upstream' ? h(TipWrapper, {
+      onClick: cb.onPush,
+    }, [h(UploadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.push'))]) }) : null,
+    intent === 'set-upstream' ? h(ShortTip, {
       key: 'set-upstream',
-      tipProps: tipProps(t('status.setUpstreamTitle')),
-    }, h('button', {
+      label: t('status.setUpstreamTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.setUpstreamBusy || cb.mergeSyncBusy, 'aria-label': t('status.setUpstream'),
-      onClick: () => { hideTip(); cb.onSetUpstream() },
-    }, [h(LinkIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.setUpstream'))])) : null,
-    intent === 'publish' ? h(TipWrapper, {
-      key: 'publish', tipProps: tipProps(t('status.publishTitle')),
-    }, h('button', {
+      onClick: cb.onSetUpstream,
+    }, [h(LinkIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.setUpstream'))]) }) : null,
+    intent === 'publish' ? h(ShortTip, {
+      key: 'publish', label: t('status.publishTitle'), side: 'top',
+      children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.publishBusy || cb.mergeSyncBusy, 'aria-label': t('status.publishTitle'),
-      onClick: () => { hideTip(); cb.onPublish() },
-    }, [h(UploadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.publish'))])) : null,
+      onClick: cb.onPublish,
+    }, [h(UploadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.publish'))]) }) : null,
   ]
 
   // The publish modal and the set-upstream chooser own their own in-flight
@@ -249,6 +246,5 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
   }, [
     repoNode,
     h('div', { key: 'sync', className: 'gp-statusbar__sync' }, [stateNode, ...actions]),
-    tipNode,
   ])
 }

@@ -12,10 +12,9 @@
  *     working-tree path alone.
  * (b3) An untracked directory reaches the request and is named as a disk
  *     deletion.
- * (c) The two row icon buttons explain themselves through the shared fast
- *     tooltip (a `div.gp-tip.gp-tip--sb` portaled to body, ~140ms delay),
- *     including the armed "click again" wording, while `aria-label` keeps the
- *     short name and no native `title` is left behind.
+ * (c) The two row icon buttons use the public platform Tooltip on hover/focus
+ *     (~140ms delay); only immediate press-pinned confirmation remains a
+ *     separate `gp-tip` surface. Their aria-labels and native buttons stay intact.
  * (d) The same tooltip contract for the stage hint on a working-tree row.
  * (e) A host refusal (`nested-repo`, e.g. discarding a directory that is
  *     itself a repository) surfaces the localized zh copy inside the still-open
@@ -428,18 +427,18 @@ async function tipsScenario() {
       if (btn !== null) window.__tipLog.push({ kind: 'hover', at: performance.now() })
     }, true)
     new MutationObserver(() => {
-      const tip = document.querySelector('div.gp-tip.gp-tip--sb')
+      const tip = document.querySelector('[role="tooltip"]')
       if (tip !== null) window.__tipLog.push({ kind: 'tip', at: performance.now(), text: tip.textContent })
     }).observe(document.body, { childList: true, subtree: true })
   })
   const tip = () => page.evaluate(() => {
-    const el = document.querySelector('div.gp-tip.gp-tip--sb')
-    return el === null ? null : { text: el.textContent, onBody: el.parentElement === document.body }
+    const el = document.querySelector('div.gp-tip.gp-tip--sb, [role="tooltip"]')
+    return el === null ? null : { text: el.textContent, onBody: el.parentElement === document.body, platform: el.getAttribute('role') === 'tooltip' }
   })
   // Where the bubble sits against the button it explains: the wide layout keeps
   // the left anchor, compact panels centre it.
   const tipGeometry = () => page.evaluate(() => {
-    const el = document.querySelector('div.gp-tip.gp-tip--sb')
+    const el = document.querySelector('div.gp-tip.gp-tip--sb, [role="tooltip"]')
     const btn = document.querySelector('button[aria-label="再次点击以确认放弃"]')
     if (el === null || btn === null) return null
     const t = el.getBoundingClientRect()
@@ -457,7 +456,7 @@ async function tipsScenario() {
   })
   /** Geometry against one row's action (hover hint, rather than the armed one). */
   const tipGeometryOf = (fileName, btnSelector) => page.evaluate(({ name, sel }) => {
-    const el = document.querySelector('div.gp-tip.gp-tip--sb')
+    const el = document.querySelector('div.gp-tip.gp-tip--sb, [role="tooltip"]')
     const row = [...document.querySelectorAll('.gp-file-row')]
       .find((r) => (r.querySelector('.gp-tree-name')?.textContent ?? '') === name)
     const btn = row?.querySelector(sel)
@@ -512,6 +511,12 @@ async function tipsScenario() {
   result.armedAria = await discard.getAttribute('aria-label')
   result.armedIcon = await discard.locator('svg').count()
   result.armedTipOnClick = await tip()
+  result.wideTipGeometry = await tipGeometry()
+  result.hoverGoneWhilePinned = await page.getByRole('tooltip').count()
+  await plus.hover()
+  await page.waitForTimeout(300)
+  result.pinnedOutlivesHover = (await tip())?.text
+  result.otherHoverSuppressed = await page.getByRole('tooltip').count()
   result.firstClickRunsNothing = await page.evaluate((n) => window.__gpFixture.actions.length === n, actionsBefore)
   // The armed hint stays pinned until a press outside (a move no longer hides
   // it), so dismiss it with a click before measuring a fresh hover delay.
@@ -521,7 +526,6 @@ async function tipsScenario() {
   await hoverButton(discard)
   result.armedTip = await tip()
   result.armedLog = await readLog()
-  result.wideTipGeometry = await tipGeometry()
 
   // (c2) The arming press is self-explanatory: pressing the button with the
   // pointer parked away from it (so no hover can be responsible) raises the
@@ -611,6 +615,7 @@ async function tipsScenario() {
   await page.waitForTimeout(200)
   result.dblPressIgnored = await page.evaluate((n) => window.__gpFixture.actions.length === n, guardBefore)
   result.stillArmedAfterDbl = (await guardBtn.getAttribute('aria-label')) === '再次点击以确认放弃'
+  result.dblPressKeepsFeedback = (await tip())?.text
   await page.waitForTimeout(4300)
   result.armExpired = (await guardBtn.getAttribute('aria-label')) === '放弃更改'
   result.armTipGoneOnExpiry = (await tip()) === null
@@ -1029,17 +1034,23 @@ try {
   assert.equal(tips.out.stageGlyph, '+', 'the working-tree row shows the stage glyph')
   assert.equal(tips.out.stageTip?.text, '暂存此文件，下一次提交会包含它的改动', 'stage hover hint copy')
   assert.equal(tips.out.stageTip?.onBody, true, 'the hint is portaled to body')
+  assert.equal(tips.out.stageTip?.platform, true, 'stage hover uses the official Tooltip surface, not the press feedback')
   assert.ok(tipDelay(tips.out.stageLog) >= 100 && tipDelay(tips.out.stageLog) <= 400, `the hint waits for the ~140ms hover delay (measured ${tipDelay(tips.out.stageLog)}ms)`)
   assert.equal(tips.out.stageAria, '暂存', 'the aria-label keeps the short name')
   assert.equal(tips.out.stageTitle, null, 'no native title is left behind')
   assert.equal(tips.out.stageTipGone, true, 'leaving the button dismisses the hint')
   assert.equal(tips.out.discardIcon, 1, 'the discard button shows the trash icon (not a refresh-like glyph)')
   assert.equal(tips.out.discardTip?.text, '放弃此文件在工作区的改动（不可恢复）；再点一次确认', 'discard hover hint copy')
+  assert.equal(tips.out.discardTip?.platform, true, 'ordinary discard hover uses the official Tooltip surface')
   assert.equal(tips.out.discardAria, '放弃更改', 'the discard aria-label keeps the short name')
   assert.equal(tips.out.discardTitle, null, 'no native title is left behind')
   assert.equal(tips.out.armedAria, '再次点击以确认放弃', 'the armed button announces the confirm step')
   assert.equal(tips.out.armedIcon, 1, 'arming keeps the trash icon (only the wording/color changes)')
   assert.equal(tips.out.armedTipOnClick?.text, '再点一次即放弃此文件的改动，不可恢复', 'arming raises the confirm wording on the spot')
+  assert.equal(tips.out.armedTipOnClick?.platform, false, 'first-press confirmation is independent from ordinary hover')
+  assert.equal(tips.out.hoverGoneWhilePinned, 0, 'the ordinary tooltip closes when press confirmation appears')
+  assert.equal(tips.out.otherHoverSuppressed, 0, 'hovering another control cannot overlap the confirmation')
+  assert.equal(tips.out.pinnedOutlivesHover, '再点一次即放弃此文件的改动，不可恢复', 'moving to another control does not replace pinned confirmation')
   assert.equal(tips.out.noTipBeforePress, true, 'no hint is up before the arming press (nothing hovered)')
   assert.equal(tips.out.armedTipOnPress?.text, '再点一次即放弃此文件的改动，不可恢复', 'the press alone raises the confirm hint (no hover needed)')
   assert.equal(tips.out.armedTipOnPress?.onBody, true, 'the press-raised hint is portaled to body')
@@ -1059,6 +1070,7 @@ try {
   assert.equal(tips.out.secondPressDisarmed, true, 'executing clears the armed state')
   assert.equal(tips.out.firstClickRunsNothing, true, 'the first click only arms; nothing runs')
   assert.equal(tips.out.armedTip?.text, '再点一次即放弃此文件的改动，不可恢复', 'armed hover hint copy')
+  assert.equal(tips.out.armedTip?.platform, true, 'after outside dismissal, armed hover is an official tooltip')
   assert.ok(tipDelay(tips.out.armedLog) >= 100 && tipDelay(tips.out.armedLog) <= 400, `the armed hint keeps the fast delay (measured ${tipDelay(tips.out.armedLog)}ms)`)
   assert.equal(tips.out.unstageGlyph, UNSTAGE_GLYPH, 'the staged row shows the unstage glyph')
   assert.equal(tips.out.unstageTip?.text, '取消暂存此文件，改动仍留在工作区', 'unstage hover hint copy')
@@ -1081,6 +1093,7 @@ try {
   assert.equal(tips.out.armTipBeforeExpiry, '再点一次即放弃此文件的改动，不可恢复', 'arming pins the confirm hint on the spot')
   assert.equal(tips.out.dblPressIgnored, true, 'the double-click second press (detail > 1) never executes the discard')
   assert.equal(tips.out.stillArmedAfterDbl, true, 'and it does not consume the armed confirmation either')
+  assert.equal(tips.out.dblPressKeepsFeedback, '再点一次即放弃此文件的改动，不可恢复', 'an ignored double-click also preserves first-press feedback')
   assert.equal(tips.out.armExpired, true, 'the armed confirmation expires after its deadline')
   assert.equal(tips.out.armTipGoneOnExpiry, true, 'the pinned confirm hint goes with the expired arm')
   assert.equal(tips.out.expiredPressRearmsOnly, true, 'a press after the deadline re-arms instead of executing')

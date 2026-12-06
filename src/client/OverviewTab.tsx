@@ -5,7 +5,7 @@
  *  middle = commit history graph + search (message / hash / author / date)
  *  right  = selected commit's changed files + message (comment)
  */
-import { createElement as h, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createElement as h, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { Menu, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type GitPanelRemote } from './rpc.js'
@@ -25,6 +25,7 @@ import { buildFileTree } from './file-tree.js'
 import { absoluteDateTime } from './time.js'
 import { useBranchTree, useCommitDetail, useHistory, type HistoryFilter } from './overview-hooks.js'
 import { useMenuActive } from './use-menu-active.js'
+import { TipSuppressedContext } from './tip-context.js'
 import { searchPublish } from './history-filter.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import { fileVersionKey, type FileVersionTarget } from './file-version.js'
@@ -62,6 +63,7 @@ import type { OverviewMenuCommands, OverviewMenuFacts } from './overview-menu.js
 import { MENU_KIND } from './menu-owners.js'
 import type { PanelMenu } from './menu-bindings.js'
 import { CommitRow, renderFileTree, renderHoverCard } from './overview-rows.js'
+import { CommitPreviewGroup, hasCommitHoverCard } from './commit-hover-card.js'
 import { renderFileDiffModal } from './overview-filediff.js'
 import { diffReviewOf, type ReviewHost } from './DiffReviewBar.js'
 
@@ -446,7 +448,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   // the pointer-anchored commit card: keep the card out of its way while it is
   // open instead of letting it peek out from underneath.
   const menuOpen = useMenuActive(panelMenu?.active)
-  const detail = useCommitDetail(remote, sessionId, defaultDiffView, queryVisible, menuOpen)
+  const tipSuppressed = useContext(TipSuppressedContext)
+  const detail = useCommitDetail(remote, sessionId, defaultDiffView, queryVisible, menuOpen, !compact && !stacked && !tipSuppressed)
   // Branch rows bind through the panel's face; the value carries only what the
   // menu needs, and the panel adds the identity at gesture time.
   const branchMenu = useMemo(
@@ -1415,7 +1418,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       commits.length === 0
         ? h('div', { key: 'empty', className: 'gp-empty' }, loading ? t('common.loading') : listError ? t('overview.loadFailed') : t('overview.noResults'))
         : h('div', { key: 'vlist', className: 'gp-history__vlist', style: { height: totalH } },
-          rows.slice(historyWindow.first, historyWindow.last).map((row, k) => h('div', {
+          h(CommitPreviewGroup, { children: rows.slice(historyWindow.first, historyWindow.last).map((row, k) => h('div', {
             key: row.commit.hash,
             className: 'gp-history__vrow',
             style: { top: tops[historyWindow.first + k], height: rowH },
@@ -1430,9 +1433,13 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
             // defeat the memo and rebuild every row's graph on any hover.
             onSelect: selectCommit,
             onHoverEnter: detail.onHoverEnter, onHoverLeave: detail.onHoverLeave,
+            previewDisabled: !queryVisible || menuOpen || tipSuppressed,
+            previewScope: `${sessionId}\u0000${snapshot.root}`,
+            previewWidthRef: listRef,
+            readPreview: detail.readPreview,
             menu: commitMenu,
             t,
-          })))),
+          }))) })),
     ]),
   ])
 
@@ -1674,6 +1681,6 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     // right: detail
     h('div', { key: 'right', className: 'gp-col gp-col--right gp-detail', style: { flex: `0 0 ${rightCol.width}px` } }, detailBody),
     // hover card: full commit message (comment) of the pointed-at commit
-    renderHoverCard(detail.hover, detail.hoverBody, t),
+    !hasCommitHoverCard && !tipSuppressed ? renderHoverCard(detail.hover, detail.hoverBody, t) : null,
   ])
 }

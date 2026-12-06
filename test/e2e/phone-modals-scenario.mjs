@@ -131,6 +131,7 @@ const out = await page.evaluate(async ({ snap, diff }) => {
     const mpath = modal.querySelector('.gp-modal__path--copy')
     result.modalPathTag = mpath === null ? null : mpath.tagName
     result.modalPathTitle = mpath === null ? null : mpath.getAttribute('title')
+    result.modalPathAria = mpath === null ? null : mpath.getAttribute('aria-label')
     mpath?.click()
     await new Promise((r) => setTimeout(r, 150))
     result.modalPathCopied = window.__copiedPath
@@ -181,7 +182,9 @@ try {
   assert.ok(out.diffTopGap >= 20, 'a tappable backdrop strip remains above the diff modal: ' + out.diffTopGap)
   assert.ok(out.diffBottomGap >= 20, 'a tappable backdrop strip remains below the diff modal: ' + out.diffBottomGap)
   assert.equal(out.modalPathTag, 'BUTTON', 'the modal header path is a button')
-  assert.equal(out.modalPathCopied, out.modalPathTitle, 'clicking the header path copies the relative path')
+  assert.equal(out.modalPathCopied, 'a.txt', 'clicking the header path copies the relative path')
+  assert.equal(out.modalPathTitle, null, 'the copy control carries the hover bubble instead of a native title')
+  assert.ok((out.modalPathAria ?? '').endsWith('a.txt'), 'its accessible name still names the file')
   assert.equal(out.modalPathFeedback.cls, true, 'the modal header shows the confirmation state')
   assert.equal(out.modalPathFeedback.check, true, 'the modal header shows the check mark')
   assert.equal(out.modalPathFeedback.name, 'a.txt', 'the filename stays on screen')

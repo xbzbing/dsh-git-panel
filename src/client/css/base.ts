@@ -143,5 +143,5 @@ export const CSS = `
  * pointer events in browsers — and the shell itself is a tight flex box so the
  * child's geometry (and the tip anchor) is unchanged. */
 .gp-tip-wrap{display:inline-flex;align-items:center;flex:none;min-width:0}
-.gp-tip-wrap>.gp-icon-btn:disabled,.gp-tip-wrap>.gp-btn:disabled{pointer-events:none}
+.gp-tip-wrap>button:disabled{pointer-events:none}
 `

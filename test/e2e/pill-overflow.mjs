@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { pillNoticePriority } from './tooltip-interactions-scenario.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const NAME = 'fix-mobilesafeservice-20345-billing-window'
@@ -182,17 +183,17 @@ async function tipLines(snap, sessionId, hostId) {
   await mount(snap, sessionId, hostId)
   const pill = page.locator(`#${hostId} .gp-pill`)
   await pill.hover()
-  await page.waitForTimeout(200)
+  await page.getByRole('tooltip').waitFor()
   const lines = await page.evaluate(() => {
-    // The tip is portaled to the body, outside the mount host.
-    const tip = document.querySelector('.gp-tip')
-    return tip === null ? [] : [...tip.children].map((node) => node.textContent)
+    // The tip is portaled to the body, outside the mount host, and is the
+    // platform's text bubble: one line per fact.
+    const tip = document.querySelector('[role="tooltip"]')
+    return tip === null ? [] : tip.textContent.split('\n')
   })
   await page.evaluate(() => {
     window.__pillRoot?.unmount()
-    document.querySelectorAll('.gp-tip').forEach((node) => node.remove())
   })
-  await page.waitForTimeout(50)
+  await page.getByRole('tooltip').waitFor({ state: 'detached' })
   return lines
 }
 
@@ -285,6 +286,17 @@ assert.equal(linkedTip[0], WORKTREE_ROOT, 'the tip still opens with the checkout
 assert.ok(!linkedTip.includes('pill.detached'), 'an attached worktree does not claim a detached HEAD')
 const detachedTip = await tipLines(snapFor(WORKTREE_ROOT, null, 'linked'), 'sess-tip-detached', 'tip-detached')
 assert.ok(detachedTip.includes('pill.detached'), 'a detached linked worktree says so in the tip')
+
+// The failure notice and ordinary hover share a single native button. Keep the
+// page blank: no Git tab or sidebar service may turn the intended failed click
+// into a successful navigation.
+await page.evaluate(() => {
+  document.getElementById('panel').hidden = true
+  document.getElementById('tabbar').hidden = true
+})
+await mount({ ...snapFor('/mock/notice', 'main', 'main'), refreshIntervalMs: 600000 }, 'sess-pill-notice', 'pill-notice')
+try { await pillNoticePriority(page, '#pill-notice button.gp-pill') }
+finally { await page.evaluate(() => window.__pillRoot?.unmount()) }
 
 assert.deepEqual(errors, [], 'no console errors while rendering the marker')
 await browser.close()

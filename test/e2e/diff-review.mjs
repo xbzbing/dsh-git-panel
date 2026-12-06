@@ -410,6 +410,8 @@ await page.locator('[role="tab"]').nth(1).click()
 const reviewBtn = page.locator('.gp-diff__review-btn')
 assert.equal(await reviewBtn.count(), 1, 'offered for the session checkout with the bundle on')
 assert.equal(await reviewBtn.locator('svg[data-files-diff]').count(), 1, 'it wears the "Local changes" tab glyph')
+assert.equal(await reviewBtn.getAttribute('data-tip'), await reviewBtn.getAttribute('aria-label'), 'the review-tab entry carries the platform hover label')
+assert.equal(await reviewBtn.getAttribute('title'), null, 'and no slow native title')
 await reviewBtn.click()
 assert.deepEqual(await page.evaluate(() => window.__review.opened), [
   { target: { sessionId: 'sess-1', source: { kind: 'local' } }, params: { path: 'a.txt' } },

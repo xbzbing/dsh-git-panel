@@ -16,6 +16,7 @@ import { CSS as DIFF } from './css/diff.js'
 import { CSS as MODAL } from './css/modal.js'
 import { CSS as ACTIONS } from './css/actions.js'
 import { CSS as CONFIG } from './css/config.js'
+import { CSS as INFO_TIP } from './css/info-tip.js'
 import { CSS as LAYOUT } from './css/layout.js'
 import { CSS as REPOS } from './css/repos.js'
 import { CSS as STACKED } from './css/stacked.js'
@@ -28,7 +29,7 @@ import { CSS as STACKED } from './css/stacked.js'
  */
 export const CSS_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['base', BASE], ['overview', OVERVIEW], ['changes', CHANGES], ['diff', DIFF],
-  ['modal', MODAL], ['actions', ACTIONS], ['config', CONFIG], ['layout', LAYOUT],
+  ['modal', MODAL], ['actions', ACTIONS], ['config', CONFIG], ['info-tip', INFO_TIP], ['layout', LAYOUT],
   ['repos', REPOS], ['stacked', STACKED],
 ]
 

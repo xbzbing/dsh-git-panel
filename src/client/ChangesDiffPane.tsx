@@ -18,6 +18,7 @@ import { pathCopyButton } from './path-copy-button.js'
 import type { CopyFeedback } from './copy-feedback.js'
 import { DiffCardFocus, type DiffCard } from './diff-card.js'
 import type { DiffReview } from './DiffReviewBar.js'
+import { PlatformTip } from './platform-tip.js'
 
 /** The view-mode switch, grouped so its three parts travel together. */
 interface DiffModeSwitch {
@@ -114,32 +115,39 @@ export function ChangesDiffPane(props: ChangesDiffPaneProps): JSX.Element {
         // its fullscreen control. The "modal" is THIS inline .gp-diff restyled
         // into a card (gp-diff--card, the reader's in-place trick), so the
         // DiffView never remounts; pressed state marks the card being up.
-        const modalBtn = h('button', {
-          key: 'modal', ref: card.triggerRef, type: 'button',
-          className: 'gp-icon-btn gp-diff__modal-btn',
-          title: t('diff.openModal'),
-          'aria-label': t('diff.openModal'),
-          'aria-pressed': cardOpen,
-          onClick: () => card.toggle(),
-        }, h(cardOpen ? ExitFullscreenIcon : FullscreenIcon, { size: 14 }))
+        const modalBtn = h(PlatformTip, {
+          key: 'modal', label: t('diff.openModal'),
+          children: h('button', {
+            ref: card.triggerRef, type: 'button',
+            className: 'gp-icon-btn gp-diff__modal-btn',
+            'aria-label': t('diff.openModal'),
+            'aria-pressed': cardOpen,
+            onClick: () => card.toggle(),
+          }, h(cardOpen ? ExitFullscreenIcon : FullscreenIcon, { size: 14 })),
+        })
         // The platform's own review tab for the session checkout: the same file,
         // with its comment records and code-host actions (ADR-0039). It wears
         // that tab's glyph through the shared binding the change-row menu also
         // uses, so the two entry points cannot drift.
-        const reviewBtn = onOpenReviewView === undefined ? null : h('button', {
-          key: 'review', type: 'button',
-          className: 'gp-icon-btn gp-diff__review-btn',
-          title: t('diff.openReviewView'),
-          'aria-label': t('diff.openReviewView'),
-          onClick: () => onOpenReviewView(diffPath.path),
-        }, h(REVIEW_GLYPH, { size: 14 }))
+        const reviewBtn = onOpenReviewView === undefined ? null : h(PlatformTip, {
+          key: 'review', label: t('diff.openReviewView'),
+          children: h('button', {
+            type: 'button',
+            className: 'gp-icon-btn gp-diff__review-btn',
+            'aria-label': t('diff.openReviewView'),
+            onClick: () => onOpenReviewView(diffPath.path),
+          }, h(REVIEW_GLYPH, { size: 14 })),
+        })
         const cardClose = cardOpen
-          ? h('button', {
-            key: 'cardclose', ref: card.closeRef, type: 'button',
-            className: 'gp-icon-btn gp-diff__card-close',
-            title: t('common.close'), 'aria-label': t('common.close'),
-            onClick: () => card.close(),
-          }, h(CloseIcon, { size: 15 }))
+          ? h(PlatformTip, {
+            key: 'cardclose', label: t('common.close'),
+            children: h('button', {
+              ref: card.closeRef, type: 'button',
+              className: 'gp-icon-btn gp-diff__card-close',
+              'aria-label': t('common.close'),
+              onClick: () => card.close(),
+            }, h(CloseIcon, { size: 15 })),
+          })
           : null
         const modes = renderDiffModes({
           mode: modeSwitch.current, modes: modeSwitch.options, onMode: modeSwitch.onChange,

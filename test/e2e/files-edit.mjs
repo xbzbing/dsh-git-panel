@@ -180,6 +180,8 @@ async function boot(page, opts = {}) {
       },
     }
     window.__getLoaded().apply(ctx)
+    const ns = Object.keys(dictionaries)[0]
+    window.__t = (key) => dictionaries[ns]?.zh?.[key] ?? key
     await new Promise((r) => setTimeout(r, 300))
     const host = document.getElementById('panel')
     host.style.width = width + 'px'
@@ -206,6 +208,19 @@ const startEdit = async (page) => {
 
 const editorText = (page) => page.evaluate(() => [...document.querySelectorAll('.gp-files__editor .cm-line')].map((l) => l.textContent).join('\n'))
 
+async function editTip(page, selector, key, keyboard = false) {
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.activeElement?.blur())
+  const button = page.locator(selector)
+  const label = await page.evaluate((k) => window.__t(k), key)
+  assert.equal(await button.getAttribute('title'), null, `${key}: native hints do not compete`)
+  assert.equal(await button.evaluate((b) => b.closest('[data-tip]')?.getAttribute('data-tip')), label, `${key}: the public anchor carries the hint`)
+  if (keyboard) { await page.keyboard.press('Tab'); await button.focus() }
+  else await (await button.isDisabled() ? button.locator('..') : button).hover()
+  await page.waitForFunction((text) => [...document.querySelectorAll('[role="tooltip"]')].some((b) => b.textContent === text), label)
+  assert.equal(await page.locator('.gp-tip').count(), 0, `${key}: no legacy bubble`)
+}
+
 // ── Button states, edit → save, Tab, undo, theme ──────────────────────────
 const page = await browser.newPage({ viewport: { width: 1000, height: 720 } })
 watch(page)
@@ -220,14 +235,22 @@ const big = await page.evaluate(() => {
 })
 assert.deepEqual(big, { disabled: 'true' }, 'an allow-listed file over the cap shows a disabled edit button')
 await page.hover('.gp-files__edit')
-await page.waitForTimeout(500)
+await page.waitForFunction(() => [...document.querySelectorAll('[role="tooltip"]')].some((b) => b.textContent?.includes('文件超过 2 MiB')))
 const bigTip = await page.evaluate(() => document.body.textContent || '')
 assert.ok(bigTip.includes('文件超过 2 MiB'), 'the disabled button names its reason in the tip')
 await page.click('.gp-files__edit', { force: true })
 await page.waitForTimeout(200)
 assert.equal(await page.$('.gp-files__editor'), null, 'a disabled edit button does nothing')
+await page.mouse.move(0, 0)
+await page.keyboard.press('Tab')
+await page.locator('.gp-files__edit').focus()
+await page.waitForFunction(() => [...document.querySelectorAll('[role="tooltip"]')].some((b) => b.textContent?.includes('文件超过 2 MiB')))
+await page.evaluate(() => { window.__editAnchor = document.querySelector('.gp-files__edit') })
 
 await pick(page, 'notes.yaml')
+await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
+assert.equal(await page.evaluate(() => window.__editAnchor === document.querySelector('.gp-files__edit') && document.activeElement === window.__editAnchor), true, 'file switching clears the disabled explanation without replacing its focused button')
+await editTip(page, '.gp-files__edit', 'files.edit')
 await startEdit(page)
 const editing = await page.evaluate(() => ({
   save: document.querySelector('.gp-files__edit-save')?.textContent,
@@ -244,6 +267,15 @@ assert.equal(editing.save, '保存')
 assert.equal(editing.cancel, '取消')
 assert.equal(editing.saveDisabled, true, 'save is disabled until something changes')
 assert.equal(editing.focused, true, 'entering edit mode focuses the editor')
+for (const [selector, key] of [
+  ['.gp-files__bar button[aria-label="自动换行"]', 'files.wrap'],
+  ['.gp-files__bar button[aria-label="全屏查看文件"]', 'files.fullscreen'],
+  ['.gp-files__edit-cancel', 'files.editCancel'],
+  ['.gp-files__edit-save', 'files.editSave'],
+]) await editTip(page, selector, key)
+assert.equal(await page.locator('.gp-files__edit-save').isDisabled(), true, 'hinting the untouched Save action does not enable it')
+await page.mouse.move(0, 0)
+await page.locator('.gp-files__editor .cm-content').focus()
 // The editor's own Mod-a binding is not a plugin feature; pin it so a keymap
 // change cannot silently remove the everyday select-all from the edit surface.
 const modA = process.platform === 'darwin' ? 'Meta+A' : 'Control+A'
@@ -391,9 +423,16 @@ assert.ok((await editorText(page)).startsWith('draft '), 'keeping the draft leav
 assert.equal(await page.evaluate(() => document.querySelector('.gp-files__path-name')?.textContent), 'README.md')
 
 // Markdown: the mode switch previews the draft, and editing resumes intact.
+await editTip(page, '.gp-files__edit-save', 'files.editSave', true)
+await page.evaluate(() => {
+  window.__saveAnchor = document.querySelector('.gp-files__edit-save')
+  window.__editorAnchor = document.querySelector('.gp-files__editor .cm-content')
+})
 await page.evaluate(() => [...document.querySelectorAll('.gp-files__mode-seg [role="tab"], .gp-files__mode-seg button')].find((b) => b.textContent === '预览')?.click())
 await page.waitForTimeout(300)
 assert.ok(await page.evaluate(() => (document.querySelector('.gp-files__markdown')?.textContent ?? '').includes('draft')), 'the preview renders the draft')
+assert.equal(await page.evaluate(() => window.__saveAnchor === document.querySelector('.gp-files__edit-save') && document.activeElement === window.__saveAnchor && window.__editorAnchor === document.querySelector('.gp-files__editor .cm-content')), true, 'draft preview keeps the focused save button and editor DOM')
+assert.equal(await page.locator('[role="tooltip"], .gp-tip').count(), 0, 'changing edit/preview mode withdraws the previous hint')
 await page.evaluate(() => [...document.querySelectorAll('.gp-files__mode-seg [role="tab"], .gp-files__mode-seg button')].find((b) => b.textContent === '编辑')?.click())
 await page.waitForTimeout(200)
 assert.ok((await editorText(page)).startsWith('draft '), 'back in the editor the draft is intact')
@@ -402,6 +441,9 @@ assert.ok((await editorText(page)).startsWith('draft '), 'back in the editor the
 // panel first, then the reader, and the draft survives both.
 await page.click('.gp-files__bar button[aria-label="全屏查看文件"]')
 await page.waitForSelector('.gp-files__preview--full')
+await editTip(page, '.gp-files__fsbar .gp-files__edit-cancel', 'files.editCancel')
+await editTip(page, '.gp-files__fsbar .gp-files__edit-save', 'files.editSave')
+await editTip(page, '.gp-files__fsbar .gp-modal__close', 'common.close', true)
 await page.click('.gp-files__editor .cm-content')
 await page.keyboard.press('Home')
 await page.keyboard.press('Tab')

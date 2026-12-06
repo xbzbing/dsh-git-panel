@@ -33,6 +33,8 @@ import { fileURLToPath } from 'node:url'
 const RUNNERS = [
   'react-runtime',
   'image-load',
+  // Public-contract fixture interactions and real React preview effect replay.
+  'tooltip-primitives',
   // run2 / run4 are scenario modules now, merged into run and run3.
   'run', 'run3', 'run5',
   'branch-tree-review', 'filtered-graph', 'graph-filter-transition',

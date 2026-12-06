@@ -24,6 +24,7 @@ import { useDialogFocus } from './dialog-focus.js'
 import { createPortal } from 'react-dom'
 import type { GitKey } from './locales.js'
 import { CloseIcon } from './icons.js'
+import { PlatformTip, ShortTip } from './platform-tip.js'
 import { anchoredScroll, clampScale, isDragGesture, normalizeWheel, panScroll, wheelZoomFactor, ZOOM_STEP } from './zoom.js'
 import type { MenuTriggerHandlers } from './menu-types.js'
 
@@ -307,12 +308,12 @@ export function ZoomableImage({ src, alt, t, viewportClass, fullscreen = true, o
 
   const bar = nat !== null
     ? h('div', { key: 'bar', className: 'gp-zoom__bar', role: 'group', 'aria-label': t('files.zoomBar') }, [
-      h('button', { key: 'out', type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomOut'), title: t('files.zoomOut'), onClick: () => step(1 / ZOOM_STEP) }, '\u2212'),
-      h('button', { key: 'pct', type: 'button', className: 'gp-zoom__btn gp-zoom__pct', 'aria-label': `${label}，${t('files.zoomActual')}`, title: t('files.zoomActual'), onClick: toActual }, label),
-      h('button', { key: 'in', type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomIn'), title: t('files.zoomIn'), onClick: () => step(ZOOM_STEP) }, '+'),
+      h(ShortTip, { key: 'out', resetKey: src, label: t('files.zoomOut'), children: h('button', { type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomOut'), onClick: () => step(1 / ZOOM_STEP) }, '\u2212') }),
+      h(ShortTip, { key: 'pct', resetKey: src, label: t('files.zoomActual'), children: h('button', { type: 'button', className: 'gp-zoom__btn gp-zoom__pct', 'aria-label': `${label}，${t('files.zoomActual')}`, onClick: toActual }, label) }),
+      h(ShortTip, { key: 'in', resetKey: src, label: t('files.zoomIn'), children: h('button', { type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomIn'), onClick: () => step(ZOOM_STEP) }, '+') }),
       h('button', { key: 'fit', type: 'button', className: 'gp-zoom__btn gp-zoom__btn--text', 'aria-pressed': mode === 'fit', onClick: toFit }, t('files.zoomFit')),
       fullscreen
-        ? h('button', { key: 'fs', type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomFullscreen'), title: t('files.zoomFullscreen'), onClick: () => setOpen(true) }, '\u2921')
+        ? h(ShortTip, { key: 'fs', resetKey: src, label: t('files.zoomFullscreen'), children: h('button', { type: 'button', className: 'gp-zoom__btn', 'aria-label': t('files.zoomFullscreen'), onClick: () => setOpen(true) }, '\u2921') })
         : null,
     ])
     : null
@@ -355,10 +356,10 @@ function ZoomLightbox({ src, alt, t, onClose }: ZoomLightboxProps): JSX.Element 
       h('div', { key: 'stage', className: 'gp-zl-stage' }, [
         h('div', { key: 'mask', className: 'gp-zl-mask', 'aria-hidden': 'true', onMouseDown: onClose }),
         h('div', { key: 'frame', className: 'gp-zl-frame' }, h(ZoomableImage, { src, alt, t, viewportClass: 'gp-zl-viewport', fullscreen: false, onEmptyAreaMouseDown: onClose })),
-        h('button', {
-          key: 'close', ref: closeRef, type: 'button', className: 'gp-zl-close',
+        h(PlatformTip, { key: 'close', resetKey: src, label: t('common.close'), children: h('button', {
+          ref: closeRef, type: 'button', className: 'gp-zl-close',
           'aria-label': t('common.close'), onClick: onClose,
-        }, h(CloseIcon, { size: 16 })),
+        }, h(CloseIcon, { size: 16 })) }),
       ]),
     ]),
     document.body,

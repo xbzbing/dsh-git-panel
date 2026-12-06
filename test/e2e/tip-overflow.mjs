@@ -112,14 +112,15 @@ assert.equal(mounted.error, undefined, `the fixture did not reach its hover targ
 assert.equal(mounted.ok, true, 'the files status path is rendered')
 
 await page.locator('.gp-files__status-path').hover()
-await page.waitForTimeout(320)
+await page.getByRole('tooltip').waitFor()
 
 const tip = await page.evaluate(() => {
-  const el = document.querySelector('div.gp-tip.gp-tip--sb')
+  const content = document.querySelector('[role="tooltip"]')
+  const el = content
   if (el === null) return null
   const box = el.getBoundingClientRect()
   const range = document.createRange()
-  range.selectNodeContents(el)
+  range.selectNodeContents(content)
   const style = getComputedStyle(el)
   const paddingLeft = Number.parseFloat(style.paddingLeft)
   const paddingRight = Number.parseFloat(style.paddingRight)
@@ -127,7 +128,7 @@ const tip = await page.evaluate(() => {
     width: box.width,
     left: box.left,
     right: box.right,
-    text: el.textContent,
+    text: content.textContent.split('\n')[0],
     clientWidth: el.clientWidth,
     scrollWidth: el.scrollWidth,
     paddingLeft,

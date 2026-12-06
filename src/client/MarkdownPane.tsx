@@ -23,6 +23,7 @@ import { createElement as h, useCallback, useEffect, useMemo, useRef, useState }
 import type { JSX, ReactNode, RefObject } from 'react'
 import type { GitKey } from './locales.js'
 import { ChevronIcon, CloseIcon, ListIcon } from './icons.js'
+import { PlatformTip, ShortTip } from './platform-tip.js'
 import { activeTocIndex, tocEntries, tocIndent, tocScrollTarget, type TocEntry } from './markdown-toc.js'
 
 type Translate = (key: GitKey, params?: Record<string, string | number>) => string
@@ -212,17 +213,15 @@ export function MarkdownPane(props: {
           onClose: dismiss,
           onGoTo: goTo,
         })
-        : h('button', {
-          key: 'toc',
+        : h(PlatformTip, { key: 'toc', resetKey: openToken, label: t('files.tocExpand'), children: h('button', {
           ref: openRef,
           type: 'button',
           className: 'gp-files__toc-open',
           // The visible text is the panel's name; the label says what the click
           // does, and names the same thing, so it still reads true when spoken.
-          title: t('files.tocExpand'),
           'aria-label': t('files.tocExpand'),
           onClick: expand,
-        }, [h(ListIcon, { key: 'i', size: 12 }), t('files.toc')]))
+        }, [h(ListIcon, { key: 'i', size: 12 }), t('files.toc')]) }))
       : null,
   ])
 }
@@ -259,16 +258,16 @@ function TocCard(props: {
   return h('div', { className: 'gp-files__toc' }, [
     h('div', { key: 'hd', className: 'gp-files__toc-head' }, [
       h('span', { key: 't', className: 'gp-files__toc-title' }, label),
-      h('button', {
-        key: 'f', ref: foldRef, type: 'button', className: 'gp-files__toc-fold',
-        title: t('files.tocCollapse'), 'aria-label': t('files.tocCollapse'),
+      h(ShortTip, { key: 'f', label: t('files.tocCollapse'), children: h('button', {
+        ref: foldRef, type: 'button', className: 'gp-files__toc-fold',
+        'aria-label': t('files.tocCollapse'),
         onClick: onFold,
-      }, h(ChevronIcon, { size: 12, open: true })),
-      h('button', {
-        key: 'x', type: 'button', className: 'gp-files__toc-close',
-        title: t('files.tocHide'), 'aria-label': t('files.tocHide'),
+      }, h(ChevronIcon, { size: 12, open: true })) }),
+      h(ShortTip, { key: 'x', label: t('files.tocHide'), children: h('button', {
+        type: 'button', className: 'gp-files__toc-close',
+        'aria-label': t('files.tocHide'),
         onClick: onClose,
-      }, h(CloseIcon, { size: 13 })),
+      }, h(CloseIcon, { size: 13 })) }),
     ]),
     h('nav', { key: 'list', ref: listRef, className: 'gp-files__toc-list', 'aria-label': label },
       entries.map((entry, index) => h('button', {

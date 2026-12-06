@@ -26,12 +26,12 @@ import type { RepoChoice, RepoGroup } from './repo-list.js'
 import { repoBranchChip, repoDetail, repoDisabledKey, repoGroups, repoLabel, repoRowTip } from './repo-list.js'
 import { REPO_SEARCH_MAX_QUERY, REPO_SEARCH_MIN_ROWS, filterRepoChoices, repoSearchDetail, repoSearchHighlight, repoSearchTokens } from './repo-search.js'
 import type { RepoSearchSegment } from './repo-search.js'
-import { repoTipContent } from './repo-tip.js'
+import { repoTipText } from './repo-tip.js'
+import { InfoTip } from './info-tip.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import { useRowSlider } from './row-slider.js'
 import { inertAttr } from './inert.js'
 import { workspaceHintMessage } from './workspace-hint.js'
-import { useHoverTip } from './tip.js'
 import { rtlPathText } from './rtl-path.js'
 import type { GitRepoList, GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
@@ -168,9 +168,6 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   })
   const rootPath = currentChoice !== undefined && currentChoice.root !== '' ? currentChoice.root : null
   const rootCopy = useCopyFeedback(rootPath)
-  // One tip serves the collapsed head's chip and the root path line; hover or
-  // keyboard focus only, never touch (see tip.tsx).
-  const tip = useHoverTip({ placement: 'below' })
   // The workspace-file row. With the setting off, a file sitting in the cwd is
   // the only clue that multi-root support exists at all, so the block states it
   // and offers the one-click switch; a configured but unusable file states why
@@ -187,7 +184,7 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
         ? h('button', {
           key: 'go', type: 'button', className: 'gp-repolist__hint-act',
           disabled: workspaceEnabling || workspaceWorking,
-          onClick: () => { tip.hideTip(); hintAction() },
+          onClick: hintAction,
         }, hint.action === 'retry' ? t('repos.workspaceRetry') : workspaceEnabling ? t('repos.workspaceEnabling') : t('repos.workspaceEnable'))
         : null,
     ])
@@ -247,44 +244,48 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
     // button swallows context-menu events, and the row box equals the button box
     // anyway. A row that cannot be chosen carries no menu at all.
     const menuProps = rowMenu === undefined || disabledKey !== null ? {} : rowMenu(choice)
-    return h('li', { key: choice.path === '' ? '__root' : choice.path, className: 'gp-repolist__row', ...tip.tipProps(repoTipContent(tipLines)) },
-      h('button', {
-        type: 'button',
-        className: itemClass,
-        // The list is a chooser, not a set of links: aria-current names the one
-        // the panes act on, and picking it again is a no-op. A disabled row
-        // states its reason and cannot be focused or clicked.
-        'aria-current': active ? 'true' : undefined,
-        disabled: disabledKey !== null,
-        onClick: () => { tip.hideTip(); if (!active) onChoose(choice.path) },
-        ...menuProps,
-      }, [
-        h('span', { key: 'icon', className: 'gp-repolist__icon' }, icon),
-        h('span', { key: 'text', className: 'gp-repolist__text' }, [
-          h('span', { key: 'line', className: 'gp-repolist__line' }, [
-            h('span', { key: 'name', className: 'gp-repolist__name' }, renderRuns(label, nameRuns)),
-            // Detached is a real reported state (null), not an absence: the
-            // chip distinguishes "HEAD is detached" from "nothing sampled".
-            branchChip !== null
-              ? h('span', { key: 'branch', className: 'gp-repolist__branch' }, [h(BranchIcon, { key: 'i', size: 11 }), branchChip])
-              : null,
-            knownBranch === null
-              ? h('span', { key: 'branch', className: 'gp-repolist__branch gp-repolist__branch--detached' }, t('pill.detached'))
-              : null,
-            // A bare count carries no meaning read on its own: the badge is one
-            // image-like unit whose label states what is being counted.
-            active && changed > 0
-              ? h('span', { key: 'count', className: 'gp-repolist__count', role: 'img', 'aria-label': t('repos.changedCount', { n: changed }) }, String(changed))
-              : null,
-          ]),
-          tags.length === 0 && detail === ''
-            ? null
-            : h('span', { key: 'meta', className: 'gp-repolist__meta' }, [
-              ...tags.map((tag) => h('span', { key: tag, className: 'gp-repolist__tag' }, tag)),
-              detail === '' ? null : h('span', { key: 'path', className: 'gp-repolist__path' }, renderRuns(detail, detailRuns)),
+    return h('li', { key: choice.path === '' ? '__root' : choice.path, className: 'gp-repolist__row' },
+      h(InfoTip, {
+        className: `gp-info-tip-anchor--block${disabledKey !== null ? ' gp-info-tip-anchor--disabled' : ''}`,
+        content: () => repoTipText(tipLines),
+        children: h('button', {
+          type: 'button',
+          className: itemClass,
+          // The list is a chooser, not a set of links: aria-current names the one
+          // the panes act on, and picking it again is a no-op. A disabled row
+          // states its reason and cannot be focused or clicked.
+          'aria-current': active ? 'true' : undefined,
+          disabled: disabledKey !== null,
+          onClick: () => { if (!active) onChoose(choice.path) },
+          ...menuProps,
+        }, [
+          h('span', { key: 'icon', className: 'gp-repolist__icon' }, icon),
+          h('span', { key: 'text', className: 'gp-repolist__text' }, [
+            h('span', { key: 'line', className: 'gp-repolist__line' }, [
+              h('span', { key: 'name', className: 'gp-repolist__name' }, renderRuns(label, nameRuns)),
+              // Detached is a real reported state (null), not an absence: the
+              // chip distinguishes "HEAD is detached" from "nothing sampled".
+              branchChip !== null
+                ? h('span', { key: 'branch', className: 'gp-repolist__branch' }, [h(BranchIcon, { key: 'i', size: 11 }), branchChip])
+                : null,
+              knownBranch === null
+                ? h('span', { key: 'branch', className: 'gp-repolist__branch gp-repolist__branch--detached' }, t('pill.detached'))
+                : null,
+              // A bare count carries no meaning read on its own: the badge is one
+              // image-like unit whose label states what is being counted.
+              active && changed > 0
+                ? h('span', { key: 'count', className: 'gp-repolist__count', role: 'img', 'aria-label': t('repos.changedCount', { n: changed }) }, String(changed))
+                : null,
             ]),
+            tags.length === 0 && detail === ''
+              ? null
+              : h('span', { key: 'meta', className: 'gp-repolist__meta' }, [
+                ...tags.map((tag) => h('span', { key: tag, className: 'gp-repolist__tag' }, tag)),
+                detail === '' ? null : h('span', { key: 'path', className: 'gp-repolist__path' }, renderRuns(detail, detailRuns)),
+              ]),
+          ]),
         ]),
-      ]))
+      }))
   }
 
   // One group keeps today's flat markup: the header would only restate the
@@ -363,7 +364,6 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
     : `${toggleLabel}: ${t('tab.repos')} (${countLabel}) ${selectedLabel}`
   // While collapsed the head carries the checkout's absolute path as its hint;
   // expanded, the path line below states it outright and needs no tip.
-  const headTip = collapsed && selectedTitle !== null ? tip.tipProps(selectedTitle) : undefined
   const headChildren: (JSX.Element | null)[] = [
     h('span', {
       key: 'label',
@@ -392,7 +392,7 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   const head = onToggleCollapse === undefined
     // Static head: no toggle to press, but it still takes the focus the search
     // box hands over when clearing takes the box away.
-    ? h('div', { key: 'head', ref: setHeadRef, tabIndex: -1, className: 'gp-repolist__head gp-repolist__head--static', ...headTip }, headChildren)
+    ? h('div', { key: 'head', ref: setHeadRef, tabIndex: -1, className: 'gp-repolist__head gp-repolist__head--static' }, headChildren)
     : h('button', {
       key: 'head',
       type: 'button',
@@ -401,7 +401,6 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
       'aria-expanded': collapsed ? 'false' : 'true',
       'aria-controls': listId,
       'aria-label': headLabel,
-      ...headTip,
       onClick: onToggleCollapse,
     }, headChildren)
 
@@ -411,13 +410,15 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
   // ellipsis swallows it together with the head instead of pinning it.
   const rootLine = rootPath === null
     ? null
-    : h('button', {
+    : h(InfoTip, {
+      key: 'root', className: 'gp-info-tip-anchor--block', disabled: collapsed,
+      content: `${rootPath}\n${rootCopy.feedback === 'copied' ? t('repos.rootCopied') : t('repos.copyRoot')}`,
+      children: h('button', {
         key: 'root', type: 'button',
         className: `gp-repolist__root${rootCopy.feedback === 'copied' ? ' gp-repolist__root--copied' : ''}`,
         'aria-label': rootCopy.feedback === 'copied' ? t('repos.rootCopied') : t('repos.copyRoot'),
-        ...tip.tipProps(rootCopy.feedback === 'copied' ? t('repos.rootCopied') : rootPath),
         hidden: collapsed || undefined,
-        onClick: () => { tip.hideTip(); rootCopy.copy(rootPath) },
+        onClick: () => { rootCopy.copy(rootPath) },
       }, [
         h('code', { key: 'p', className: 'gp-repolist__root-code' },
           h('span', { key: 'body', className: 'gp-repolist__root-body' }, rtlPathText(rootPath))),
@@ -426,7 +427,8 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
           : h(CopyIcon, { key: 'i', size: 12 }),
         h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
           rootCopy.feedback === 'copied' ? t('repos.rootCopied') : ''),
-      ])
+      ]),
+    })
 
   // The search row sits between the path line and the rows, inside the fold:
   // it must not scroll away with the results it filters. The count beside it
@@ -520,7 +522,12 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
     : null
   const fold = h('div', { key: 'fold', className: 'gp-repolist__fold' }, [rootLine, searchRow, list, truncatedNote])
   return h('div', { className: 'gp-repolist' }, [
-    head,
+    h(InfoTip, {
+      key: 'head', className: 'gp-info-tip-anchor--block gp-info-tip-anchor--head',
+      disabled: !collapsed || selectedTitle === null,
+      content: selectedTitle ?? '',
+      children: head,
+    }),
     // Outside the fold on purpose: the block boots collapsed, and an offer
     // hidden behind a chevron is the same silence that made the setting
     // undiscoverable (ADR-0035).
@@ -531,6 +538,5 @@ export function ReposSection({ choices, current, snapshot, onChoose, t, collapse
       'data-collapsed': collapsed ? 'true' : 'false',
       ...inertAttr(collapsed),
     }, fold),
-    tip.tipNode,
   ])
 }

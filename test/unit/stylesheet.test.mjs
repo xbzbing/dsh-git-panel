@@ -40,7 +40,7 @@ function moduleLiteral(name) {
 }
 
 /** Cascade order: base first, layout overrides last. */
-const ORDER = ['base', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'layout', 'repos', 'stacked']
+const ORDER = ['base', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'info-tip', 'layout', 'repos', 'stacked']
 
 test('the sheet is exactly the declared modules, in cascade order', () => {
   assert.deepEqual(CSS_PARTS.map(([name]) => name), ORDER)
@@ -119,4 +119,26 @@ test('a module cannot silently swallow another (each part appears once)', () => 
     assert.ok(first >= 0, `${name}'s body must be in the sheet`)
     assert.equal(STYLESHEET.indexOf(needle, first + 1), -1, `${name}'s body must appear exactly once`)
   }
+})
+
+test('disabled toolbar controls leave hover hit-testing to their tooltip anchor', () => {
+  assert.match(STYLESHEET, /\.gp-tip-wrap>button:disabled\{pointer-events:none\}/,
+    'file/edit/find buttons use the same disabled-anchor contract as Git action buttons')
+})
+
+test('press feedback keeps its bubble styles without the unused repository information rules', () => {
+  for (const selector of ['.gp-tip', '.gp-tip__note', '.gp-tip--sb', '.gp-tip--center']) {
+    assert.ok(STYLESHEET.includes(`${selector}{`), `${selector} still styles press feedback and pill notices`)
+  }
+  assert.doesNotMatch(STYLESHEET, /\.gp-tip__(?:lines|line|ic|text|sep|path)\b/,
+    'repository information is plain text and has no icon-led bubble markup')
+})
+
+test('the Files refresh tooltip anchor owns trailing alignment, not its inner button', () => {
+  assert.match(STYLESHEET, /\.gp-files__refresh-slot\{[^}]*flex:none;[^}]*margin-left:auto[;}]/,
+    'the real status-bar flex item stays right-aligned without a browse-root trigger')
+  const refresh = STYLESHEET.match(/\.gp-files__refresh\{([^}]*)\}/)?.[1]
+  assert.ok(refresh, 'the refresh control retains its own appearance rule')
+  assert.doesNotMatch(refresh, /margin-left:auto/,
+    'alignment belongs to the tooltip anchor in both public-tooltip and native-title hosts')
 })

@@ -62,7 +62,10 @@ export const CSS = `
  * stays on screen; the invisible LRM the text is prefixed with anchors the
  * leading '/', which the ellipsis then swallows with the rest of the head. */
 .gp-files__status-body{flex:0 1 auto;min-width:0;direction:rtl;unicode-bidi:isolate;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gp-files__refresh{flex:none;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer}
+/* The tooltip anchor is the bar's flex item: it owns the trailing alignment
+ * even while no browse root or root-menu trigger is available. */
+.gp-files__refresh-slot{flex:none;margin-left:auto}
+.gp-files__refresh{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer}
 .gp-files__refresh:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .gp-files__refresh:disabled{opacity:.55;cursor:default}
 .gp-files__refresh:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
@@ -294,9 +297,10 @@ export const CSS = `
  * language across panes. */
 .gp-file-row--active,.gp-file-row--active:hover{background:transparent}
 /* Actions occupy a fixed lane at all times (visibility toggle, not display)
- * so hovering never changes the row's width — no wobble. */
+ * so hovering never changes the row's width — no wobble. Focus on the checkbox
+ * also reveals the actions, letting Tab reach them without a pointer. */
 .gp-file-row__actions{margin-left:auto;display:flex;gap:4px;flex:none;visibility:hidden}
-.gp-file-row:hover .gp-file-row__actions{visibility:visible}
+.gp-file-row:hover .gp-file-row__actions,.gp-file-row:focus-within .gp-file-row__actions{visibility:visible}
 /* The trash glyph sits in an aria-hidden span; without flex the span is a
  * baseline inline box and the SVG rides above the "+" text's centre line. */
 .gp-file-row__actions .gp-icon-btn>span{display:inline-flex;align-items:center;justify-content:center}
@@ -335,7 +339,7 @@ export const CSS = `
  * it is not a change state. */
 .gp-dir-row__count{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;font-variant-numeric:tabular-nums}
 .gp-dir-row__actions{margin-left:auto;display:flex;gap:4px;flex:none;visibility:hidden}
-.gp-dir-row:hover .gp-dir-row__actions{visibility:visible}
+.gp-dir-row:hover .gp-dir-row__actions,.gp-dir-row:focus-within .gp-dir-row__actions{visibility:visible}
 .gp-dir-row__actions .gp-icon-btn>span{display:inline-flex;align-items:center;justify-content:center}
 /* The directory row is a fixed-height box: pin its buttons to that height —
  * the shared icon size (28px pointer, 34px touch) would spill into the

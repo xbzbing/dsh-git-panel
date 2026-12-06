@@ -92,6 +92,11 @@ export function mount(hook, options = {}) {
       if (prev === undefined) slots[i] = { deps, cleanup: undefined }
       else slots[i] = { ...prev, deps }
     },
+    // A single-hook driver has no child tree. Real layout/passive ordering and
+    // StrictMode parent/child replay are covered in the development browser lane.
+    useLayoutEffect(effect, deps) {
+      dispatcher.useEffect(effect, deps)
+    },
   }
 
   let lastValue

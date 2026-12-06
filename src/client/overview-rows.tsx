@@ -6,7 +6,7 @@
  */
 import { createElement as h, memo } from 'react'
 import { createPortal } from 'react-dom'
-import type { JSX } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import type { GraphCommit } from './types.js'
 import type { GitKey } from './locales.js'
 import { ChevronIcon } from './icons.js'
@@ -15,6 +15,7 @@ import type { GraphRow } from './git-graph.js'
 import type { buildFileTree } from './file-tree.js'
 import { absoluteDateTime, absoluteTime, timeAgo } from './time.js'
 import { statusChar, statusClass } from './status.js'
+import { CommitPreview, hasCommitHoverCard } from './commit-hover-card.js'
 
 export interface HoverCardCbs {
   t: (key: GitKey, params?: Record<string, string | number>) => string
@@ -67,6 +68,10 @@ export interface RowProps {
   onSelect: (commit: GraphCommit) => void
   onHoverEnter: (commit: GraphCommit, x: number, y: number) => void
   onHoverLeave: () => void
+  previewDisabled: boolean
+  previewScope: string
+  previewWidthRef: RefObject<HTMLElement | null>
+  readPreview: (hash: string) => Promise<string | null>
   /** Right-click props for this commit row (absent on hosts without menus). */
   menu?: (commit: { hash: string; shortHash: string; subject: string }) => Record<string, unknown>
   t: (key: GitKey, params?: Record<string, string | number>) => string
@@ -102,19 +107,29 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
       ]),
     ])
   }
-  return h('div', {
+  const menuProps = cb.menu?.({ hash: c.hash, shortHash: c.shortHash, subject: c.subject }) ?? {}
+  const anchor = h('div', {
     key: c.hash,
     className: `gp-commit-row${cb.selected ? ' gp-commit-row--active' : ''}`,
     style: { gridTemplateColumns: cb.gridTpl },
     onClick: () => cb.onSelect(c),
-    ...cb.menu?.({ hash: c.hash, shortHash: c.shortHash, subject: c.subject }),
+    ...menuProps,
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': `${c.subject} · ${c.shortHash}`,
+    onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (typeof menuProps.onKeyDown === 'function') menuProps.onKeyDown(event)
+      if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+      event.preventDefault()
+      cb.onSelect(c)
+    },
     // Hover only for a real pointer: a tap synthesizes mouseenter and never
     // sends mouseleave, so on a touch screen the card would stay up until the
     // next row was tapped (the same rule `tip.tsx` applies).
     onPointerEnter: (e: { pointerType: string; clientX: number; clientY: number }) => {
-      if (e.pointerType === 'mouse') cb.onHoverEnter(c, e.clientX, e.clientY)
+      if (!hasCommitHoverCard && e.pointerType === 'mouse') cb.onHoverEnter(c, e.clientX, e.clientY)
     },
-    onPointerLeave: (e: { pointerType: string }) => { if (e.pointerType === 'mouse') cb.onHoverLeave() },
+    onPointerLeave: (e: { pointerType: string }) => { if (!hasCommitHoverCard && e.pointerType === 'mouse') cb.onHoverLeave() },
   }, [
     graphCell,
     h('div', { key: 's', className: 'gp-commit-subject' }, [...refChips, c.subject]),
@@ -122,6 +137,10 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     cb.showAuthor ? h('div', { key: 'a', className: 'gp-commit-author' }, c.author) : null,
     h('div', { key: 'd', className: 'gp-commit-date', title: absoluteTime(c.dateIso) }, timeAgo(c.dateIso, cb.now, cb.t)),
   ])
+  return h(CommitPreview, {
+    commit: c, anchor, disabled: cb.previewDisabled, scope: cb.previewScope,
+    widthAnchorRef: cb.previewWidthRef, readPreview: cb.readPreview, t: cb.t,
+  })
 })
 
 export interface FileTreeCbs {
@@ -176,4 +195,3 @@ export function renderFileTree(nodes: ReturnType<typeof buildFileTree>, cb: File
   walk(nodes, 0)
   return h('div', {}, rows)
 }
-

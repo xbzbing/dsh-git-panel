@@ -18,9 +18,11 @@ import { FilePropsModal, type FilePropsInput } from './FilePropsModal.js'
 import { useDialogFocus } from './dialog-focus.js'
 import { canCopyContent } from './copy-content.js'
 import { useCopyFeedback } from './copy-feedback.js'
-import { useHoverTip } from './tip.js'
+import { ShortTip } from './platform-tip.js'
+import { TipPortalContext } from './tip-context.js'
 import { rtlPathText } from './rtl-path.js'
 import { pathCopyButton } from './path-copy-button.js'
+import { InfoTip } from './info-tip.js'
 import { createPathImages, type PathImages } from './path-images.js'
 import { splitMermaidSegments, markdownKbdToCode, type MermaidSegment } from './mermaid-blocks.js'
 import { formatBytes } from './bytes.js'
@@ -206,14 +208,6 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // selector. Keyed on the path itself, so a switch repaints the bar without
   // carrying the old root's ✓.
   const rootCopy = useCopyFeedback(browseRoot)
-  // The copy-content icon is label-free, so its hint rides the portaled tip
-  // (fast + themed, like the toolbar controls) instead of a native title —
-  // the two stacked when both were present.
-  const { tipProps, tipNode, hideTip } = useHoverTip({ placement: 'below' })
-  // A tip is anchored where its button stood when hovered, so a selection change
-  // (the button can even be swapped out for the next file's) would strand the
-  // bubble at the old spot; drop it instead of re-measuring.
-  useEffect(() => { hideTip() }, [selected, hideTip])
   const [showProps, setShowProps] = useState(false)
   // The fullscreen reader restyles this tab's own preview in place instead of
   // rendering a second copy: a rendered HTML page keeps its document (a new
@@ -601,16 +595,19 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // stays mounted in place, so nothing is re-rendered or reloaded. Everything
   // beside the card is made inert while it is open, so `aria-modal` is true.
   const fsActive = fullscreen && selected !== null && file.kind === 'text'
+  // A reused button must stop describing the previous document/view without
+  // remounting its anchor (the reader's editor and HTML frame stay in place).
+  const tipResetKey = JSON.stringify([rootKey, selected, openSeq, editing, renderMarkdown, editPreview.text !== null, fsActive])
 
   // The refresh control sits in the tree column's status bar, above the
   // scrolling entries: same re-list/re-read behaviour, one refresh at a time
   // via `refreshFlight`, busy state on the button itself.
-  const refreshButton = h('button', {
-    key: 'refresh', type: 'button', className: `gp-files__refresh${refreshing ? ' gp-files__refresh--busy' : ''}`,
-    title: t('files.refresh'), 'aria-label': t('files.refresh'),
+  const refreshButton = h(ShortTip, { key: 'refresh', className: 'gp-files__refresh-slot', resetKey: tipResetKey, label: t('files.refresh'), children: h('button', {
+    type: 'button', className: `gp-files__refresh${refreshing ? ' gp-files__refresh--busy' : ''}`,
+    'aria-label': t('files.refresh'),
     'aria-busy': refreshing, disabled: refreshing,
     onClick: () => refresh(),
-  }, h(RefreshIcon, { size: 14 }))
+  }, h(RefreshIcon, { size: 14 })) })
 
   // A second candidate root gives the address a list instead of copy: it opens
   // under the bar, closes on an outside press or Escape, and offers the
@@ -642,7 +639,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
       h('button', {
         key: 'follow', type: 'button', role: 'option', 'aria-selected': rootMenu.followActive,
         className: `gp-files__rootmenu__item${rootMenu.followActive ? ' gp-files__rootmenu__item--active' : ''}`,
-        onClick: () => { hideTip(); setRootMenuOpen(false); guardEdit(() => onPickRoot?.(null)) },
+        onClick: () => { setRootMenuOpen(false); guardEdit(() => onPickRoot?.(null)) },
       }, [
         h('span', { key: 'i', className: 'gp-files__rootmenu__icon' }, h(SyncIcon, { size: 13 })),
         h('span', { key: 'n', className: 'gp-files__rootmenu__name' }, t('files.rootFollowGit')),
@@ -654,7 +651,6 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
         className: `gp-files__rootmenu__item${row.active ? ' gp-files__rootmenu__item--active' : ''}${row.disabled !== undefined ? ' gp-files__rootmenu__item--disabled' : ''}`,
         onClick: () => {
           if (row.disabled !== undefined) return
-          hideTip()
           setRootMenuOpen(false)
           guardEdit(() => onPickRoot?.(row.selector))
         },
@@ -670,7 +666,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
       ])),
       browseRoot === null ? null : h('button', {
         key: 'copy', type: 'button', className: 'gp-files__rootmenu__item gp-files__rootmenu__copy',
-        onClick: () => { hideTip(); setRootMenuOpen(false); rootCopy.copy(browseRoot) },
+        onClick: () => { setRootMenuOpen(false); rootCopy.copy(browseRoot) },
       }, [
         rootCopy.feedback === 'copied' ? h(CheckIcon, { key: 'ok', size: 13 }) : h(CopyIcon, { key: 'i', size: 13 }),
         h('span', { key: 'n', className: 'gp-files__rootmenu__name' },
@@ -688,32 +684,35 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   }, [
     browseRoot === null && !menuable
       ? null
-      : h('button', {
-        key: 'root', type: 'button',
-        className: `gp-files__status-path${rootCopy.feedback === 'copied' ? ' gp-files__status-path--copied' : ''}${menuable && rootMenuOpen ? ' gp-files__status-path--open' : ''}`,
-        ...(menuable
-          ? { 'aria-haspopup': 'listbox' as const, 'aria-expanded': rootMenuOpen, 'aria-label': t('files.chooseRoot') }
-          : { 'aria-label': rootCopy.feedback === 'copied' ? t('files.rootCopied') : t('files.copyRoot') }),
-        // The tip carries the full path (and the copy outcome while the ✓
-        // shows); the visible text elides from the left, slash included.
-        ...tipProps(rootCopy.feedback === 'copied' ? t('files.rootCopied') : browseRoot ?? t('files.chooseRoot')),
-        onClick: () => {
-          hideTip()
-          if (menuable) setRootMenuOpen((open) => !open)
-          else if (browseRoot !== null) rootCopy.copy(browseRoot)
-        },
-      }, [
-        h('code', { key: 'p', className: 'gp-files__status-code' }, [
-          h('span', { key: 'body', className: 'gp-files__status-body' }, browseRoot === null ? t('files.chooseRoot') : rtlPathText(browseRoot)),
+      : h(InfoTip, {
+        key: 'root', className: 'gp-info-tip-anchor--grow', disabled: rootMenuOpen,
+        content: (browseRoot === null ? [] : [browseRoot]).concat(rootCopy.feedback === 'copied'
+          ? t('files.rootCopied') : menuable ? t('files.chooseRoot') : t('files.copyRoot')).join('\n'),
+        children: h('button', {
+          key: 'root', type: 'button',
+          className: `gp-files__status-path${rootCopy.feedback === 'copied' ? ' gp-files__status-path--copied' : ''}${menuable && rootMenuOpen ? ' gp-files__status-path--open' : ''}`,
+          ...(menuable
+            ? { 'aria-haspopup': 'listbox' as const, 'aria-expanded': rootMenuOpen, 'aria-label': t('files.chooseRoot') }
+            : { 'aria-label': rootCopy.feedback === 'copied' ? t('files.rootCopied') : t('files.copyRoot') }),
+          // The information card carries the full path; the visible text elides
+          // from the left, slash included.
+          onClick: () => {
+            if (menuable) setRootMenuOpen((open) => !open)
+            else if (browseRoot !== null) rootCopy.copy(browseRoot)
+          },
+        }, [
+          h('code', { key: 'p', className: 'gp-files__status-code' }, [
+            h('span', { key: 'body', className: 'gp-files__status-body' }, browseRoot === null ? t('files.chooseRoot') : rtlPathText(browseRoot)),
+          ]),
+          menuable
+            ? h(ChevronIcon, { key: 'chev', size: 12, open: rootMenuOpen })
+            : rootCopy.feedback === 'copied'
+              ? h(CheckIcon, { key: 'ok', size: 12 })
+              : h(CopyIcon, { key: 'i', size: 12 }),
+          h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
+            rootCopy.feedback === 'copied' ? t('files.rootCopied') : ''),
         ]),
-        menuable
-          ? h(ChevronIcon, { key: 'chev', size: 12, open: rootMenuOpen })
-          : rootCopy.feedback === 'copied'
-            ? h(CheckIcon, { key: 'ok', size: 12 })
-            : h(CopyIcon, { key: 'i', size: 12 }),
-        h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
-          rootCopy.feedback === 'copied' ? t('files.rootCopied') : ''),
-      ]),
+      }),
     rootMenuNode,
     refreshButton,
   ])
@@ -747,7 +746,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   const isMarkdownEdit = editing && fileEdit.draft !== null && isMarkdownPath(fileEdit.draft.path)
   const { editButton, editActions, editWrapButton, editModeSeg } = renderEditControls({
     fileEdit, editing, markdown: isMarkdownEdit, preview: editPreview, availability: barAvailability,
-    wrap, toggleWrap: () => setWrap((w) => !w), tipProps, hideTip, modeId, t,
+    wrap, toggleWrap: () => setWrap((w) => !w), tipResetKey, modeId, t,
   })
   const modeSeg = editing
     ? editModeSeg
@@ -770,22 +769,21 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // The click guards keep a press that lands mid-read from opening the reader
   // (or flipping script permission) for a file that is not on screen yet.
   const fullscreenButton = barFile.kind === 'text'
-    ? h('button', {
-      key: 'full', ref: fsTriggerRef, type: 'button', className: 'gp-files__props',
-      title: t('files.fullscreen'), 'aria-label': t('files.fullscreen'),
+    ? h(ShortTip, { key: 'full', resetKey: tipResetKey, label: t('files.fullscreen'), children: h('button', {
+      ref: fsTriggerRef, type: 'button', className: 'gp-files__props',
+      'aria-label': t('files.fullscreen'),
       onClick: () => { if (file.kind === 'text') setFullscreen(true) },
-    }, h(FullscreenIcon, { size: 14 }))
+    }, h(FullscreenIcon, { size: 14 })) })
     : null
   // Script permission exists only for the rendered HTML view: on by default,
   // and this button is the only way to turn it off (static preview).
   const scriptToggle = barFile.kind === 'text' && isHtmlPath(barFile.path) && renderMarkdown
-    ? h('button', {
-      key: 'scripts', type: 'button', className: 'gp-files__props gp-files__scripts',
-      title: htmlPreview.mode === 'interactive' ? t('files.scriptsOn') : t('files.scriptsOff'),
+    ? h(ShortTip, { key: 'scripts', resetKey: tipResetKey, label: htmlPreview.mode === 'interactive' ? t('files.scriptsOn') : t('files.scriptsOff'), children: h('button', {
+      type: 'button', className: 'gp-files__props gp-files__scripts',
       'aria-label': t('files.runScripts'),
       'aria-pressed': htmlPreview.mode === 'interactive',
       onClick: () => { if (file.kind === 'text') htmlPreview.toggleScripts() },
-    }, 'JS')
+    }, 'JS') })
     : null
   // Word wrap only affects the source/code body (rendered Markdown already wraps).
   // Over the wrap cap the toggle stays visible but disabled — hiding it would
@@ -800,24 +798,23 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
       : null
   const capOk = sourceText === null ? false : wrapCapOk(sourceText.content, sourceText.lines)
   const wrapButton = isTextSource
-    ? h('button', {
-      key: 'wrap', type: 'button', className: 'gp-files__props',
-      title: capOk ? t('files.wrap') : t('files.wrapDisabled'),
+    ? h(ShortTip, { key: 'wrap', resetKey: tipResetKey, label: capOk ? t('files.wrap') : t('files.wrapDisabled'), children: h('button', {
+      type: 'button', className: 'gp-files__props',
       'aria-label': t('files.wrap'),
       'aria-pressed': capOk && wrap,
       disabled: !capOk,
       onClick: () => setWrap((w) => !w),
-    }, h(WrapIcon, { size: 14 }))
+    }, h(WrapIcon, { size: 14 })) })
     : null
   // The read in flight has no stats to show; dimming the entry for that frame
   // would change the bar's look without telling the user anything, so it keeps
   // its settled look and the click is ignored until the file is there.
-  const propsButton = h('button', {
-    key: 'props', type: 'button', className: 'gp-files__props',
-    title: t('files.propsTitle'), 'aria-label': t('files.propsTitle'),
+  const propsButton = h(ShortTip, { key: 'props', resetKey: tipResetKey, label: t('files.propsTitle'), children: h('button', {
+    type: 'button', className: 'gp-files__props',
+    'aria-label': t('files.propsTitle'),
     disabled: propsInput === null && file.kind !== 'loading',
     onClick: () => { if (propsInput !== null) setShowProps(true) },
-  }, h(InfoIcon, { size: 14 }))
+  }, h(InfoIcon, { size: 14 })) })
   // The filename is the copy control: clicking it copies the relative path, in
   // the same shape and on the same feedback clock as the two diff headers
   // (path-copy-button.tsx). The directory elides from its left, tail kept, so
@@ -837,17 +834,20 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // live region is screen-reader only, so a sighted user needs the tip to say
   // which of the two happened) and the check glyph on success.
   const copyContentButton = canCopyContent(barFile)
-    ? h('button', {
-      key: 'copy-content', type: 'button',
-      className: `gp-files__copy-path gp-files__copy-icon${contentCopy.feedback === 'copied' ? ' gp-files__copy-path--copied' : contentCopy.feedback === 'error' ? ' gp-files__copy-path--error' : ''}`,
-      'aria-label': t('files.copyContent'),
-      ...tipProps(t(contentCopy.feedback === 'copied' ? 'files.contentCopied' : contentCopy.feedback === 'error' ? 'files.contentCopyFailed' : 'files.copyContent')),
-      onClick: () => { hideTip(); copyContent() },
-    }, [
-      contentCopy.feedback === 'copied' ? h(CheckIcon, { key: 'ok', size: 14 }) : h(CopyIcon, { key: 'i', size: 14 }),
-      h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
-        contentCopy.feedback === 'idle' ? '' : t(contentCopy.feedback === 'copied' ? 'files.contentCopied' : 'files.contentCopyFailed')),
-    ])
+    ? h(ShortTip, {
+      key: 'copy-content', resetKey: tipResetKey,
+      label: t(contentCopy.feedback === 'copied' ? 'files.contentCopied' : contentCopy.feedback === 'error' ? 'files.contentCopyFailed' : 'files.copyContent'),
+      children: h('button', {
+        type: 'button',
+        className: `gp-files__copy-path gp-files__copy-icon${contentCopy.feedback === 'copied' ? ' gp-files__copy-path--copied' : contentCopy.feedback === 'error' ? ' gp-files__copy-path--error' : ''}`,
+        'aria-label': t('files.copyContent'),
+        onClick: copyContent,
+      }, [
+        contentCopy.feedback === 'copied' ? h(CheckIcon, { key: 'ok', size: 14 }) : h(CopyIcon, { key: 'i', size: 14 }),
+        h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
+          contentCopy.feedback === 'idle' ? '' : t(contentCopy.feedback === 'copied' ? 'files.contentCopied' : 'files.contentCopyFailed')),
+      ]),
+    })
     : null
 
   // Compact toolbar: back, the source/render switcher, then the icon group
@@ -957,22 +957,21 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
       ? h('div', { key: 'fsbar', className: 'gp-modal__bar gp-files__fsbar' }, [
         h('code', { key: 'path', className: 'gp-modal__path', title: file.path }, file.path),
         editing ? editActions : editButton,
-        h('button', {
-          key: 'screen', type: 'button',
+        h(ShortTip, { key: 'screen', resetKey: tipResetKey, label: screenFull ? t('files.exitFullscreen') : t('files.enterFullscreen'), children: h('button', {
+          type: 'button',
           // Labelled: the card is opened by the icon-only fullscreen button
           // outside, so this one carries its own text and a display glyph.
           className: 'gp-btn gp-files__fs-screen',
-          title: screenFull ? t('files.exitFullscreen') : t('files.enterFullscreen'),
           'aria-label': screenFull ? t('files.exitFullscreen') : t('files.screenFull'),
           'aria-pressed': screenFull, onClick: toggleScreenFull,
         }, [
           h(ScreenIcon, { key: 'i', size: 14 }),
           h('span', { key: 'l', className: 'gp-files__fs-screen-label' }, screenFull ? t('files.exitFullscreen') : t('files.screenFull')),
-        ]),
-        h('button', {
-          key: 'close', ref: fsCloseRef, type: 'button', className: 'gp-icon-btn gp-modal__close',
-          title: t('common.close'), 'aria-label': t('common.close'), onClick: closeFullscreen,
-        }, h(CloseIcon, { size: 15 })),
+        ]) }),
+        h(ShortTip, { key: 'close', resetKey: tipResetKey, label: t('common.close'), children: h('button', {
+          ref: fsCloseRef, type: 'button', className: 'gp-icon-btn gp-modal__close',
+          'aria-label': t('common.close'), onClick: closeFullscreen,
+        }, h(CloseIcon, { size: 15 })) }),
       ])
       : null,
     fsActive
@@ -995,10 +994,6 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
         onClose: () => setScreenFail(null),
       })
       : null,
-    // Hover tip for the copy-content icon, next to the only bar that can raise
-    // it (the compact bar carries no copy button); portaled, so it is not
-    // clipped here.
-    tipNode,
     h('div', { key: 'content', className: 'gp-files__preview-content' }, previewContent),
     propsInput !== null && showProps
       ? h(FilePropsModal, { key: 'props-modal', input: propsInput, root: browseRoot, snapshot, onClose: () => setShowProps(false), t })
@@ -1011,11 +1006,16 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
     ? h('div', { key: 'fs-desk', className: 'gp-files__fs-backdrop', 'aria-hidden': 'true', onClick: closeFullscreen })
     : null
 
+  // A native full-screen element owns the browser's top layer. Portaling its
+  // hints to body would put them behind that layer; keep the same anchors and
+  // let the public Tooltip render inline until native full screen ends.
+  const withTipPortal = (node: JSX.Element): JSX.Element => h(TipPortalContext.Provider, { value: !screenFull }, node)
+
   // Stacked: a tall narrow sidebar shows the tree above and the preview below;
   // picking a file updates the preview in place (the wide semantics — there is
   // no drill state to enter, so no back bar).
   if (stacked) {
-    return h('div', { className: 'gp-files gp-files--stacked' }, [
+    return withTipPortal(h('div', { className: 'gp-files gp-files--stacked' }, [
       treeBlock,
       h('div', {
         key: 'split', className: 'gp-resizer gp-resizer--row', role: 'separator',
@@ -1024,7 +1024,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
       }),
       previewBlock,
       fsBackdrop,
-    ])
+    ]))
   }
 
   // Compact: a single column drilling from the tree into the file preview.
@@ -1033,15 +1033,15 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
     // wider tier must not unmount the editor (its undo history and the
     // unsaved marker live there), and the back button asks before leaving.
     const shown = pane === 'preview' || fileEdit.draft !== null ? previewBlock : treeBlock
-    return h('div', { className: 'gp-files gp-files--compact' }, [shown, fsBackdrop])
+    return withTipPortal(h('div', { className: 'gp-files gp-files--compact' }, [shown, fsBackdrop]))
   }
 
-  return h('div', { className: 'gp-files' }, [
+  return withTipPortal(h('div', { className: 'gp-files' }, [
     treeBlock,
     leftCol.divider,
     previewBlock,
     fsBackdrop,
-  ])
+  ]))
 }
 
 /** Preview body: rendered Markdown/HTML/SVG when the mode is on, else raw preview. */
@@ -1094,10 +1094,10 @@ function renderContent(
       htmlHint !== undefined
         ? h('div', { key: 'hint', className: 'gp-files__html-note' }, [
           h('span', { key: 'text', className: 'gp-files__html-note-text' }, t('files.scriptsSkipped')),
-          h('button', {
-            key: 'run', type: 'button', className: 'gp-files__html-note-run',
-            title: t('files.scriptsOff'), onClick: htmlHint.run,
-          }, t('files.runScripts')),
+          h(ShortTip, { key: 'run', resetKey: file.path, label: t('files.scriptsOff'), children: h('button', {
+            type: 'button', className: 'gp-files__html-note-run',
+            'aria-label': t('files.runScripts'), onClick: htmlHint.run,
+          }, t('files.runScripts')) }),
         ])
         : null,
       // Keyed on the frame identity: a sandbox attribute updated after the

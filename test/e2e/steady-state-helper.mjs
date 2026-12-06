@@ -106,7 +106,7 @@ window.runSteadyStateScenarios = async (fixture) => {
     // parked poll proves its predecessor settled without relying on a short nap.
     const actionQueriesBefore = fixture.queries.length
     const actionsBefore = fixture.actions.length
-    click(document.querySelector('.gp-stash-row__actions button[title="stash.drop"]'), 'stash drop')
+    click(document.querySelector('.gp-stash-row__actions button[aria-label="stash.drop"]'), 'stash drop')
     await waitFor(() => findText('.gp-modal__footer .gp-btn', 'stash.drop') !== undefined, 'stash confirm')
     click(findText('.gp-modal__footer .gp-btn', 'stash.drop'), 'confirm stash drop')
     await waitFor(() => fixture.actions.length > actionsBefore && document.querySelector('.gp-modal--sm') === null, 'stash action completed')

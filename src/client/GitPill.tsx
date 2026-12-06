@@ -7,10 +7,11 @@
  * active. When the panel lives in the right sidebar instead, the same click
  * opens it; if the sidebar is expanded with this page as its only tab, the
  * click collapses the column. */
-import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { JSX } from 'react'
-import { useGitView } from './registry.js'
+import { controllerFor, useGitView } from './registry.js'
+import { InfoTip } from './info-tip.js'
 import { useSessionCheckouts } from './use-session-checkouts.js'
 import { usePageVisibility } from './use-page-visibility.js'
 import type { UseProjection } from './follow-checkout.js'
@@ -22,6 +23,8 @@ import { isTextMarker, readMarkerStyle } from './marker-style.js'
 import { effectivePlacement } from './placement-state.js'
 import { closeSidebarIfOnlyGit, openSidebarTab, sidebarController, sidebarOnlyGitOpen, sidebarRegistry } from './sidebar.js'
 import { usePillMenu, type PillSample } from './use-pill-menu.js'
+import { useMenuActive } from './use-menu-active.js'
+import { contextMenusOf } from './menu-register.js'
 import { pillLabel } from './pill-label.js'
 import type { ClientCtx } from './rpc.js'
 import type { GitKey } from './locales.js'
@@ -63,28 +66,24 @@ function sidebarRoute(ctx: ClientCtx): boolean {
 const NOTICE_MS = 3000
 
 /**
- * Rounded tooltip panel anchored above the pill (openviking-manager style).
- * Hover lines come from `getLines` at open time, so a hint that depends on the
- * conversation phase (blank vs. active) is current even when the pill itself
- * has not re-rendered. `show` puts a short-lived notice in the same panel for a
- * click that has nowhere to go; the notice outlives the press that raised it
- * because it is set after the document-level pointerdown listener ran.
+ * A failed click raises a short notice even on touch. This is not a hover:
+ * it outlives the press because it is set after the pointerdown listener ran.
  */
-function useTooltip(getLines: () => readonly string[]): {
+function useNotice(): {
   bind: {
-    onPointerEnter: (e: { pointerType: string }) => void
-    onPointerLeave: () => void
     ref: (el: HTMLElement | null) => void
   }
   render: () => JSX.Element | null
   show: (lines: readonly string[]) => void
+  hide: () => void
+  active: boolean
 } {
-  const [open, setOpen] = useState(false)
   const [notice, setNotice] = useState<readonly string[] | null>(null)
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  const active = open || notice !== null
+  const active = notice !== null
+  const hide = useCallback(() => { setNotice(null) }, [])
 
   useLayoutEffect(() => {
     if (!active || anchor.current === null) { setPos(null); return }
@@ -97,7 +96,7 @@ function useTooltip(getLines: () => readonly string[]): {
   // would sit over the conversation view.
   useEffect(() => {
     if (!active || typeof document === 'undefined') return undefined
-    const onDown = (): void => { setOpen(false); setNotice(null) }
+    const onDown = (): void => { setNotice(null) }
     document.addEventListener('pointerdown', onDown, true)
     return () => document.removeEventListener('pointerdown', onDown, true)
   }, [active])
@@ -118,25 +117,21 @@ function useTooltip(getLines: () => readonly string[]): {
 
   const bind = {
     ref: (el: HTMLElement | null) => { anchor.current = el },
-    // Pointer events carry the pointer kind: only a mouse entering the pill
-    // counts as hovering it.
-    onPointerEnter: (e: { pointerType: string }) => { if (e.pointerType === 'mouse') setOpen(true) },
-    onPointerLeave: () => setOpen(false),
   }
 
   const render = (): JSX.Element | null => {
-    const lines = notice ?? (open ? getLines() : null)
+    const lines = notice
     if (lines === null || pos === null || typeof document === 'undefined') return null
     return createPortal(
-      h('div', { className: 'gp-tip', style: { left: pos.left, bottom: pos.bottom } },
+      h('div', { className: 'gp-tip', role: 'status', style: { left: pos.left, bottom: pos.bottom } },
         lines.map((line, i) => h('div', {
           key: i,
-          className: notice !== null || i > 0 ? 'gp-tip__note' : 'gp-tip__path',
+          className: 'gp-tip__note',
         }, line))),
       document.body,
     )
   }
-  return { bind, render, show }
+  return { bind, render, show, hide, active }
 }
 
 /**
@@ -176,7 +171,11 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   // The hover lines are read when the panel opens, not captured at render:
   // the conversation can turn from hero to active without the pill re-rendering.
   const tipLines = useRef<() => readonly string[]>(() => [])
-  const tip = useTooltip(() => tipLines.current())
+  const tip = useNotice()
+  const { hide: hideNotice } = tip
+  const menuActive = useMenuActive(contextMenusOf(ctx)?.active)
+  useEffect(() => { if (menuActive || !pageVisible) hideNotice() }, [menuActive, pageVisible, hideNotice])
+  const infoSuppressed = menuActive || !pageVisible || tip.active
   const [wrap, setWrap] = useState<HTMLElement | null>(null)
   const compact = useCompactMarker(wrap)
   // Stable owner token for this pill instance (multi-pane shells run several).
@@ -243,10 +242,11 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
     // appearance setting existed, kept on purpose (ADR-0044 Consequences).
     if (view.error.code === 'not-a-git-repo' || view.error.code === 'git-unavailable') return null
     const degradedText = isTextMarker(appearance) ? ' gp-pill--text' : ''
-    return h('span', {
-      className: `gp-pill gp-pill--degraded${degradedText}`,
-      title: view.error.detail ?? t('pill.unavailable'),
-    }, t('pill.unavailable'))
+    return h(InfoTip, {
+      disabled: infoSuppressed,
+      content: view.error.detail ?? t('pill.unavailable'),
+      children: h('span', { className: `gp-pill gp-pill--degraded${degradedText}` }, t('pill.unavailable')),
+    })
   }
 
   const snap = view.snapshot
@@ -296,43 +296,50 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   // so the sidebar is the only target. The close hint is chosen at open time
   // because the sidebar can gain another page without the pill re-rendering.
   tipLines.current = () => {
-    const lines = [snap.root, dirty ? t('pill.dirty') : t('pill.synced')]
+    const currentView = hasSession(sessionId) ? controllerFor(sessionId).getSnapshot() : view
+    const current = currentView.state === 'ready' ? currentView.snapshot : snap
+    const lines = [current.root, current.dirty ? t('pill.dirty') : t('pill.synced')]
     // The marker of a linked worktree names the kind, not the checkout state:
     // a detached HEAD there would be invisible without this line (the repo row's
     // own tip still spells it out).
-    if (marker.linked && snap.branch === null) lines.push(t('pill.detached'))
-    if (sidebarOnly || (isHeroPane(wrap) && sidebarRoute(ctx))) {
+    if (current.checkoutRole === 'linked' && current.branch === null) lines.push(t('pill.detached'))
+    if (effectivePlacement() === 'sidebar' || (isHeroPane(wrap) && sidebarRoute(ctx))) {
       lines.push(sidebarOnlyGitOpen(ctx, sessionId) ? t('pill.closesSidebar') : t('pill.opensSidebar'))
     }
     return lines
   }
 
   return h('span', { className: 'gp-pill-wrap', ref: setWrap }, [
-    h('button', {
-      key: 'btn', type: 'button',
-      // The appearance is a class, not a branch in the markup: every mode keeps
-      // one button, so click / tooltip / context menu never diverge.
-      className: `gp-pill ${gitClass}${textMarker ? ` gp-pill--text gp-pill--${appearance}` : ''}${compact ? ' gp-pill--compact' : ''}`,
-      // The visible pair is two spans; spelling the same text out here gives the
-      // collapsed (dot-only) marker an accessible name.
-      'aria-label': `${marker.head} (${marker.suffix})`,
-      onClick,
-      ref: tip.bind.ref, onPointerEnter: tip.bind.onPointerEnter, onPointerLeave: tip.bind.onPointerLeave,
-      ...menuProps,
-    }, [
-      h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
-      textMarker ? h('span', { key: 'ic', className: 'gp-pill__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })) : null,
-      h('span', { key: 'repo', className: 'gp-pill__repo' }, marker.head),
-      h('span', {
-        key: 'git',
-        className: `gp-pill__git${marker.linked ? ' gp-pill__git--fixed' : ''}`,
-        style: { minWidth: `${branchGroupCh}ch` },
+    h(InfoTip, {
+      key: 'info',
+      disabled: infoSuppressed,
+      content: () => tipLines.current().join('\n'),
+      children: h('button', {
+        key: 'btn', type: 'button',
+        // The appearance is a class, not a branch in the markup: every mode keeps
+        // one button, so click / tooltip / context menu never diverge.
+        className: `gp-pill ${gitClass}${textMarker ? ` gp-pill--text gp-pill--${appearance}` : ''}${compact ? ' gp-pill--compact' : ''}`,
+        // The visible pair is two spans; spelling the same text out here gives the
+        // collapsed (dot-only) marker an accessible name.
+        'aria-label': `${marker.head} (${marker.suffix})`,
+        onClick,
+        ref: tip.bind.ref,
+        ...menuProps,
       }, [
-        '(',
-        h('span', { key: 'b', className: 'gp-pill__branch' }, marker.suffix),
-        ')',
+        h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
+        textMarker ? h('span', { key: 'ic', className: 'gp-pill__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })) : null,
+        h('span', { key: 'repo', className: 'gp-pill__repo' }, marker.head),
+        h('span', {
+          key: 'git',
+          className: `gp-pill__git${marker.linked ? ' gp-pill__git--fixed' : ''}`,
+          style: { minWidth: `${branchGroupCh}ch` },
+        }, [
+          '(',
+          h('span', { key: 'b', className: 'gp-pill__branch' }, marker.suffix),
+          ')',
+        ]),
       ]),
-    ]),
+    }),
     tip.render(),
   ])
 }

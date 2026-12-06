@@ -2,7 +2,7 @@
  * Changes tab: stats bar + uncommitted change list (checkboxes) + commit box
  * (with Amend) on the left; the selected file's diff on the right.
  */
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement as h, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { IconChevronDownOutlineRegular, Menu, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -33,7 +33,9 @@ import type { ChangesMenuCommands, ChangesMenuFacts } from './changes-menu.js'
 import type { PanelMenu } from './menu-bindings.js'
 import { MENU_KIND } from './menu-owners.js'
 import { DiscardPickedModal } from './DiscardPickedModal.js'
-import { useHoverTip } from './tip.js'
+import { usePressTip } from './tip.js'
+import { PlatformTip, ShortTip } from './platform-tip.js'
+import { TipSuppressedContext } from './tip-context.js'
 import { ChangesToolbar } from './ChangesToolbar.js'
 import { PublishModal } from './PublishModal.js'
 import { SetUpstreamModal } from './SetUpstreamModal.js'
@@ -249,9 +251,19 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Virtualized change-list viewport, tracked by the shared hook (re-attaches
   // across the compact list↔diff remount).
   const { setEl: setListEl, viewport } = useViewportTracker()
-  // Row action hints: the icon-only buttons explain themselves on hover, via the
-  // shared fast tooltip (ported to body so the list's overflow cannot clip it).
-  const { tipProps, tipNode, hideTip, showTipNow } = useHoverTip({ placement: 'above', maxWidth: 300 })
+  const [rowTipResetKey, setRowTipResetKey] = useState(0)
+  // Only first-press discard feedback is controlled here. Ordinary hover/focus
+  // uses the public platform Tooltip, which has no controlled-open contract.
+  const { tipNode, hideTip, showTipNow } = usePressTip({ placement: 'above', maxWidth: 300 })
+  const ownerTipSuppressed = useContext(TipSuppressedContext)
+  const feedbackSuppressed = ownerTipSuppressed || !queryVisible || busy || commitMenuOpen || (compact && pane === 'diff')
+  useEffect(() => { if (feedbackSuppressed) hideTip() }, [feedbackSuppressed, hideTip])
+  const pressFeedback = feedbackSuppressed ? null : tipNode
+  // A pinned confirmation owns this region until dismissed; another hover must
+  // never place an ordinary tooltip over the confirmation. Menus also own it.
+  const withTips = (node: JSX.Element): JSX.Element => h(TipSuppressedContext.Provider, {
+    value: ownerTipSuppressed || !queryVisible || pressFeedback !== null || commitMenuOpen,
+  }, node)
 
   const staged = useMemo(() => snapshot.changes.filter((c) => c.staged).sort(byPath), [snapshot])
   const unstaged = useMemo(() => snapshot.changes.filter((c) => !c.staged && c.status !== 'untracked').sort(byPath), [snapshot])
@@ -316,11 +328,6 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Clamping to the new bottom keeps that first paint whole.
   const winTop = Math.min(viewport.top, Math.max(0, totalH - effHeight))
   const { first, last } = windowRange(tops, winTop, effHeight, VOVERSCAN * ROW_H.file)
-
-  // A hovered row can vanish without a mouseleave — the virtualized window
-  // slides, a snapshot refresh replaces the list, or the tree collapses above
-  // the row — so drop the bubble with whatever moved.
-  useEffect(() => { hideTip() }, [first, last, snapshot, items, hideTip])
 
   // The fill travels between files (see row-slider.tsx). The list is
   // virtualized, so the mounted window is part of what can move the row.
@@ -736,6 +743,15 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Stacked only reads it here (hooks run unconditionally); the shared split
   // keeps this tab's bands aligned with the overview and files tabs.
   const split = useStackedSplit(t('resizer.resetHeight'))
+  const rowColumnWidth = !compact && !stacked ? leftCol.width : 0
+  const rowBandRatio = stacked ? split.pct : 0
+  // A focused row can move without leaving the mounted window. Include pane
+  // dimensions as well as scrolling: native divider dragging preserves focus
+  // and need not change either the list height or its overscan boundaries.
+  useEffect(() => {
+    hideTip()
+    setRowTipResetKey((key) => key + 1)
+  }, [viewport, first, last, snapshot, items, compact, stacked, cramped, rowColumnWidth, rowBandRatio, hideTip])
 
   // Open a file's diff; in compact drill into the diff pane.
   const openDiff = (path: string, base: 'worktree' | 'staged'): void => {
@@ -791,29 +807,28 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     autoFocus: true,
     className: 'gp-commit-split__caretwrap',
     ...(pushHint === null ? {} : { footer: pushHint }),
-    anchor: h('button', {
+    anchor: h(ShortTip, { label: t('commit.chooseAction'), side: 'top', disabled: commitMenuOpen, children: h('button', {
       key: 'caret', type: 'button', className: 'gp-btn gp-btn--primary gp-commit-split__caret',
       'aria-haspopup': 'menu', 'aria-expanded': commitMenuOpen,
-      'aria-label': t('commit.chooseAction'), title: t('commit.chooseAction'),
+      'aria-label': t('commit.chooseAction'),
       disabled: caretDisabled,
       onClick: () => setCommitMenuOpen((v) => !v),
-    }, h(IconChevronDownOutlineRegular, { key: 'chev', size: 12 })),
+    }, h(IconChevronDownOutlineRegular, { key: 'chev', size: 12 })) }),
   })
   // One control in both layouts: the editor row and the folded bar render the
   // same split (only one of them is mounted at a time), so the caret cannot
   // disappear with the fold. `extraClass` carries the bar's test/CSS hook.
   const commitSplit = (extraClass: string): JSX.Element => h('div', { key: 'commit', className: 'gp-commit-split' }, [
-    h('button', {
-      key: 'main', type: 'button',
+    h(ShortTip, { key: 'main', label: t(commitMode === 'commit-push' ? 'commit.commitPushTip' : 'commit.commit'), side: 'top', children: h('button', {
+      type: 'button',
       className: `gp-btn gp-btn--primary gp-commit-split__main${extraClass === '' ? '' : ` ${extraClass}`}`,
       disabled: commitDisabled,
-      ...(commitMode === 'commit-push' ? { title: t('commit.commitPushTip') } : {}),
       onClick: () => void commit(commitMode),
     }, chainPhase === 'commit'
       ? t('commit.committing')
       : chainPhase === 'push'
         ? t('status.pushing')
-        : t(commitMode === 'commit-push' ? 'commit.commitPush' : 'commit.commit')),
+        : t(commitMode === 'commit-push' ? 'commit.commitPush' : 'commit.commit')) }),
     commitMenu,
   ])
   const commitEditor = h('div', { key: 'box', className: 'gp-commitbox', ref: commitBoxRef }, [
@@ -849,22 +864,21 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
       ]),
       h('div', { key: 'actions', className: 'gp-commitbox__actions' }, [
         snapshot.suggestEnabled !== false
-          ? h('button', {
-            key: 'suggest', type: 'button', className: 'gp-btn',
+          ? h(ShortTip, { key: 'suggest', label: t('commit.suggest'), side: 'top', children: h('button', {
+            type: 'button', className: 'gp-btn',
+            'aria-label': t('commit.suggest'),
             disabled: suggestDisabled,
             onClick: () => void suggest(),
-            title: t('commit.suggest'),
-          }, [h(SparkleIcon, { key: 'ic', size: 13 }), suggesting ? t('commit.suggesting') : t('commit.suggest')])
+          }, [h(SparkleIcon, { key: 'ic', size: 13 }), suggesting ? t('commit.suggesting') : t('commit.suggest')]) })
           : null,
         commitSplit(''),
         cramped
-          ? h('button', {
-            key: 'fold', type: 'button', className: 'gp-icon-btn gp-commitbox__fold',
+          ? h(ShortTip, { key: 'fold', label: t('commit.collapse'), side: 'top', children: h('button', {
+            type: 'button', className: 'gp-icon-btn gp-commitbox__fold',
             disabled: suggesting,
-            title: t('commit.collapse'),
             'aria-label': t('commit.collapse'),
             onClick: foldEditor,
-          }, h(ChevronIcon, { key: 'i', size: 13, open: true }))
+          }, h(ChevronIcon, { key: 'i', size: 13, open: true })) })
           : null,
       ]),
     ]),
@@ -872,27 +886,25 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const commitBox = !cramped || commitOpen || msgFocused
     ? commitEditor
     : h('div', { key: 'box', className: 'gp-commitbar' }, [
-      h('button', {
-        key: 'open', type: 'button', className: 'gp-commitbar__open',
+      h(PlatformTip, { key: 'open', label: t('commit.edit'), side: 'top', children: h('button', {
+        type: 'button', className: 'gp-commitbar__open',
         ref: barOpenRef,
-        title: t('commit.edit'),
         'aria-label': t('commit.edit'),
         // One tap opens the editor and puts the caret in it (no extra step
         // compared with typing straight into a permanently visible field).
         onClick: () => setCommitOpen(true),
       }, draft === ''
         ? h('span', { key: 'ph', className: 'gp-commitbar__ph' }, t('commit.placeholder'))
-        : h('span', { key: 'draft', className: 'gp-commitbar__draft' }, draftLine)),
+        : h('span', { key: 'draft', className: 'gp-commitbar__draft' }, draftLine)) }),
       // The folded bar keeps the generation entry: one tap opens the editor and
       // starts generating, so the AI button is never lost to the fold.
       snapshot.suggestEnabled !== false
-        ? h('button', {
-          key: 'ai', type: 'button', className: 'gp-btn gp-commitbar__ai',
+        ? h(ShortTip, { key: 'ai', label: t('commit.suggest'), side: 'top', children: h('button', {
+          type: 'button', className: 'gp-btn gp-commitbar__ai',
           disabled: suggestDisabled,
-          title: t('commit.suggest'),
           'aria-label': t('commit.suggest'),
           onClick: () => { setCommitOpen(true); void suggest() },
-        }, [h(SparkleIcon, { key: 'ic', size: 13 }), t('commit.ai')])
+        }, [h(SparkleIcon, { key: 'ic', size: 13 }), t('commit.ai')]) })
         : null,
       commitSplit('gp-commitbar__commit'),
     ])
@@ -950,8 +962,8 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     activeBase: diffPath?.base ?? null,
     busy,
     armedDiscard,
+    tipResetKey: rowTipResetKey,
     t,
-    tipProps,
     hideTip,
     showTipNow,
     onToggleGroup: toggleGroup,
@@ -1021,11 +1033,11 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     error !== null
       ? h('div', { key: 'err', className: 'gp-feedback gp-feedback--dismissible' }, [
         h('span', { key: 'txt', className: 'gp-feedback__text' }, error),
-        h('button', {
-          key: 'close', type: 'button', className: 'gp-feedback__close',
-          title: t('common.close'), 'aria-label': t('common.close'),
+        h(PlatformTip, { key: 'close', label: t('common.close'), children: h('button', {
+          type: 'button', className: 'gp-feedback__close',
+          'aria-label': t('common.close'),
           onClick: () => setError(null),
-        }, h(CloseIcon, { key: 'i', size: 12 })),
+        }, h(CloseIcon, { key: 'i', size: 12 })) }),
       ])
       : null,
     notice !== null
@@ -1211,9 +1223,9 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // diff below — picking a row swaps the diff in place, nothing drills. The
   // full commit editor stays (stacked is tall, so it is not cramped).
   if (stacked) {
-    return h('div', { className: 'gp-changes gp-changes--stacked', onKeyDown: onCommitShortcut }, [
+    return withTips(h('div', { className: 'gp-changes gp-changes--stacked', onKeyDown: onCommitShortcut }, [
       ...modals,
-      tipNode,
+      pressFeedback,
       h('div', { key: 'left', className: 'gp-changes__left', style: { flex: `0 0 ${split.pct}%` }, ...inertAttr(diffCard.visible) }, leftChildren),
       h('div', {
         key: 'split', className: 'gp-resizer gp-resizer--row', role: 'separator',
@@ -1221,27 +1233,27 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         ...split.dividerProps,
       }),
       h('div', { key: 'right', className: 'gp-changes__right' }, diffBlock),
-    ])
+    ]))
   }
 
   // Compact: a single column drilling from the change list into the diff.
   if (compact) {
-    return h('div', { className: 'gp-changes gp-changes--compact', onKeyDown: onCommitShortcut }, [
+    return withTips(h('div', { className: 'gp-changes gp-changes--compact', onKeyDown: onCommitShortcut }, [
       ...modals,
-      tipNode,
+      pressFeedback,
       pane === 'diff'
         ? h('div', { key: 'right', className: 'gp-changes__right' }, diffBlock)
         : h('div', { key: 'left', className: 'gp-changes__left' }, leftChildren),
-    ])
+    ]))
   }
 
-  return h('div', { className: 'gp-changes', onKeyDown: onCommitShortcut }, [
+  return withTips(h('div', { className: 'gp-changes', onKeyDown: onCommitShortcut }, [
     ...modals,
-    tipNode,
+    pressFeedback,
     // left
     h('div', { key: 'left', className: 'gp-changes__left', style: { flex: `0 0 ${leftCol.width}px` }, ...inertAttr(diffCard.visible) }, leftChildren),
     leftCol.divider,
     // right diff
     h('div', { key: 'right', className: 'gp-changes__right' }, diffBlock),
-  ])
+  ]))
 }
