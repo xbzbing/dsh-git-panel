@@ -97,10 +97,14 @@ export function mount(hook, options = {}) {
   let lastValue
   function render() {
     index = 0
-    const secret = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
-    const prevDispatcher = secret.ReactCurrentDispatcher.current
-    secret.ReactCurrentDispatcher.current = dispatcher
-    try { lastValue = hook() } finally { secret.ReactCurrentDispatcher.current = prevDispatcher }
+    // Test-only dispatcher shim; fail closed if either supported layout changes.
+    const legacy = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
+    const secret = legacy?.ReactCurrentDispatcher ?? React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+    const key = legacy ? 'current' : 'H'
+    if (!secret || !(key in secret)) throw new Error(`unsupported hook harness React ${React.version}`)
+    const prevDispatcher = secret[key]
+    secret[key] = dispatcher
+    try { lastValue = hook() } finally { secret[key] = prevDispatcher }
     return lastValue
   }
 

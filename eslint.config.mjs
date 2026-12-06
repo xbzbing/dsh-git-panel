@@ -21,6 +21,8 @@ export default tseslint.config(
       'node_modules/**',
       'docs/**',
       '.agents/**',
+      'test/compat/.fixtures-*/**',
+      'test/compat/react19/.fixtures-*/**',
       'test/e2e/*.js',
       'test/e2e/harness.html',
     ],

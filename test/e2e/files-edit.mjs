@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { watchPageErrors } from './page-errors.mjs'
 
 const E2E = dirname(fileURLToPath(import.meta.url))
 const harness = 'file://' + resolve(E2E, 'harness.html')
@@ -191,10 +192,7 @@ async function boot(page, opts = {}) {
 }
 
 const errors = []
-const watch = (page) => {
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
-  page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message))
-}
+const watch = (page) => watchPageErrors(page, errors)
 
 const pick = (page, name) => page.evaluate((n) => {
   const row = [...document.querySelectorAll('.gp-files__tree .gp-tree-row')].find((r) => (r.textContent || '').trim() === n)
@@ -570,8 +568,6 @@ const compactBar = await phone.evaluate(() => {
 assert.deepEqual(compactBar, { oneRow: true, save: '保存', cancel: '取消', overflow: false }, 'save / cancel are text buttons on the one compact row')
 await phone.close()
 
-assert.deepEqual(errors.filter((e) => !e.includes('chunk load failed')), [], 'no console or page errors')
-
 // ── Detached draft: browse root moves away and disappears ─────────────────
 // The draft was read under the nested checkout; the browser then leaves that
 // root, and the root itself leaves the list (directory gone / probe off).
@@ -645,4 +641,5 @@ assert.deepEqual(errors.filter((e) => !e.includes('chunk load failed')), [], 'no
 }
 
 await browser.close()
+assert.deepEqual(errors, [], 'zero console warnings, errors or page exceptions across every scenario')
 console.log('e2e files-edit.mjs: PASS')

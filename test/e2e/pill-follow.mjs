@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { watchPageErrors } from './page-errors.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const KEY = 'dbGitPanel.picks'
@@ -151,8 +152,7 @@ async function phase(name, options, run) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   const errors = []
   page.setDefaultTimeout(3000)
-  page.on('pageerror', (e) => errors.push(e.message))
-  page.on('console', (msg) => { if (['error', 'warning'].includes(msg.type())) errors.push(msg.type() + ': ' + msg.text()) })
+  watchPageErrors(page, errors)
   try {
     await boot(page, options)
     await run(page)

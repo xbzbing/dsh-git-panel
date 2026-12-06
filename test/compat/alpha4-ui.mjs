@@ -1,0 +1,201 @@
+/** Real alpha.4 release bundles and module loader; isolated services/RPC, not a live profile acceptance test. */
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright-core'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const target = resolve(ROOT, 'test/compat/dsh-alpha4')
+const require = createRequire(join(target, 'package.json'))
+const packages = ['dsh-client-ui-react', 'dsh-client-ui-slots', 'dsh-client-ui-dockkit', 'dsh-client-ui-primitives']
+const bootstrapId = '@deepseek-ai/dsh-client-modules'
+const pluginId = '@xbzbing/dsh-git-panel'
+const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'git-panel-alpha4-ui-')))
+let browser
+try {
+  const entries = []
+  for (const id of [bootstrapId, ...packages.map((name) => `@deepseek-ai/${name}`), pluginId]) {
+    const packageDir = id === pluginId ? ROOT : dirname(require.resolve(`${id}/package.json`))
+    const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+    if (id !== pluginId) assert.equal(pkg.version, '0.2.3-alpha.4')
+    const directory = join(temporary, 'plugins', id)
+    mkdirSync(directory, { recursive: true })
+    cpSync(join(packageDir, 'lib'), directory, { recursive: true })
+    const url = `${pathToFileURL(join(temporary, 'plugins')).href}/??${id}/client.js&rev=fixture`
+    // Application-service edges are omitted in this fixture; it does not certify the full profile graph.
+    entries.push({ id, url, rev: 'fixture', external: pkg.dsh?.client?.external ?? [], inject: [], immediately: pkg.dsh?.client?.immediately === true })
+  }
+  await build({
+    stdin: { contents: [
+      'import * as Cordis from "@deepseek-ai/cordis";',
+      'import * as Zod from "zod";',
+      'import * as Store from "@deepseek-ai/dsh-client-store";',
+      'window.alpha4Seed = {Cordis, Zod, Store};',
+    ].join('\n'), resolveDir: target },
+    bundle: true, platform: 'browser', format: 'iife', target: 'es2022', outfile: join(temporary, 'seed.js'),
+  })
+  // Reuse only the existing service substitutes, never its module table or primitive components.
+  const harness = readFileSync(join(ROOT, 'test/e2e/harness.html'), 'utf8')
+  const services = harness.slice(harness.indexOf('  window.createGitPanelSlotsMock'), harness.indexOf('  var LOADED = null;'))
+  assert.ok(services.includes('window.__sessionsStub') && !services.includes('var MOD'))
+  writeFileSync(join(temporary, 'services.js'), services)
+  writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>alpha4 release fixture</title><div id="panel"></div><div id="second"></div>')
+  browser = await chromium.launch({ headless: true })
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
+  const errors = []
+  const external = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()) })
+  await page.route(/^https?:/, (route) => { external.push(route.request().url()); return route.abort() })
+  await page.goto(pathToFileURL(join(temporary, 'index.html')).href)
+  await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{width:1000px;height:620px}#second{height:280px}' })
+  await page.addScriptTag({ path: join(temporary, 'seed.js') })
+  await page.evaluate(() => {
+    window.__ModuleLoader__ = { mode: 'queue', pendingQueue: [], load(entry) { this.pendingQueue.push(entry) } }
+  })
+  await page.addScriptTag({ path: join(temporary, 'plugins', bootstrapId, 'client.js') })
+  await page.evaluate(async ({ entries, bootstrapId, pluginId }) => {
+    const target = window.__ModuleLoader__
+    const index = target.pendingQueue.findIndex((item) => item.id === bootstrapId)
+    const [registration] = target.pendingQueue.splice(index, 1)
+    const bootstrap = registration.factory(() => { throw new Error('unexpected bootstrap dependency') })
+    window.arrivals = []
+    const loadBundle = (url) => new Promise((resolve, reject) => {
+      window.arrivals.push(url)
+      const script = document.createElement('script')
+      script.src = url.includes('/??') ? url.replace('/??', '/').replace('&rev=', '?rev=') : url
+      script.onload = () => { script.remove(); resolve() }
+      script.onerror = () => { script.remove(); reject(new Error('fixture transport failed: ' + url)) }
+      document.head.append(script)
+    })
+    const storeManifest = window.alpha4Seed.Store.__$dsh_client_module_manifest
+    if (storeManifest?.id !== '@deepseek-ai/dsh-client-store') throw new Error('missing real staticLinked store manifest')
+    const staticModules = [...Object.entries({ '@deepseek-ai/cordis': window.alpha4Seed.Cordis, zod: window.alpha4Seed.Zod }).map(([id, exports]) => ({ id, factory: () => exports })), storeManifest]
+    window.modules = bootstrap.createClientModuleSystem(target, { id: bootstrapId, exports: bootstrap }, {
+      boot: { rev: 'fixture', release: { version: '0.2.3-alpha.4' }, entries, batches: entries.map((entry) => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })) },
+      staticModules, loadBundle,
+    })
+    await Promise.all(entries.filter((entry) => entry.immediately && entry.id !== bootstrapId).map((entry) => window.modules.prefetch(entry.id)))
+    await window.modules.import('@deepseek-ai/dsh-client-ui-react/client')
+    window.React = await window.modules.import('react')
+    window.ReactDOM = await window.modules.import('react-dom/client')
+    for (const id of entries.map((entry) => entry.id).filter((id) => id !== pluginId)) await window.modules.import(`${id}/client`)
+    window.primitives = await window.modules.import('@deepseek-ai/dsh-client-ui-primitives')
+    window.plugin = await window.modules.import(`${pluginId}/client`)
+    window.releaseStyles = 0
+    for (const record of window.modules.activeRecords()) {
+      for (const descriptor of Object.values(record.meta?.().stylesheets ?? {})) {
+        const style = document.createElement('style')
+        style.textContent = descriptor.text({ asset: (reference) => reference })
+        document.head.append(style)
+        window.releaseStyles++
+      }
+    }
+  }, { entries, bootstrapId, pluginId })
+  const cold = await page.evaluate(async ({ pluginId }) => {
+    let missing = ''
+    try { await window.modules.import('fixture-missing-dependency') } catch (error) { missing = error.message }
+    return { version: window.React.version, same: window.plugin === await window.modules.import(pluginId), styles: window.releaseStyles, exports: ['SegmentedTabs', 'MarkdownText', 'Menu', 'useCodeHighlighter', 'StateDot'].filter((key) => key in window.primitives), missing, lazy: window.arrivals.filter((url) => /client\.(editor|mermaid)\.js/.test(url)), owners: [...window.modules.activeRecords()].filter((record) => record.id === 'react' || record.id === 'react-dom/client').map((record) => record.ownerId) }
+  }, { pluginId })
+  assert.equal(cold.version, '19.3.1')
+  assert.equal(cold.same, true, 'root/client names share the actual loader record')
+  assert.equal(cold.exports.length, 5)
+  assert.ok(cold.styles > 0, 'actual deferred release stylesheet metadata is injected')
+  assert.deepEqual(cold.lazy, [], 'plugin cold load does not download editor/mermaid')
+  assert.equal(cold.owners.length, 2)
+  assert.ok(cold.owners.every((id) => id === '@deepseek-ai/dsh-client-ui-react'))
+  assert.match(cold.missing, /not a row in the boot graph/)
+  await page.addScriptTag({ path: join(temporary, 'services.js') })
+  await page.addScriptTag({ path: join(ROOT, 'test/e2e/mock-rpc.mjs') })
+  await page.evaluate(() => {
+    const snap = { root: '/fixture-only', branch: 'main', head: 'abc1234', unborn: false, dirty: true, staged: 0, modified: 1, untracked: 0, ahead: 0, behind: 0, hasUpstream: true, remote: null, changes: [{ path: 'a.txt', status: 'modified', staged: false, isDirectory: false }], stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 1, deletions: 0, lastChangeAt: null, headCommittedAt: null }, truncated: false, refreshIntervalMs: 0, showInputPill: true, checkedAt: 1 }
+    const mock = window.createGitPanelMock(snap)
+    mock.fixture.snapshot.allowFileEdit = true
+    window.fixture = mock.fixture
+    mock.fixture.repos = [{ path: '', root: snap.root, name: 'fixture-only', kind: 'workspace' }, { path: 'site', root: `${snap.root}/site`, name: 'site', kind: 'nested' }]
+    const markdown = '# Release heading\n\n## Second heading\n\n```typescript\nconst count = 1\n```\n'
+    const call = mock.connection.rpc.call
+    mock.connection.rpc.call = (channel, endpoint, payload) => {
+      const query = payload?.args?.request?.query
+      if (query?.kind !== 'file-content' || !['README.md', 'a.txt'].includes(query.path)) return call(channel, endpoint, payload)
+      const content = query.path === 'README.md' ? markdown : 'line1\nline2\n'
+      return Promise.resolve({ ok: true, value: { ok: true, value: { kind: 'file-content', path: query.path, variant: 'text', content, lines: content.split('\n').length - 1, size: content.length, sha256: 'a'.repeat(64), edit: { ok: true, eol: 'lf', bom: false } } } })
+    }
+    const slots = window.createGitPanelSlotsMock()
+    const dictionaries = {}
+    const disposers = []
+    const ctx = {
+      get: (key) => ({ connection: mock.connection, sessions: window.__sessionsStub, contextMenus: window.__contextMenusStub })[key],
+      effect: (callback) => { const release = callback(); if (typeof release === 'function') disposers.push(release); return release },
+      on: () => () => {}, inject: (deps, callback) => deps.every((key) => ctx.get(key) !== undefined) ? callback(ctx) : () => {}, slots: slots.slots,
+      locale: { register: (ns, dict) => { dictionaries[ns] = dict }, bind: (ns) => (key, params) => (dictionaries[ns]?.en?.[key] ?? key).replace(/\{(\w+)\}/g, (match, key) => params?.[key] ?? match) },
+    }
+    window.plugin.apply(ctx)
+    window.roots = ['panel', 'second'].map((id) => window.ReactDOM.createRoot(document.getElementById(id)))
+    const component = slots.entries['conversation.view'].component
+    window.roots.forEach((root) => root.render(window.React.createElement(component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub })))
+    window.disposeFixture = () => { window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
+  })
+  await page.waitForSelector('#panel .gp-tabbar [role="tab"]')
+  assert.equal(await page.locator('.gp-panel').count(), 2)
+  const tabs = page.locator('#panel .gp-tabbar [role="tab"]')
+  assert.ok(await tabs.count() >= 3)
+  assert.equal(await tabs.first().evaluate((tab) => getComputedStyle(tab.parentElement).position), 'relative', 'real SegmentedTabs CSS positions the indicator')
+  await tabs.filter({ hasText: 'Files' }).click()
+  await page.locator('#panel .gp-files__entry').filter({ hasText: 'README.md' }).dblclick()
+  await page.waitForSelector('#panel h1')
+  assert.equal(await page.locator('#panel h1').textContent(), 'Release heading')
+  await page.locator('#panel .gp-files__toc-open').click()
+  assert.ok(await page.locator('#panel .gp-files__toc').count() === 1, 'TOC reads real release headings')
+  await page.waitForFunction(() => document.querySelector('#panel pre code span[style]') !== null)
+  await tabs.filter({ hasText: 'Overview' }).click()
+  assert.equal(await tabs.filter({ hasText: 'Overview' }).getAttribute('aria-selected'), 'true')
+  await tabs.filter({ hasText: 'Changes' }).click()
+  await page.locator('#panel .gp-commit-split__caret').click()
+  await page.waitForSelector('[role="menu"]')
+  assert.ok(await page.getByRole('menuitem').count() >= 2, 'real release Menu renders plugin choices')
+  await page.getByRole('menuitem').filter({ hasText: 'Commit and push' }).click()
+  assert.equal(await page.locator('#panel .gp-commit-split__main').textContent(), 'Commit and Push')
+  await page.locator('#panel .gp-changes .gp-file-row').filter({ hasText: 'a.txt' }).click()
+  await page.locator('#panel .gp-diff-no--pick[data-side="R"][data-line="2"]').click()
+  await page.locator('#panel .gp-review__input').fill('Release quote smoke')
+  await page.locator('#panel .gp-review__actions .gp-btn--primary').click()
+  const quote = await page.evaluate(() => window.__quotes[0])
+  assert.match(quote, /^## User Comment 1\nRepository: \/fixture-only\nFile: a.txt\n/)
+  assert.match(quote, /Comment:\nRelease quote smoke$/)
+  await tabs.filter({ hasText: 'Overview' }).click()
+  const repoHead = page.locator('#panel .gp-repolist__head').filter({ visible: true })
+  if (await repoHead.getAttribute('aria-expanded') !== 'true') await repoHead.click()
+  await page.evaluate(() => { window.fixture.holdSnapshot = true })
+  await page.locator('#panel .gp-repolist__item').filter({ hasText: 'site', visible: true }).click()
+  await page.waitForSelector('#panel .gp-body[inert]')
+  assert.equal(await page.locator('#panel .gp-body').getAttribute('aria-busy'), 'true')
+  assert.equal(await page.locator('#panel .gp-body').evaluate((body) => { const button = body.querySelector('button'); button?.focus(); return button !== null && body.inert && document.activeElement !== button }), true, 'React 19 inert prevents body keyboard focus while switching')
+  await page.evaluate(() => { window.fixture.holdSnapshot = false; window.fixture.snapshot = { ...window.fixture.snapshot, root: '/fixture-only/site' }; window.fixture.releaseSnapshot() })
+  await page.waitForFunction(() => !document.querySelector('#panel .gp-body')?.inert)
+  await tabs.filter({ hasText: 'Files' }).click()
+  await page.locator('#panel .gp-files__entry').filter({ hasText: 'a.txt' }).dblclick()
+  await page.locator('#panel .gp-files__edit').click()
+  await page.waitForSelector('#panel .cm-editor')
+  assert.ok(await page.evaluate(() => window.arrivals.some((url) => url.includes('client.editor.js'))), 'editor uses actual loader lazy transport')
+  await page.locator('#panel .gp-files__edit-cancel').click()
+  await page.locator('#panel .gp-files__entry').filter({ hasText: 'diagram.md' }).click()
+  await page.waitForSelector('#panel .gp-mermaid svg')
+  assert.ok(await page.evaluate(() => window.arrivals.some((url) => url.includes('client.mermaid.js'))), 'Mermaid uses the real package-local chunk, not a stub')
+  assert.deepEqual(errors, [], 'browser console and page errors')
+  assert.deepEqual(external, [], 'no external network requests')
+  if (process.env.ALPHA4_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.ALPHA4_UI_SCREENSHOT), fullPage: true })
+  await page.evaluate(async () => { window.disposeFixture(); await window.modules.dispose() })
+  assert.equal(await page.locator('.gp-panel').count(), 0, 'both roots unmount cleanly')
+  assert.deepEqual(errors, [], 'teardown remains error/warning-free')
+  console.log('DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
+} finally {
+  try { await browser?.close() } finally {
+  assert.ok(dirname(temporary) === realpathSync.native(tmpdir()) && basename(temporary).startsWith('git-panel-alpha4-ui-'))
+    rmSync(temporary, { recursive: true, force: true })
+  }
+}

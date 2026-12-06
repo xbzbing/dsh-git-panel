@@ -13,14 +13,13 @@
 <div id="tabbar"></div>
 <div id="panel" style="width:1000px;height:600px;border:1px solid #333"></div>
 <div id="pill"></div>
-<script src="./react.production.min.js"></script>
-<script src="./react-dom.production.min.js"></script>
-<script src="./react-jsx-runtime.js"></script>
+<script src="./react-runtime.js"></script>
 <script>
   // Module table the plugin's `require` resolves against.
   var MOD = {
     'react': window.React,
-    'react-dom': window.ReactDOM,
+    'react-dom': window.ReactDOMModule,
+    'react-dom/client': window.ReactDOMClient,
     'react/jsx-runtime': window.jsxRuntime,
     // Lazy mermaid chunk stub: the production chunk is a package-local
     // /plugins route the file:// harness cannot serve, so require.async
