@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createPublishedHoverGateProof, verifyTouchRefreshAction } from './tooltip-proof-helper.mjs'
 
 export async function verifyPublishedTooltips(page) {
   assert.equal(await page.evaluate(() => matchMedia('(any-hover: hover)').matches), true, 'mouse fixture must expose a real hover-capable input')
@@ -207,6 +208,7 @@ export async function verifyPublishedTouchTooltips(page) {
   await page.mouse.move(1380, 990)
   await page.evaluate(() => document.activeElement?.blur?.())
   await page.waitForFunction(() => document.querySelector('[role="tooltip"], [data-gp-tip-kind="detail"]') === null)
+  const gateProof = await createPublishedHoverGateProof(page)
   const input = await page.context().newCDPSession(page)
   try {
     await input.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -219,9 +221,7 @@ export async function verifyPublishedTouchTooltips(page) {
     }
     const refresh = page.locator('#panel .gp-changes__refresh')
     await refresh.evaluate((button) => { window.touchRefreshAction = button })
-    const snapshots = await page.evaluate(() => window.fixture.snapshotCalls)
-    await tap(refresh)
-    await page.waitForFunction((before) => window.fixture.snapshotCalls === before + 1, snapshots)
+    await verifyTouchRefreshAction(page, tap, refresh)
     assert.equal(await page.getByRole('tooltip').count(), 0, 'touch performs the action without a short hover bubble')
     await tap(page.locator('#pill .gp-pill'))
     assert.equal(await page.getByRole('tooltip').count(), 0, 'touch navigation never opens an information hover card')
@@ -232,14 +232,15 @@ export async function verifyPublishedTouchTooltips(page) {
     assert.equal(await page.evaluate(() => document.querySelector('#panel .gp-changes__refresh') === window.touchRefreshAction && document.activeElement === window.touchRefreshAction), true, 'native touch and keyboard recovery preserve the action DOM and focus')
     await page.evaluate(() => document.activeElement?.blur?.())
     await page.getByRole('tooltip').waitFor({ state: 'detached' })
-    await tap(refresh)
+    await verifyTouchRefreshAction(page, tap, refresh)
     await refresh.hover()
     assert.equal(await page.evaluate(() => matchMedia('(any-hover: hover)').matches), false)
     assert.equal(await page.getByRole('tooltip').count(), 0, 'mouse events without device hover capability never bypass the public gate')
+    await gateProof.verifyNoHover()
   } finally {
-    await input.detach()
+    try { await gateProof.dispose() } finally { await input.detach() }
   }
-  console.log('Published touch tooltips: real action, no short/information hover, keyboard recovery PASS')
+  console.log('Published touch tooltips: causal native action, no short/information hover, keyboard recovery, native capability gate and separate synthetic public-event contract PASS')
 }
 
 /** The screenshot's browsing and editing toolbars against actual release UI. */

@@ -8,6 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { verifyPublishedFileTooltips, verifyPublishedTooltips, verifyPublishedTouchTooltips } from './tooltip-scenario.mjs'
+import { installPublishedProofObservers, PROOF_POLL_MS } from './tooltip-proof-helper.mjs'
+import { verifyTooltipProofSelfTests } from './tooltip-proof-selftest-helper.mjs'
+import { pillNoticePriority, survivingRowScroll } from '../e2e/tooltip-interactions-scenario.mjs'
+import { verifyPublishedPreviewPressure } from './preview-pressure-scenario.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const target = resolve(ROOT, 'test/compat/dsh-alpha4')
@@ -15,6 +19,11 @@ const require = createRequire(join(target, 'package.json'))
 const packages = ['dsh-client-ui-react', 'dsh-client-ui-slots', 'dsh-client-ui-dockkit', 'dsh-client-ui-primitives']
 const bootstrapId = '@deepseek-ai/dsh-client-modules'
 const pluginId = '@xbzbing/dsh-git-panel'
+// Narrow subprocess mode belongs only to the causal fault self-tests. The
+// default invocation still executes every existing release UI assertion.
+const proofOnly = process.argv.includes('--tooltip-proof-only')
+const proofFault = process.argv.find((argument) => argument.startsWith('--tooltip-proof-fault='))?.slice('--tooltip-proof-fault='.length)
+assert.ok(proofFault === undefined || (proofOnly && ['block-refresh', 'omit-public-gate'].includes(proofFault)), 'unknown tooltip proof fault')
 const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'git-panel-alpha4-ui-')))
 let browser
 try {
@@ -26,6 +35,15 @@ try {
     const directory = join(temporary, 'plugins', id)
     mkdirSync(directory, { recursive: true })
     cpSync(join(packageDir, 'lib'), directory, { recursive: true })
+    if (proofFault === 'omit-public-gate' && id === '@deepseek-ai/dsh-client-ui-primitives') {
+      const file = join(directory, 'client.js')
+      const original = readFileSync(file, 'utf8')
+      const gate = /window\.matchMedia\((["'`])\(any-hover: hover\)\1\)\.matches/g
+      const matches = [...original.matchAll(gate)]
+      assert.equal(matches.length, 3, 'fault must remove all three published capability gates')
+      writeFileSync(file, original.replace(gate, 'true'))
+      console.log('PUBLIC_GATE_MUTATION_COUNT=' + matches.length)
+    }
     const url = `${pathToFileURL(join(temporary, 'plugins')).href}/??${id}/client.js&rev=fixture`
     // Application-service edges are omitted in this fixture; it does not certify the full profile graph.
     entries.push({ id, url, rev: 'fixture', external: pkg.dsh?.client?.external ?? [], inject: [], immediately: pkg.dsh?.client?.immediately === true })
@@ -46,58 +64,66 @@ try {
   writeFileSync(join(temporary, 'services.js'), services)
   writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>alpha4 release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div>')
   browser = await chromium.launch({ headless: true })
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
   const errors = []
   const external = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()) })
-  await page.route(/^https?:/, (route) => { external.push(route.request().url()); return route.abort() })
-  await page.goto(pathToFileURL(join(temporary, 'index.html')).href)
-  await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{width:1000px;height:620px}#second{height:280px}' })
-  await page.addStyleTag({ content: 'body{--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#fafafa;--dsw-alias-tooltip-bg:#25272c;--dsw-alias-tooltip-label:#fff;--dsw-specific-menu:#fff;--dsw-alias-hovercard-bg:#fff;--dsw-radius-lg:12px;--dsw-radius-sm:6px;--dsw-elevation-panel:0 8px 24px #0002;--dsw-shadow-lv3:0 8px 24px #0002}' })
-  await page.addScriptTag({ path: join(temporary, 'seed.js') })
-  await page.evaluate(() => {
-    window.__ModuleLoader__ = { mode: 'queue', pendingQueue: [], load(entry) { this.pendingQueue.push(entry) } }
-  })
-  await page.addScriptTag({ path: join(temporary, 'plugins', bootstrapId, 'client.js') })
-  await page.evaluate(async ({ entries, bootstrapId, pluginId }) => {
-    const target = window.__ModuleLoader__
-    const index = target.pendingQueue.findIndex((item) => item.id === bootstrapId)
-    const [registration] = target.pendingQueue.splice(index, 1)
-    const bootstrap = registration.factory(() => { throw new Error('unexpected bootstrap dependency') })
-    window.arrivals = []
-    const loadBundle = (url) => new Promise((resolve, reject) => {
-      window.arrivals.push(url)
-      const script = document.createElement('script')
-      script.src = url.includes('/??') ? url.replace('/??', '/').replace('&rev=', '?rev=') : url
-      script.onload = () => { script.remove(); resolve() }
-      script.onerror = () => { script.remove(); reject(new Error('fixture transport failed: ' + url)) }
-      document.head.append(script)
+  // Every regression gets its own release module system and service state.
+  // In particular, a Playwright clock must never replace the native proof's
+  // timer observer. Keep the exact platform bootstrap shared, not copied.
+  async function preparePage() {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()) })
+    await page.route(/^https?:/, (route) => { external.push(route.request().url()); return route.abort() })
+    await page.goto(pathToFileURL(join(temporary, 'index.html')).href)
+    await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{width:1000px;height:620px}#second{height:280px}' })
+    await page.addStyleTag({ content: 'body{--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#fafafa;--dsw-alias-tooltip-bg:#25272c;--dsw-alias-tooltip-label:#fff;--dsw-specific-menu:#fff;--dsw-alias-hovercard-bg:#fff;--dsw-radius-lg:12px;--dsw-radius-sm:6px;--dsw-elevation-panel:0 8px 24px #0002;--dsw-shadow-lv3:0 8px 24px #0002}' })
+    await page.addScriptTag({ path: join(temporary, 'seed.js') })
+    await page.evaluate(() => {
+      window.__ModuleLoader__ = { mode: 'queue', pendingQueue: [], load(entry) { this.pendingQueue.push(entry) } }
     })
-    const storeManifest = window.alpha4Seed.Store.__$dsh_client_module_manifest
-    if (storeManifest?.id !== '@deepseek-ai/dsh-client-store') throw new Error('missing real staticLinked store manifest')
-    const staticModules = [...Object.entries({ '@deepseek-ai/cordis': window.alpha4Seed.Cordis, zod: window.alpha4Seed.Zod }).map(([id, exports]) => ({ id, factory: () => exports })), storeManifest]
-    window.modules = bootstrap.createClientModuleSystem(target, { id: bootstrapId, exports: bootstrap }, {
-      boot: { rev: 'fixture', release: { version: '0.2.3-alpha.4' }, entries, batches: entries.map((entry) => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })) },
-      staticModules, loadBundle,
-    })
-    await Promise.all(entries.filter((entry) => entry.immediately && entry.id !== bootstrapId).map((entry) => window.modules.prefetch(entry.id)))
-    await window.modules.import('@deepseek-ai/dsh-client-ui-react/client')
-    window.React = await window.modules.import('react')
-    window.ReactDOM = await window.modules.import('react-dom/client')
-    for (const id of entries.map((entry) => entry.id).filter((id) => id !== pluginId)) await window.modules.import(`${id}/client`)
-    window.primitives = await window.modules.import('@deepseek-ai/dsh-client-ui-primitives')
-    window.plugin = await window.modules.import(`${pluginId}/client`)
-    window.releaseStyles = 0
-    for (const record of window.modules.activeRecords()) {
-      for (const descriptor of Object.values(record.meta?.().stylesheets ?? {})) {
-        const style = document.createElement('style')
-        style.textContent = descriptor.text({ asset: (reference) => reference })
-        document.head.append(style)
-        window.releaseStyles++
+    await page.addScriptTag({ path: join(temporary, 'plugins', bootstrapId, 'client.js') })
+    await page.evaluate(async ({ entries, bootstrapId, pluginId }) => {
+      const target = window.__ModuleLoader__
+      const index = target.pendingQueue.findIndex((item) => item.id === bootstrapId)
+      const [registration] = target.pendingQueue.splice(index, 1)
+      const bootstrap = registration.factory(() => { throw new Error('unexpected bootstrap dependency') })
+      window.arrivals = []
+      const loadBundle = (url) => new Promise((resolve, reject) => {
+        window.arrivals.push(url)
+        const script = document.createElement('script')
+        script.src = url.includes('/??') ? url.replace('/??', '/').replace('&rev=', '?rev=') : url
+        script.onload = () => { script.remove(); resolve() }
+        script.onerror = () => { script.remove(); reject(new Error('fixture transport failed: ' + url)) }
+        document.head.append(script)
+      })
+      const storeManifest = window.alpha4Seed.Store.__$dsh_client_module_manifest
+      if (storeManifest?.id !== '@deepseek-ai/dsh-client-store') throw new Error('missing real staticLinked store manifest')
+      const staticModules = [...Object.entries({ '@deepseek-ai/cordis': window.alpha4Seed.Cordis, zod: window.alpha4Seed.Zod }).map(([id, exports]) => ({ id, factory: () => exports })), storeManifest]
+      window.modules = bootstrap.createClientModuleSystem(target, { id: bootstrapId, exports: bootstrap }, {
+        boot: { rev: 'fixture', release: { version: '0.2.3-alpha.4' }, entries, batches: entries.map((entry) => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })) },
+        staticModules, loadBundle,
+      })
+      await Promise.all(entries.filter((entry) => entry.immediately && entry.id !== bootstrapId).map((entry) => window.modules.prefetch(entry.id)))
+      await window.modules.import('@deepseek-ai/dsh-client-ui-react/client')
+      window.React = await window.modules.import('react')
+      window.ReactDOM = await window.modules.import('react-dom/client')
+      for (const id of entries.map((entry) => entry.id).filter((id) => id !== pluginId)) await window.modules.import(`${id}/client`)
+      window.primitives = await window.modules.import('@deepseek-ai/dsh-client-ui-primitives')
+      window.plugin = await window.modules.import(`${pluginId}/client`)
+      window.releaseStyles = 0
+      for (const record of window.modules.activeRecords()) {
+        for (const descriptor of Object.values(record.meta?.().stylesheets ?? {})) {
+          const style = document.createElement('style')
+          style.textContent = descriptor.text({ asset: (reference) => reference })
+          document.head.append(style)
+          window.releaseStyles++
+        }
       }
-    }
-  }, { entries, bootstrapId, pluginId })
+    }, { entries, bootstrapId, pluginId })
+    return page
+  }
+  const page = await preparePage()
   const cold = await page.evaluate(async ({ pluginId }) => {
     let missing = ''
     try { await window.modules.import('fixture-missing-dependency') } catch (error) { missing = error.message }
@@ -111,60 +137,90 @@ try {
   assert.equal(cold.owners.length, 2)
   assert.ok(cold.owners.every((id) => id === '@deepseek-ai/dsh-client-ui-react'))
   assert.match(cold.missing, /not a row in the boot graph/)
-  await page.addScriptTag({ path: join(temporary, 'services.js') })
-  await page.addScriptTag({ path: join(ROOT, 'test/e2e/mock-rpc.mjs') })
-  await page.evaluate(() => {
-    const snap = { root: '/fixture-only', branch: 'main', head: 'abc1234', unborn: false, dirty: true, staged: 0, modified: 1, untracked: 0, ahead: 0, behind: 0, hasUpstream: true, remote: null, changes: [{ path: 'a.txt', status: 'modified', staged: false, isDirectory: false }], stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 1, deletions: 0, lastChangeAt: null, headCommittedAt: null }, truncated: false, refreshIntervalMs: 0, showInputPill: true, checkedAt: 1 }
-    const mock = window.createGitPanelMock(snap)
-    mock.fixture.snapshot.allowFileEdit = true
-    window.fixture = mock.fixture
-    mock.fixture.repos = [{ path: '', root: snap.root, name: 'fixture-only', kind: 'workspace' }, { path: 'site', root: `${snap.root}/site`, name: 'site', kind: 'nested' }]
-    window.longTipRoot = `${snap.root}/${'long-path-segment-'.repeat(30)}/unreachable`
-    mock.fixture.repos.push({ path: 'unreachable', root: window.longTipRoot, name: 'unreachable', kind: 'worktree', role: 'linked', disabled: 'uncertified' })
-    window.previewShowCalls = []
-    window.holdPreviewShow = false
-    const markdown = '# Release heading\n\n## Second heading\n\n```typescript\nconst count = 1\n```\n'
-    const call = mock.connection.rpc.call
-    mock.connection.rpc.call = (channel, endpoint, payload) => {
-      const query = payload?.args?.request?.query
-      if (query?.kind === 'show') {
-        window.previewShowCalls.push(query.ref)
-        const result = Promise.resolve(call(channel, endpoint, payload)).then((response) => {
-          response.value.value.body = `Published tooltip preview\n${'Long readable preview content.\n'.repeat(70)}`
-          return response
-        })
-        if (window.holdPreviewShow) {
-          window.holdPreviewShow = false
-          return new Promise((resolve) => { window.releasePreviewShow = () => result.then(resolve) })
-        }
-        return result
+  async function mountFixture(page, mode = 'main') {
+    await page.addScriptTag({ path: join(temporary, 'services.js') })
+    await page.addScriptTag({ path: join(ROOT, 'test/e2e/mock-rpc.mjs') })
+    if (mode === 'main') await installPublishedProofObservers(page)
+    await page.evaluate(({ pollMs, mode }) => {
+      const snap = { root: '/fixture-only', branch: 'main', head: 'abc1234', unborn: false, dirty: true, staged: 0, modified: 1, untracked: 0, ahead: 0, behind: 0, hasUpstream: true, remote: null, changes: [{ path: 'a.txt', status: 'modified', staged: false, isDirectory: false }], stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 1, deletions: 0, lastChangeAt: null, headCommittedAt: null }, truncated: false, refreshIntervalMs: pollMs, showInputPill: true, checkedAt: 1 }
+      const mock = window.createGitPanelMock(snap)
+      mock.fixture.snapshot.allowFileEdit = true
+      window.fixture = mock.fixture
+      window.__gpFixture = mock.fixture
+      if (mode === 'scroll') {
+        const changes = Array.from({ length: 80 }, (_, index) => ({ path: `file${String(index).padStart(3, '0')}.txt`, status: 'modified', staged: false, isDirectory: false }))
+        mock.fixture.snapshot = { ...snap, modified: changes.length, changes, stats: { ...snap.stats, fileCount: changes.length, modified: changes.length, insertions: changes.length } }
       }
-      if (query?.kind !== 'file-content' || !['README.md', 'a.txt'].includes(query.path)) return call(channel, endpoint, payload)
-      const content = query.path === 'README.md' ? markdown : 'line1\nline2\n'
-      return Promise.resolve({ ok: true, value: { ok: true, value: { kind: 'file-content', path: query.path, variant: 'text', content, lines: content.split('\n').length - 1, size: content.length, sha256: 'a'.repeat(64), edit: { ok: true, eol: 'lf', bom: false } } } })
-    }
-    const slots = window.createGitPanelSlotsMock()
-    const dictionaries = {}
-    const disposers = []
-    const ctx = {
-      get: (key) => ({ connection: mock.connection, sessions: window.__sessionsStub, contextMenus: window.__contextMenusStub })[key],
-      effect: (callback) => { const release = callback(); if (typeof release === 'function') disposers.push(release); return release },
-      on: () => () => {}, inject: (deps, callback) => deps.every((key) => ctx.get(key) !== undefined) ? callback(ctx) : () => {}, slots: slots.slots,
-      locale: { register: (ns, dict) => { dictionaries[ns] = dict }, bind: (ns) => (key, params) => (dictionaries[ns]?.en?.[key] ?? key).replace(/\{(\w+)\}/g, (match, key) => params?.[key] ?? match) },
-    }
-    window.plugin.apply(ctx)
-    window.roots = ['panel', 'second'].map((id) => window.ReactDOM.createRoot(document.getElementById(id)))
-    const component = slots.entries['conversation.view'].component
-    window.roots.forEach((root) => root.render(window.React.createElement(component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub })))
-    window.pillRoot = window.ReactDOM.createRoot(document.getElementById('pill'))
-    window.pillRoot.render(window.React.createElement(slots.entries['conversation.input.left'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
-    window.disposeFixture = () => { window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
-  })
+      if (mode === 'pressure') {
+        const commits = Array.from({ length: 24 }, (_, index) => ({ hash: (index + 1).toString(16).padStart(40, '0'), shortHash: (index + 1).toString(16).padStart(7, '0'), subject: `Published pressure row ${index}`, author: 'Tester', dateIso: '2026-01-01T00:00:00.000Z', parents: [], refs: [] }))
+        mock.fixture.history = { ok: true, value: { ok: true, value: { kind: 'history', total: commits.length, commits } } }
+        window.pressure = { commits, calls: [], pending: new Map(), active: 0, peak: 0, input: [] }
+      }
+      mock.fixture.repos = [{ path: '', root: snap.root, name: 'fixture-only', kind: 'workspace' }, { path: 'site', root: `${snap.root}/site`, name: 'site', kind: 'nested' }]
+      window.longTipRoot = `${snap.root}/${'long-path-segment-'.repeat(30)}/unreachable`
+      mock.fixture.repos.push({ path: 'unreachable', root: window.longTipRoot, name: 'unreachable', kind: 'worktree', role: 'linked', disabled: 'uncertified' })
+      window.previewShowCalls = []
+      window.holdPreviewShow = false
+      const markdown = '# Release heading\n\n## Second heading\n\n```typescript\nconst count = 1\n```\n'
+      const call = mock.connection.rpc.call
+      mock.connection.rpc.call = (channel, endpoint, payload) => {
+        if (endpoint === 'dbGitPanel/snapshot' && mode === 'main') window.observeRefreshRequest(payload?.args?.request)
+        const query = payload?.args?.request?.query
+        if (query?.kind === 'show') {
+          window.previewShowCalls.push(query.ref)
+          const result = Promise.resolve(call(channel, endpoint, payload)).then((response) => {
+            response.value.value.body = mode === 'pressure' ? `Shared published body for ${query.ref}` : `Published tooltip preview\n${'Long readable preview content.\n'.repeat(70)}`
+            return response
+          })
+          if (mode === 'pressure') {
+            const pressure = window.pressure
+            pressure.calls.push(query.ref)
+            pressure.active++
+            pressure.peak = Math.max(pressure.peak, pressure.active)
+            return new Promise((resolve) => {
+              if (pressure.pending.has(query.ref)) throw new Error('duplicate pending published show: ' + query.ref)
+              pressure.pending.set(query.ref, () => {
+                pressure.pending.delete(query.ref)
+                pressure.active--
+                return result.then(resolve)
+              })
+            })
+          }
+          if (window.holdPreviewShow) {
+            window.holdPreviewShow = false
+            return new Promise((resolve) => { window.releasePreviewShow = () => result.then(resolve) })
+          }
+          return result
+        }
+        if (query?.kind !== 'file-content' || !['README.md', 'a.txt'].includes(query.path)) return call(channel, endpoint, payload)
+        const content = query.path === 'README.md' ? markdown : 'line1\nline2\n'
+        return Promise.resolve({ ok: true, value: { ok: true, value: { kind: 'file-content', path: query.path, variant: 'text', content, lines: content.split('\n').length - 1, size: content.length, sha256: 'a'.repeat(64), edit: { ok: true, eol: 'lf', bom: false } } } })
+      }
+      const slots = window.createGitPanelSlotsMock()
+      const dictionaries = {}
+      const disposers = []
+      const ctx = {
+        get: (key) => ({ connection: mock.connection, ...(mode === 'notice' ? {} : { sessions: window.__sessionsStub, contextMenus: window.__contextMenusStub }) })[key],
+        effect: (callback) => { const release = callback(); if (typeof release === 'function') disposers.push(release); return release },
+        on: () => () => {}, inject: (deps, callback) => deps.every((key) => ctx.get(key) !== undefined) ? callback(ctx) : () => {}, slots: slots.slots,
+        locale: { register: (ns, dict) => { dictionaries[ns] = dict }, bind: (ns) => (key, params) => (dictionaries[ns]?.en?.[key] ?? key).replace(/\{(\w+)\}/g, (match, key) => params?.[key] ?? match) },
+      }
+      window.plugin.apply(ctx)
+      window.roots = (mode === 'main' ? ['panel', 'second'] : mode === 'notice' ? [] : ['panel']).map((id) => window.ReactDOM.createRoot(document.getElementById(id)))
+      const component = slots.entries['conversation.view'].component
+      window.roots.forEach((root) => root.render(window.React.createElement(component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub })))
+      window.pillRoot = window.ReactDOM.createRoot(document.getElementById('pill'))
+      window.pillRoot.render(window.React.createElement(slots.entries['conversation.input.left'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
+      window.disposeFixture = () => { window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
+    }, { pollMs: mode === 'main' ? PROOF_POLL_MS : 600000, mode })
+  }
+  await mountFixture(page)
   await page.waitForSelector('#panel .gp-tabbar [role="tab"]')
   assert.equal(await page.locator('.gp-panel').count(), 2)
   const tabs = page.locator('#panel .gp-tabbar [role="tab"]')
   assert.ok(await tabs.count() >= 3)
   assert.equal(await tabs.first().evaluate((tab) => getComputedStyle(tab.parentElement).position), 'relative', 'real SegmentedTabs CSS positions the indicator')
+  if (!proofOnly) {
   await verifyPublishedTooltips(page)
   await tabs.filter({ hasText: 'Files' }).click()
   await page.locator('#panel .gp-files__entry').filter({ hasText: 'README.md' }).dblclick()
@@ -218,16 +274,61 @@ try {
   assert.deepEqual(errors, [], 'browser console and page errors')
   assert.deepEqual(external, [], 'no external network requests')
   if (process.env.ALPHA4_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.ALPHA4_UI_SCREENSHOT), fullPage: true })
+  }
+  if (proofFault === 'block-refresh') await page.evaluate(() => {
+    document.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('#panel .gp-changes__refresh')) event.stopImmediatePropagation()
+    }, true)
+  })
   await verifyPublishedTouchTooltips(page)
+  if (!proofOnly) {
+    const scrollPage = await preparePage()
+    try {
+      await scrollPage.addStyleTag({ content: '#panel{height:764px}body{--dsh-composer-height:0px}' })
+      // A wider list column keeps the drag a pure horizontal reflow: the row
+      // heights and the list box stay put, so only the width reset can explain
+      // the withdrawn bubble.
+      await scrollPage.evaluate(() => localStorage.setItem('gp.changes.left', '550'))
+      await mountFixture(scrollPage, 'scroll')
+      await scrollPage.locator('#panel .gp-tabbar [role="tab"]').filter({ hasText: 'Changes' }).click()
+      await scrollPage.locator('.gp-file-row', { hasText: 'file005.txt' }).waitFor()
+      await scrollPage.waitForFunction(() => window.fixture.queries.includes('stash-list'))
+      await scrollPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await scrollPage.locator('.gp-panel').count(), 1, 'published scroll uses one 80-file panel')
+      await survivingRowScroll(scrollPage, { stageTip: 'Stage this file so the next commit includes its changes', dragColumn: true })
+      console.log('Published surviving-row keyboard scroll 0->1/64 and width-only divider drag: same button/focus, old bubble withdrawn, no writes PASS')
+    } finally {
+      try { await scrollPage.evaluate(async () => { window.disposeFixture?.(); await window.modules?.dispose() }) } finally { await scrollPage.close() }
+    }
+    const noticePage = await preparePage()
+    try {
+      await mountFixture(noticePage, 'notice')
+      assert.equal(await noticePage.locator('.gp-panel').count(), 0, 'published failure notice has no successful panel navigation target')
+      await pillNoticePriority(noticePage, '#pill button.gp-pill', { failureLabel: 'The Git panel is available after the first message' })
+      console.log('Published GitPill failure priority: max 1 surface, expiry/outside/hidden, same button PASS')
+    } finally {
+      try { await noticePage.evaluate(async () => { window.disposeFixture?.(); await window.modules?.dispose() }) } finally { await noticePage.close() }
+    }
+    const pressurePage = await preparePage()
+    try {
+      await mountFixture(pressurePage, 'pressure')
+      await pressurePage.locator('#panel .gp-tabbar [role="tab"]').filter({ hasText: 'Overview' }).click()
+      await verifyPublishedPreviewPressure(pressurePage)
+    } finally {
+      try { await pressurePage.evaluate(async () => { window.disposeFixture?.(); await window.modules?.dispose(); if (window.pressure) await Promise.all([...window.pressure.pending.values()].map((release) => release())) }) } finally { await pressurePage.close() }
+    }
+  }
   assert.deepEqual(errors, [], 'native touch remains error/warning-free')
   assert.deepEqual(external, [], 'native touch makes no external network requests')
   await page.evaluate(async () => { window.disposeFixture(); await window.modules.dispose() })
+  await page.evaluate(() => window.refreshProof.dispose())
   assert.equal(await page.locator('.gp-panel').count(), 0, 'both roots unmount cleanly')
   assert.deepEqual(errors, [], 'teardown remains error/warning-free')
-   console.log('DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, three tooltip classes, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
+  console.log(proofOnly ? 'DSH alpha.4 isolated tooltip causal proof PASS' : 'DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, three tooltip classes, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
 } finally {
   try { await browser?.close() } finally {
   assert.ok(dirname(temporary) === realpathSync.native(tmpdir()) && basename(temporary).startsWith('git-panel-alpha4-ui-'))
     rmSync(temporary, { recursive: true, force: true })
   }
 }
+if (!proofOnly) await verifyTooltipProofSelfTests(fileURLToPath(import.meta.url))
