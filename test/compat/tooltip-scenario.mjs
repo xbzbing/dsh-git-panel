@@ -178,6 +178,17 @@ export async function verifyPublishedTooltips(page) {
   await clearHover()
 
   await tabs.filter({ hasText: 'Changes' }).click()
+  await page.evaluate(() => {
+    window.tipInputTrace = []
+    window.tipRefreshAnchor = document.querySelector('#panel .gp-changes__refresh')
+    window.traceTipInput = (event) => {
+      const target = event.target instanceof Element ? event.target.closest('button, .gp-tip-wrap')?.className : null
+      const related = event.relatedTarget instanceof Element ? event.relatedTarget.tagName : event.relatedTarget === window ? 'Window' : null
+      window.tipInputTrace.push({ type: event.type, pointer: event.pointerType, target, related, hover: matchMedia('(any-hover: hover)').matches, layout: document.querySelector('#panel .gp-panel')?.dataset.layout })
+      if (window.tipInputTrace.length > 32) window.tipInputTrace.shift()
+    }
+    for (const type of ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'resize']) window.addEventListener(type, window.traceTipInput, true)
+  })
   // Switch the isolated browser's real input capability for native touch events;
   // a touch-only context intentionally has no mouse hover capability.
   const input = await page.context().newCDPSession(page)
@@ -200,8 +211,46 @@ export async function verifyPublishedTooltips(page) {
   await page.setViewportSize({ width: 360, height: 800 })
   await page.evaluate(() => { document.getElementById('panel').style.width = '320px'; document.getElementById('second').style.display = 'none' })
   await page.waitForFunction(() => document.querySelector('#panel .gp-panel')?.dataset.layout !== 'wide')
-  await page.locator('#panel .gp-changes__refresh').hover()
-  await page.waitForSelector('[role="tooltip"]')
+  try {
+    await page.locator('#panel .gp-changes__refresh').hover()
+    await page.waitForSelector('[role="tooltip"]')
+  } catch (error) {
+    try {
+      console.error('Narrow published tooltip diagnostics:', JSON.stringify(await page.evaluate(() => {
+        const button = document.querySelector('#panel .gp-changes__refresh')
+        const rect = button?.getBoundingClientRect()
+        const gates = []
+        let fiber = button?.[Object.keys(button).find((key) => key.startsWith('__reactFiber$'))]
+        while (fiber !== undefined && fiber !== null) {
+          const props = fiber.memoizedProps
+          const disabled = typeof props?.disabled === 'boolean' ? props.disabled : undefined
+          const value = typeof props?.value === 'boolean' ? props.value : undefined
+          if (disabled !== undefined || value !== undefined) gates.push({ component: typeof fiber.type === 'string' ? fiber.type : fiber.type?.name ?? 'context', disabled, value })
+          fiber = fiber.return
+        }
+        return {
+          hover: matchMedia('(any-hover: hover)').matches, coarse: matchMedia('(pointer: coarse)').matches,
+          layout: document.querySelector('#panel .gp-panel')?.dataset.layout,
+          sameAnchor: button === window.tipRefreshAnchor, anchor: button?.outerHTML, gates,
+          hit: rect === undefined ? null : document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML,
+          tips: [...document.querySelectorAll('[role="tooltip"]')].map((node) => ({ html: node.outerHTML, visibility: getComputedStyle(node).visibility, display: getComputedStyle(node).display })),
+          events: window.tipInputTrace,
+        }
+      })))
+    } catch (diagnosticError) {
+      console.error('Narrow tooltip diagnostics unavailable:', diagnosticError.message)
+    }
+    throw error
+  } finally {
+    try {
+      await page.evaluate(() => {
+        for (const type of ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'resize']) window.removeEventListener(type, window.traceTipInput, true)
+        delete window.traceTipInput
+      })
+    } catch (diagnosticError) {
+      console.error('Narrow tooltip diagnostic cleanup unavailable:', diagnosticError.message)
+    }
+  }
   const narrow = await page.getByRole('tooltip').boundingBox()
   assert.ok(narrow.x >= 12 && narrow.x + narrow.width <= 348, 'public short tooltip keeps viewport margins on a narrow panel')
   await page.mouse.move(350, 780)
