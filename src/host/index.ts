@@ -77,8 +77,8 @@ async function spawnDetached(subprocess: SubprocessLike, argv: readonly string[]
       cwd: process.cwd(),
       stdio: {
         stdin: 'ignore',
-        stdout: { collect: { maxBytes: 4096 } },
-        stderr: { collect: { maxBytes: 4096 } },
+        stdout: { maxBytes: 4096 },
+        stderr: { maxBytes: 4096 },
       },
       graceMs: 200,
     })

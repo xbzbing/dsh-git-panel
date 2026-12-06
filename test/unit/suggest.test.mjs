@@ -46,8 +46,8 @@ const subprocess = {
     return {
       done,
       collected: {
-        stdout: { readFrom: () => collect(out, spec.stdio.stdout.collect.maxBytes) },
-        stderr: { readFrom: () => collect(err, spec.stdio.stderr.collect.maxBytes) },
+        stdout: { readFrom: () => collect(out, spec.stdio.stdout.maxBytes) },
+        stderr: { readFrom: () => collect(err, spec.stdio.stderr.maxBytes) },
       },
     }
   },
