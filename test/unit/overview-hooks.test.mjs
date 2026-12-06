@@ -571,7 +571,7 @@ test('useCommitDetail caches show per hash and re-selection hits the cache', asy
 
 function controlledShow() {
   const requests = []
-  const remote = { query: (request) => new Promise((resolve, reject) => requests.push({ ...request, resolve, reject })) }
+  const remote = { query: (request, signal) => new Promise((resolve, reject) => requests.push({ ...request, signal, resolve, reject })) }
   const reply = (request, body = 'current') => request.resolve({ ok: true, value: {
     kind: 'show', ref: request.query.ref, commit: { hash: request.query.ref },
     body, stats: [], insertions: 0, deletions: 0,
@@ -817,4 +817,80 @@ test('useCommitDetail keeps the host truncation flag through select and cache', 
   h.value.select({ hash: 'a1' }); await h.settle()
   assert.equal(h.value.detail.truncated, true, 'the cached record keeps the flag too')
   h.unmount()
+})
+
+test('useCommitDetail bounds preview bursts and cancels queued card consumers', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  const controllers = Array.from({ length: 80 }, () => new AbortController())
+  const reads = controllers.map((controller, index) => h.value.readPreview('p' + index, controller.signal))
+  assert.equal(requests.length, 2, 'only two preview-origin show requests start')
+  for (const controller of controllers.slice(2)) controller.abort()
+  reply(requests[0], 'a'); reply(requests[1], 'b')
+  assert.deepEqual((await Promise.all(reads)).slice(0, 2), ['a', 'b'])
+  assert.equal(requests.length, 2, 'closed queued cards never reach the remote')
+})
+
+test('useCommitDetail reserves selection capacity and prioritizes its queued intent', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  h.value.readPreview('p0'); h.value.readPreview('p1'); h.value.readPreview('queued')
+  h.value.select({ hash: 's0' })
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].query.ref, 's0')
+  h.value.select({ hash: 's1' })
+  reply(requests[0], 'p0'); await h.settle()
+  assert.equal(requests[3].query.ref, 's1', 'selection precedes queued previews')
+  reply(requests[3], 'selected'); await h.settle()
+  assert.equal(h.value.detail.body, 'selected')
+})
+
+test('useCommitDetail aborting preview does not cancel a shared selected show', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  const controller = new AbortController()
+  const preview = h.value.readPreview('same', controller.signal)
+  h.value.select({ hash: 'same' })
+  controller.abort()
+  assert.equal(await preview, null)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].signal.aborted, false, 'a remaining selected consumer owns the active read')
+  reply(requests[0], 'selected'); await h.settle()
+  assert.equal(h.value.detail.body, 'selected')
+})
+
+test('useCommitDetail A-B-A selection cannot publish a cancelled same-hash error', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  t.after(() => h.unmount())
+  h.value.select({ hash: 'a' }); h.value.select({ hash: 'b' }); h.value.select({ hash: 'a' })
+  await h.settle()
+  assert.equal(h.value.detailError, false, 'cancelled first A does not become the latest A error')
+  assert.equal(h.value.detail, null)
+  assert.equal(requests.length, 2, 'latest A still joins its immutable active show')
+  reply(requests[1], 'b'); await h.settle()
+  assert.equal(h.value.detail, null)
+  reply(requests[0], 'current a'); await h.settle()
+  assert.equal(h.value.detail.body, 'current a')
+  assert.equal(h.value.detailError, false)
+  h.value.clearSelection(); h.value.select({ hash: 'a' }); await h.settle()
+  assert.equal(h.value.detail.body, 'current a', 'cache hits retain the latest intent identity')
+})
+
+test('useCommitDetail closed preview gates discard queued demand before any drain', async (t) => {
+  const { remote, requests, reply } = controlledShow()
+  const props = { visible: true }
+  const h = mount(() => useCommitDetail(remote, 's', 'unified', props.visible))
+  t.after(() => h.unmount())
+  const reads = ['p0', 'p1', 'never-start'].map((hash) => h.value.readPreview(hash))
+  h.value.select({ hash: 'selected' })
+  props.visible = false; h.rerender()
+  assert.deepEqual(await Promise.all(reads), [null, null, null])
+  reply(requests[0], 'old preview'); reply(requests[1], 'old preview'); reply(requests[2], 'selected')
+  await h.settle()
+  assert.equal(requests.length, 3, 'a completed active read cannot drain hidden preview work')
+  assert.equal(h.value.detail.body, 'selected', 'hiding preview consumers never cancels selection')
 })

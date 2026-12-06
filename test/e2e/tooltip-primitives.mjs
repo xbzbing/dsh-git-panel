@@ -162,6 +162,48 @@ try {
   assert.deepEqual(await page.evaluate(() => window.previewPublications), ['fresh'])
   assert.equal(await page.evaluate(() => window.strictJoined), 'fresh', 'old effect body was not inserted into the current cache')
   await page.evaluate(() => window.strictRoot.unmount())
+
+  // A child's passive effect runs after the owner's layout lifetime has been
+  // restored, including StrictMode replay. A same-component effect misses this.
+  await page.evaluate(() => {
+    const R = window.React
+    window.childReads = []; window.childBodies = []
+    const remote = { query: (request, signal) => new Promise((resolve) => window.childReads.push({ ...request, signal, resolve })) }
+    function Child({ read }) {
+      const [body, setBody] = R.useState('pending')
+      R.useEffect(() => {
+        const request = new AbortController()
+        let current = true
+        void read('child-same', request.signal).then((body) => {
+          if (current) { window.childBodies.push(body); setBody(body ?? 'failed') }
+        })
+        return () => { current = false; request.abort() }
+      }, [read])
+      return R.createElement('div', { id: 'strict-child-body' }, body)
+    }
+    function Parent() {
+      const detail = window.useCommitDetail(remote, 'strict-child', 'unified')
+      window.retainedChildRead = detail.readPreview
+      return R.createElement(Child, { read: detail.readPreview })
+    }
+    window.strictChildRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
+    window.strictChildRoot.render(R.createElement(R.StrictMode, null, R.createElement(Parent)))
+    window.replyChild = (index, body) => window.childReads[index].resolve({ ok: true, value: {
+      kind: 'show', ref: 'child-same', commit: { hash: 'child-same' }, body, stats: [], insertions: 0, deletions: 0,
+    } })
+  })
+  await page.waitForFunction(() => window.childReads.length === 2)
+  assert.equal(await page.evaluate(() => window.childReads[0].signal.aborted), true, 'StrictMode disposes the old owner read')
+  await page.evaluate(() => window.replyChild(0, 'stale child'))
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+  assert.equal(await page.locator('#strict-child-body').textContent(), 'pending')
+  assert.deepEqual(await page.evaluate(() => window.childBodies), [])
+  await page.evaluate(() => window.replyChild(1, 'fresh child'))
+  await page.waitForFunction(() => document.getElementById('strict-child-body')?.textContent === 'fresh child')
+  assert.deepEqual(await page.evaluate(() => window.childBodies), ['fresh child'])
+  await page.evaluate(() => window.strictChildRoot.unmount())
+  assert.equal(await page.evaluate(() => window.retainedChildRead('after-unmount')), null)
+  assert.equal(await page.evaluate(() => window.childReads.length), 2, 'retained child callbacks cannot restart an unmounted owner')
   assert.deepEqual(errors, [], 'no real React warnings or browser errors')
   await page.close()
 

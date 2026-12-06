@@ -15,7 +15,7 @@ export interface CommitPreviewProps {
   disabled: boolean
   scope: string
   widthAnchorRef: RefObject<HTMLElement | null>
-  readPreview: (hash: string) => Promise<string | null>
+  readPreview: (hash: string, signal?: AbortSignal) => Promise<string | null>
   t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
@@ -24,11 +24,12 @@ function CommitPreviewContent({ commit, readPreview, t }: Pick<CommitPreviewProp
   const hash = commit.hash
   useEffect(() => {
     let current = true
+    const request = new AbortController()
     setMessage({ body: null, failed: false })
-    void readPreview(hash).then((body) => {
+    void readPreview(hash, request.signal).then((body) => {
       if (current) setMessage({ body, failed: body === null })
     })
-    return () => { current = false }
+    return () => { current = false; request.abort() }
   }, [hash, readPreview])
   return h('div', {
     className: 'gp-hovercard gp-hovercard--content',
