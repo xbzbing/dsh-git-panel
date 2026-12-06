@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { verifyPublishedFileTooltips, verifyPublishedTooltips } from './tooltip-scenario.mjs'
+import { verifyPublishedFileTooltips, verifyPublishedTooltips, verifyPublishedTouchTooltips } from './tooltip-scenario.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const target = resolve(ROOT, 'test/compat/dsh-alpha4')
@@ -218,6 +218,9 @@ try {
   assert.deepEqual(errors, [], 'browser console and page errors')
   assert.deepEqual(external, [], 'no external network requests')
   if (process.env.ALPHA4_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.ALPHA4_UI_SCREENSHOT), fullPage: true })
+  await verifyPublishedTouchTooltips(page)
+  assert.deepEqual(errors, [], 'native touch remains error/warning-free')
+  assert.deepEqual(external, [], 'native touch makes no external network requests')
   await page.evaluate(async () => { window.disposeFixture(); await window.modules.dispose() })
   assert.equal(await page.locator('.gp-panel').count(), 0, 'both roots unmount cleanly')
   assert.deepEqual(errors, [], 'teardown remains error/warning-free')

@@ -178,79 +178,14 @@ export async function verifyPublishedTooltips(page) {
   await clearHover()
 
   await tabs.filter({ hasText: 'Changes' }).click()
-  await page.evaluate(() => {
-    window.tipInputTrace = []
-    window.tipRefreshAnchor = document.querySelector('#panel .gp-changes__refresh')
-    window.traceTipInput = (event) => {
-      const target = event.target instanceof Element ? event.target.closest('button, .gp-tip-wrap')?.className : null
-      const related = event.relatedTarget instanceof Element ? event.relatedTarget.tagName : event.relatedTarget === window ? 'Window' : null
-      window.tipInputTrace.push({ type: event.type, pointer: event.pointerType, target, related, hover: matchMedia('(any-hover: hover)').matches, layout: document.querySelector('#panel .gp-panel')?.dataset.layout })
-      if (window.tipInputTrace.length > 32) window.tipInputTrace.shift()
-    }
-    for (const type of ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'resize']) window.addEventListener(type, window.traceTipInput, true)
-  })
-  // Switch the isolated browser's real input capability for native touch events;
-  // a touch-only context intentionally has no mouse hover capability.
-  const input = await page.context().newCDPSession(page)
-  await input.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
-  const tap = async (box) => {
-    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }] })
-    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  }
-  const refreshBox = await page.locator('#panel .gp-changes__refresh').boundingBox()
-  await tap(refreshBox)
-  assert.equal(await page.getByRole('tooltip').count(), 0, 'touch performs the action without a short hover bubble')
-  const pillBox = await pill.boundingBox()
-  await tap(pillBox)
-  assert.equal(await info.count(), 0, 'touch navigation never opens an information hover card')
-  await input.send('Emulation.setTouchEmulationEnabled', { enabled: false })
-  await input.detach()
-  await page.mouse.click(1380, 990)
   await clearHover()
 
   await page.setViewportSize({ width: 360, height: 800 })
   await page.evaluate(() => { document.getElementById('panel').style.width = '320px'; document.getElementById('second').style.display = 'none' })
   await page.waitForFunction(() => document.querySelector('#panel .gp-panel')?.dataset.layout !== 'wide')
-  try {
-    await page.locator('#panel .gp-changes__refresh').hover()
-    await page.waitForSelector('[role="tooltip"]')
-  } catch (error) {
-    try {
-      console.error('Narrow published tooltip diagnostics:', JSON.stringify(await page.evaluate(() => {
-        const button = document.querySelector('#panel .gp-changes__refresh')
-        const rect = button?.getBoundingClientRect()
-        const gates = []
-        let fiber = button?.[Object.keys(button).find((key) => key.startsWith('__reactFiber$'))]
-        while (fiber !== undefined && fiber !== null) {
-          const props = fiber.memoizedProps
-          const disabled = typeof props?.disabled === 'boolean' ? props.disabled : undefined
-          const value = typeof props?.value === 'boolean' ? props.value : undefined
-          if (disabled !== undefined || value !== undefined) gates.push({ component: typeof fiber.type === 'string' ? fiber.type : fiber.type?.name ?? 'context', disabled, value })
-          fiber = fiber.return
-        }
-        return {
-          hover: matchMedia('(any-hover: hover)').matches, coarse: matchMedia('(pointer: coarse)').matches,
-          layout: document.querySelector('#panel .gp-panel')?.dataset.layout,
-          sameAnchor: button === window.tipRefreshAnchor, anchor: button?.outerHTML, gates,
-          hit: rect === undefined ? null : document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML,
-          tips: [...document.querySelectorAll('[role="tooltip"]')].map((node) => ({ html: node.outerHTML, visibility: getComputedStyle(node).visibility, display: getComputedStyle(node).display })),
-          events: window.tipInputTrace,
-        }
-      })))
-    } catch (diagnosticError) {
-      console.error('Narrow tooltip diagnostics unavailable:', diagnosticError.message)
-    }
-    throw error
-  } finally {
-    try {
-      await page.evaluate(() => {
-        for (const type of ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'resize']) window.removeEventListener(type, window.traceTipInput, true)
-        delete window.traceTipInput
-      })
-    } catch (diagnosticError) {
-      console.error('Narrow tooltip diagnostic cleanup unavailable:', diagnosticError.message)
-    }
-  }
+  assert.equal(await page.evaluate(() => matchMedia('(any-hover: hover)').matches), true, 'narrow mouse fixture retains its real hover capability')
+  await page.locator('#panel .gp-changes__refresh').hover()
+  await page.waitForSelector('[role="tooltip"]')
   const narrow = await page.getByRole('tooltip').boundingBox()
   assert.ok(narrow.x >= 12 && narrow.x + narrow.width <= 348, 'public short tooltip keeps viewport margins on a narrow panel')
   await page.mouse.move(350, 780)
@@ -262,7 +197,49 @@ export async function verifyPublishedTooltips(page) {
   await page.evaluate(() => { document.getElementById('panel').style.width = '1000px'; document.getElementById('second').style.display = '' })
   await page.waitForFunction(() => document.querySelector('#panel .gp-panel')?.dataset.layout === 'wide')
   await clearHover()
-  console.log('Published Tooltip/HoverCard/Group: three classes, keyboard/touch/disabled, long path and message, portal reading, one-flight and menu/compact gates PASS')
+  console.log('Published Tooltip/HoverCard/Group: three classes, keyboard/disabled, long path and message, portal reading, one-flight and menu/compact gates PASS')
+}
+
+/** Terminal input phase: disabling native touch emulation on Linux headless
+ * Chromium can leave any-hover:none, so no mouse scenario may follow this. */
+export async function verifyPublishedTouchTooltips(page) {
+  await page.locator('#panel .gp-tabbar [role="tab"]').filter({ hasText: 'Changes' }).click()
+  await page.mouse.move(1380, 990)
+  await page.evaluate(() => document.activeElement?.blur?.())
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"], [data-gp-tip-kind="detail"]') === null)
+  const input = await page.context().newCDPSession(page)
+  try {
+    await input.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    assert.equal(await page.evaluate(() => matchMedia('(any-hover: hover)').matches), false, 'native touch phase must not advertise mouse hover')
+    const tap = async (button) => {
+      const box = await button.boundingBox()
+      assert.ok(box !== null, 'touch target is visible')
+      await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }] })
+      await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    const refresh = page.locator('#panel .gp-changes__refresh')
+    await refresh.evaluate((button) => { window.touchRefreshAction = button })
+    const snapshots = await page.evaluate(() => window.fixture.snapshotCalls)
+    await tap(refresh)
+    await page.waitForFunction((before) => window.fixture.snapshotCalls === before + 1, snapshots)
+    assert.equal(await page.getByRole('tooltip').count(), 0, 'touch performs the action without a short hover bubble')
+    await tap(page.locator('#pill .gp-pill'))
+    assert.equal(await page.getByRole('tooltip').count(), 0, 'touch navigation never opens an information hover card')
+    await page.keyboard.press('Tab')
+    await refresh.focus()
+    await page.getByRole('tooltip').waitFor()
+    assert.equal(await page.getByRole('tooltip').textContent(), await refresh.getAttribute('aria-label'), 'keyboard restores short hints after native touch without mouse hover capability')
+    assert.equal(await page.evaluate(() => document.querySelector('#panel .gp-changes__refresh') === window.touchRefreshAction && document.activeElement === window.touchRefreshAction), true, 'native touch and keyboard recovery preserve the action DOM and focus')
+    await page.evaluate(() => document.activeElement?.blur?.())
+    await page.getByRole('tooltip').waitFor({ state: 'detached' })
+    await tap(refresh)
+    await refresh.hover()
+    assert.equal(await page.evaluate(() => matchMedia('(any-hover: hover)').matches), false)
+    assert.equal(await page.getByRole('tooltip').count(), 0, 'mouse events without device hover capability never bypass the public gate')
+  } finally {
+    await input.detach()
+  }
+  console.log('Published touch tooltips: real action, no short/information hover, keyboard recovery PASS')
 }
 
 /** The screenshot's browsing and editing toolbars against actual release UI. */
