@@ -24,3 +24,8 @@ export function repoTipContent(lines: readonly RepoTipLine[]): JSX.Element {
   })
   return h('span', { className: 'gp-tip__lines' }, nodes)
 }
+
+/** The same facts as one plain-text bubble, for the platform's text tooltip. */
+export function repoTipText(lines: readonly RepoTipLine[]): string {
+  return lines.map((line) => line.text).join('\n')
+}

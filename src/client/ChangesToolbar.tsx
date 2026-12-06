@@ -1,10 +1,10 @@
 /** Compact, single-row repository actions for the changes list. */
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { GitKey } from './locales.js'
 import type { ChangesViewMode, GitSnapshot } from './types.js'
 import { LinkIcon, ListIcon, RefreshIcon, StageAllIcon, StagePickedIcon, StashIcon, SyncIcon, TrashAllIcon, TrashIcon, TreeIcon, UnstageAllIcon, UploadIcon } from './icons.js'
-import { TipWrapper, useHoverTip } from './tip.js'
+import { ShortTip } from './platform-tip.js'
 import { pushIntent } from './push-policy.js'
 
 interface ChangesToolbarProps {
@@ -38,8 +38,6 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
   const { snapshot, busy, t } = props
   const [refreshing, setRefreshing] = useState(false)
   const refreshFlight = useRef(false)
-  const { tipProps, tipNode, hideTip } = useHoverTip({ placement: 'below' })
-  useEffect(() => { hideTip() }, [snapshot, hideTip])
   const refresh = async (): Promise<void> => {
     if (refreshFlight.current) return
     refreshFlight.current = true
@@ -77,14 +75,14 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
   }
   // Tip handlers live on a non-disabled wrapper: a `disabled` button swallows
   // mouse events, so hover would never reach the button itself (issue #61).
-  const button = (key: string, label: GitKey, icon: JSX.Element, unavailable: boolean, onClick: () => void, extraClass = '', tipText?: string): JSX.Element => h(TipWrapper, {
-    key, tipProps: tipProps(tipText ?? t(label)),
-  }, h('button', {
+  const button = (key: string, label: GitKey, icon: JSX.Element, unavailable: boolean, onClick: () => void, extraClass = '', tipText?: string): JSX.Element => h(ShortTip, {
+    key, label: tipText ?? t(label),
+    children: h('button', {
     type: 'button', className: `gp-icon-btn gp-changes__${key}${extraClass}`,
     'aria-label': t(label), disabled: disabled || unavailable,
     ...(key === 'refresh' ? { 'aria-busy': refreshing } : {}),
-    onClick: () => { hideTip(); onClick() },
-  }, h('span', { 'aria-hidden': true }, icon)))
+    onClick,
+  }, h('span', { 'aria-hidden': true }, icon)) })
   // The list's presentation switch sits at the tail as one icon showing the view
   // in use (a list for flat, indented lines for tree); a click flips to the
   // other. It never disables with `busy`: it only changes how rows are laid out,
@@ -95,13 +93,13 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
   // The name states both the state and the action: the glyph alone cannot say
   // whether it is the current view or the one a click brings.
   const viewLabel = t('changes.viewSwitch', { current: viewName(props.viewMode), next: viewName(nextView) })
-  const viewToggle = h(TipWrapper, { key: 'view', tipProps: tipProps(viewLabel), className: 'gp-changes__viewslot' }, h('button', {
+  const viewToggle = h(ShortTip, { key: 'view', label: viewLabel, className: 'gp-changes__viewslot', children: h('button', {
     type: 'button',
     className: 'gp-icon-btn gp-changes__viewbtn',
     'aria-label': viewLabel,
     'data-view': props.viewMode,
-    onClick: () => { hideTip(); props.onPickView(nextView) },
-  }, h('span', { 'aria-hidden': true }, props.viewMode === 'tree' ? h(TreeIcon, { size: 16 }) : h(ListIcon, { size: 16 }))))
+    onClick: () => props.onPickView(nextView),
+  }, h('span', { 'aria-hidden': true }, props.viewMode === 'tree' ? h(TreeIcon, { size: 16 }) : h(ListIcon, { size: 16 }))) })
   return h('div', { className: 'gp-toolbar gp-changes__toolbar', role: 'group', 'aria-label': t('changes.actions') }, [
     // Stages only the checked working-tree rows — the batch form of each row's
     // own "+" (issue #82). Unavailable until a stageable row is picked, and
@@ -117,6 +115,5 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
     button('push', remoteLabel, h(intent === 'sync' ? SyncIcon : intent === 'set-upstream' ? LinkIcon : UploadIcon, { size: 16 }), intent === null, remoteAction, '', remoteTip),
     button('refresh', 'changes.refresh', h(RefreshIcon, { size: 16 }), false, () => void refresh(), refreshing ? ' gp-changes__refresh--busy' : ''),
     viewToggle,
-    tipNode,
   ])
 }

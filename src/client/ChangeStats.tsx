@@ -4,7 +4,7 @@ import type { JSX } from 'react'
 import type { WorktreeStats } from './types.js'
 import type { GitKey } from './locales.js'
 import { absoluteTime, timeAgo } from './time.js'
-import { useHoverTip } from './tip.js'
+import { PlatformTip } from './platform-tip.js'
 
 interface StatsProps {
   /** Stats ride the snapshot (single git source); no separate query. */
@@ -22,10 +22,6 @@ interface StatsProps {
 
 export function ChangeStats({ stats, compact = false, showTimes = true, t }: StatsProps): JSX.Element {
   const now = Date.now()
-  // Snappy shared tip for the partial-stats marker (a native `title` waits
-  // half a second and feels unresponsive on a frequently rescanned bar).
-  const { tipProps, tipNode } = useHoverTip({ placement: 'below', maxWidth: 280 })
-
   const items: JSX.Element[] = [
     h('span', { key: 'files', className: 'gp-stats__item gp-stats__chip' }, t('stats.files', { n: stats.fileCount })),
     h('span', { key: 'lines', className: 'gp-stats__item gp-stats__chip' }, [
@@ -41,12 +37,11 @@ export function ChangeStats({ stats, compact = false, showTimes = true, t }: Sta
   if (stats.untracked > 0) items.push(h('span', { key: 'un', className: 'gp-stats__item gp-stats__chip gp-stats__item--untracked' }, t('stats.untracked', { n: stats.untracked })))
   // On a very large change set the host skips the per-file line/mtime fan-outs
   // (issue #16); flag that the "+/-" count omits untracked lines so it isn't
-  // read as exact. The hint rides the shared fast tip, not a native title.
-  if (stats.partial) items.push(h('span', {
-    key: 'partial', className: 'gp-stats__item gp-stats__chip gp-stats__chip--quiet gp-stats__partial',
+  // read as exact. The hint rides the platform tooltip, not a native title.
+  if (stats.partial) items.push(h(PlatformTip, { key: 'partial', label: t('stats.partialHint'), maxWidth: 280, children: h('span', {
+    className: 'gp-stats__item gp-stats__chip gp-stats__chip--quiet gp-stats__partial',
     'aria-label': t('stats.partial'),
-    ...tipProps(t('stats.partialHint')),
-  }, t('stats.partial')))
+  }, t('stats.partial')) }))
 
   // The two timestamps live in one wrap-together group so they always share a
   // line instead of the last-commit time dropping to its own row. They stay
@@ -69,13 +64,11 @@ export function ChangeStats({ stats, compact = false, showTimes = true, t }: Sta
   if (!compact) {
     return h('div', { className: 'gp-stats' }, [
       ...(timesBlock === null ? items : [...items, timesBlock]),
-      tipNode,
     ])
   }
   const timed = showTimes && timesBlock !== null
   return h('div', { className: `gp-stats gp-stats--compact${timed ? ' gp-stats--timed' : ''}` }, [
     h('div', { key: 'main', className: 'gp-stats__main' }, items),
     timed ? timesBlock : null,
-    tipNode,
   ])
 }

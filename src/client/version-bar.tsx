@@ -8,7 +8,7 @@ import type { GitVersionInfo } from './types.js'
 import type { GitKey } from './locales.js'
 import type { GitPanelRemote } from './rpc.js'
 import { RefreshIcon, StarIcon } from './icons.js'
-import { useHoverTip } from './tip.js'
+import { PlatformTip } from './platform-tip.js'
 
 export interface VersionBarProps {
   readonly remote: GitPanelRemote
@@ -23,9 +23,6 @@ type VerState =
  * check. Wide layouts only — see the mount site for why narrow modes drop it. */
 export function VersionBar({ remote, t }: VersionBarProps): JSX.Element {
   const [state, setState] = useState<VerState>({ kind: 'idle' })
-  // Snappy tooltip for the star link, dropped below it (it sits at the panel top).
-  const { tipProps, tipNode } = useHoverTip({ placement: 'below', maxWidth: 300 })
-
   // Fetch the local version once (no network); the remote check is manual.
   useEffect(() => {
     let alive = true
@@ -65,11 +62,9 @@ export function VersionBar({ remote, t }: VersionBarProps): JSX.Element {
       disabled: state.kind === 'checking',
       onClick: () => void check(),
     }, [h('span', { key: 'i', className: 'gp-tab__icon' }, h(RefreshIcon, { size: 12 })), t('version.check')]),
-    info?.repositoryUrl !== undefined ? h('a', {
-      key: 'gh', className: 'gp-icon-btn gp-verbar__gh gp-verbar__gh--starred', href: info.repositoryUrl,
-      target: '_blank', rel: 'noreferrer', 'aria-label': t('version.openRepo'), ...tipProps(t('version.openRepo')),
-    }, h(StarIcon, { size: 15 })) : null,
-    tipNode,
+    info?.repositoryUrl !== undefined ? h(PlatformTip, { key: 'gh', label: t('version.openRepo'), maxWidth: 300, children: h('a', {
+      className: 'gp-icon-btn gp-verbar__gh gp-verbar__gh--starred', href: info.repositoryUrl,
+      target: '_blank', rel: 'noreferrer', 'aria-label': t('version.openRepo'),
+    }, h(StarIcon, { size: 15 })) }) : null,
   ])
 }
-

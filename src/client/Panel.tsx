@@ -42,6 +42,8 @@ import { useSessionCheckouts } from './use-session-checkouts.js'
 import { PanelMenuContext } from './menu-context.js'
 import { PanelRootContext } from './panel-root.js'
 import { usePanelMenu } from './use-panel-menu.js'
+import { useMenuActive } from './use-menu-active.js'
+import { TipSuppressedContext } from './tip-context.js'
 import { contextMenusOf } from './menu-register.js'
 import { insertSessionQuote, quoteAvailable, sessionDraft } from './quote.js'
 import { menuSampleOf } from './menu-sample.js'
@@ -1033,11 +1035,13 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
 
   // One panel per tab, so every tab's aria-controls resolves.
   const paneKeys: SubTab[] = tabKeys
+  const menuActive = useMenuActive(panelMenu?.active)
+  const tipsSuppressed = menuActive || !queryVisible || repoSwitching
   const panes = paneKeys.map((key) => h('div', {
     key, id: `${tabsId}-${key}-panel`, role: 'tabpanel',
     'aria-labelledby': `${tabsId}-${key}`,
     style: paneOwner(key) ? { display: 'contents' } : { display: 'none' },
-  }, paneContent(key)))
+  }, h(TipSuppressedContext.Provider, { value: tipsSuppressed || !paneOwner(key) }, paneContent(key))))
 
   // A lost connection keeps the last sample on screen: say so above it rather
   // than letting the numbers read as current.
@@ -1101,7 +1105,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // it the view grows with content and the whole conversation scrolls. The
   // sidebar has no composer under it, so it opts out.
   const overlay = host === 'conversation' ? { 'data-conversation-composer-overlay': '' } : {}
-  return h('div', { className: 'gp-panel', ref: setRootEl, ...overlay, 'data-gp-host': host, 'data-font-delta': fontDelta, 'data-layout': mode, ...(repoSwitching ? { 'data-repo-switching': 'true' } : {}) }, [
+  return h(TipSuppressedContext.Provider, { value: tipsSuppressed },
+    h('div', { className: 'gp-panel', ref: setRootEl, ...overlay, 'data-gp-host': host, 'data-font-delta': fontDelta, 'data-layout': mode, ...(repoSwitching ? { 'data-repo-switching': 'true' } : {}) }, [
     // data-tab-count reports how many cells the bar carries (three, or the
     // browser alone); no rule reads it — tests and diagnostics do.
     // browser alone for a cwd without a checkout).
@@ -1181,5 +1186,5 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       ...inertAttr(repoSwitching), ...(repoSwitching ? { 'aria-busy': 'true' } : {}) },
       h(PanelRootContext.Provider, { value: rootEl },
         h(PanelMenuContext.Provider, { value: panelMenu }, body))),
-  ])
+  ]))
 }

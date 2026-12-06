@@ -16,7 +16,7 @@ import { statusChar, statusClass } from './status.js'
 import { changeKey, groupPickState, type GroupPickState } from './selection-keys.js'
 import { dirDiscardPaths, dirKey, dirStageAction, ROW_H, type ChangeGroupKey, type ChangeListRow } from './changes-tree.js'
 import { renderAiHint, renderModalFooter, renderModalShell } from './ops-modals.js'
-import { TipWrapper } from './tip.js'
+import { PlatformTip, ShortTip } from './platform-tip.js'
 
 export interface StashPushCbs {
   onClose: () => void
@@ -81,7 +81,8 @@ export function renderStashRow(s: StashEntry, cb: StashRowCbs): JSX.Element {
     h('div', { key: 'act', className: 'gp-stash-row__actions' }, [
       h('button', { key: 'apply', type: 'button', className: 'gp-btn gp-btn--sm', disabled: cb.busy, onClick: cb.onApply }, cb.t('stash.apply')),
       h('button', { key: 'pop', type: 'button', className: 'gp-btn gp-btn--sm', disabled: cb.busy, onClick: cb.onPop }, cb.t('stash.pop')),
-      h('button', { key: 'drop', type: 'button', className: 'gp-icon-btn', disabled: cb.busy, title: cb.t('stash.drop'), onClick: cb.onDrop }, h(TrashIcon, { size: 14 })),
+      h(ShortTip, { key: 'drop', label: cb.t('stash.drop'), side: 'top', children:
+        h('button', { type: 'button', className: 'gp-icon-btn', disabled: cb.busy, 'aria-label': cb.t('stash.drop'), onClick: cb.onDrop }, h(TrashIcon, { size: 14 })) }),
     ]),
   ])
 }
@@ -101,8 +102,6 @@ export interface RowActions {
   /** Returns whether the press armed the confirmation (so the caller only
    * raises the hint when it did). */
   onDiscard: (detail: number) => boolean
-  /** Hover explanation for the icon-only row buttons (see `tip.tsx`). */
-  tipProps: (text: string) => Record<string, unknown>
   hideTip: () => void
   /** Raise a hint at once (no hover wait) — the arming press uses it. */
   showTipNow: (el: HTMLElement, text: string) => void
@@ -119,7 +118,7 @@ const GROUP_LABEL: Record<ChangeGroupKey, GitKey> = {
 
 /**
  * The tab's orchestration, injected into one row render: selection, the diff
- * query, the dialogs and the hover tips all stay in ChangesTab; this file only
+   * query, the dialogs and the press feedback stay in ChangesTab; this file only
  * decides how a row kind presents them.
  */
 export interface ChangeRowCtx {
@@ -132,7 +131,6 @@ export interface ChangeRowCtx {
   readonly busy: boolean
   readonly armedDiscard: string | null
   readonly t: (key: GitKey, params?: Record<string, string | number>) => string
-  readonly tipProps: (text: string) => Record<string, unknown>
   readonly hideTip: () => void
   readonly showTipNow: (el: HTMLElement, text: string) => void
   readonly onToggleGroup: (group: ChangeGroupKey) => void
@@ -238,7 +236,6 @@ export function renderChangeRow(row: ChangeListRow, ctx: ChangeRowCtx, top: numb
       },
       onToggle: () => ctx.onToggleDir(row.group, row.path),
       onTogglePick: () => ctx.onPick(row.changes),
-      tipProps: ctx.tipProps,
       hideTip: ctx.hideTip,
     }), dirMenu)
   }
@@ -264,7 +261,6 @@ export function renderChangeRow(row: ChangeListRow, ctx: ChangeRowCtx, top: numb
     onOpen: () => ctx.onOpenRow(c.path, base),
     onStage: () => ctx.onStageRow(c),
     onDiscard: (detail: number) => ctx.onDiscardRow(rowKey, detail),
-    tipProps: ctx.tipProps,
     hideTip: ctx.hideTip,
     showTipNow: ctx.showTipNow,
     t: ctx.t,
@@ -298,24 +294,26 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
         ? null
         : h('span', { key: 'o', className: 'gp-file-row__aside gp-file-row__from' }, `\u2190 ${c.oldPath}`),
     ]),
-    h('span', { key: 'act', className: 'gp-file-row__actions' }, [
-      // Icon-only buttons carry their meaning in a fast hover tooltip + an
-      // aria-label, never a bare glyph. Tip handlers live on a non-disabled
+    // Stop only after the platform anchor handles activation (and dismisses its
+    // hover). Stopping on the button would strand a wrapper-owned tooltip.
+    h('span', { key: 'act', className: 'gp-file-row__actions', onClick: (e: Event) => e.stopPropagation() }, [
+      // Icon-only buttons carry their meaning in a platform tooltip + an
+      // aria-label, never a bare glyph. The anchor is a non-disabled
       // wrapper so a busy (`disabled`) row still explains itself on hover.
-      h(TipWrapper, {
-        key: 'stg', tipProps: a.tipProps(c.staged ? a.t('changes.unstageTip') : a.t('changes.stageTip')),
-      }, h('button', {
+      h(ShortTip, {
+        key: 'stg', label: c.staged ? a.t('changes.unstageTip') : a.t('changes.stageTip'), side: 'top', maxWidth: 300, delayMs: 140,
+        children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': c.staged ? a.t('changes.unstage') : a.t('changes.stage'),
         disabled: a.busy,
-        onClick: (e: Event) => { e.stopPropagation(); a.hideTip(); a.onStage() },
-      }, c.staged ? '\u2212' : '+')),
+        onClick: () => { a.hideTip(); a.onStage() },
+      }, c.staged ? '\u2212' : '+') }),
       // Discard is a working-tree operation (`git restore --`), so it lives on
       // the working-tree side only: an index-side row has nothing to discard
       // (and a staged delete makes the command fail outright).
-      c.staged ? null : h(TipWrapper, {
-        key: 'dis', tipProps: a.tipProps(a.armed ? a.t('changes.discardTipArmed') : a.t('changes.discardTip')),
-      }, h('button', {
+      c.staged ? null : h(ShortTip, {
+        key: 'dis', label: a.armed ? a.t('changes.discardTipArmed') : a.t('changes.discardTip'), side: 'top', maxWidth: 300, delayMs: 140,
+        children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': a.armed ? a.t('changes.discardConfirm') : a.t('changes.discard'),
         style: a.armed ? { color: 'var(--dsw-alias-state-error-primary)' } : {},
@@ -323,14 +321,13 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
         // The first press only arms, so it raises the confirm wording itself
         // instead of waiting for another hover; the second press executes.
         onClick: (e: Event) => {
-          e.stopPropagation()
           const detail = (e as MouseEvent).detail ?? 1
-          if (a.armed) a.hideTip()
+          if (a.armed && detail <= 1) a.hideTip()
           // The handler decides whether this press armed or executed; a
           // double-click's second press is ignored there.
           if (a.onDiscard(detail)) a.showTipNow(e.currentTarget as HTMLElement, a.t('changes.discardTipArmed'))
         },
-      }, h('span', { 'aria-hidden': true }, h(TrashIcon, { size: 14 })))),
+      }, h('span', { 'aria-hidden': true }, h(TrashIcon, { size: 14 }))) }),
     ]),
   ])
 }
@@ -361,7 +358,6 @@ export interface DirRowActions {
   readonly onTogglePick: () => void
   readonly toggleTitle: string
   readonly selectAllLabel: string
-  readonly tipProps: (text: string) => Record<string, unknown>
   readonly hideTip: () => void
 }
 
@@ -393,9 +389,8 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
     })),
     // The fold control fills the row between the pick and the actions, so a
     // click anywhere in that stretch folds it.
-    h('button', {
-      key: 'toggle', type: 'button', className: 'gp-dir-row__toggle',
-      title: a.toggleTitle,
+    h(PlatformTip, { key: 'toggle', label: a.toggleTitle, side: 'top', children: h('button', {
+      type: 'button', className: 'gp-dir-row__toggle',
       'aria-expanded': !a.collapsed,
       onClick: a.onToggle,
     }, [
@@ -403,15 +398,15 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
       h('span', { key: 'ic', className: 'gp-dir-row__icon', 'aria-hidden': 'true' }, h(FolderIcon, { size: 13 })),
       h('span', { key: 'n', className: 'gp-dir-row__name', title: a.path }, a.name),
       h('span', { key: 'cnt', className: 'gp-dir-row__count' }, a.count),
-    ]),
+    ]) }),
     h('span', { key: 'act', className: 'gp-dir-row__actions' }, [
-      stage === null ? null : h(TipWrapper, { key: 'stg', tipProps: a.tipProps(stage.tip) }, h('button', {
+      stage === null ? null : h(ShortTip, { key: 'stg', label: stage.tip, side: 'top', maxWidth: 300, delayMs: 140, children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': stage.label,
         disabled: a.busy,
         onClick: () => { a.hideTip(); stage.onAct() },
-      }, stage.glyph)),
-      discard === null ? null : h(TipWrapper, { key: 'dis', tipProps: a.tipProps(discard.tip) }, h('button', {
+      }, stage.glyph) }),
+      discard === null ? null : h(ShortTip, { key: 'dis', label: discard.tip, side: 'top', maxWidth: 300, delayMs: 140, children: h('button', {
         type: 'button', className: 'gp-icon-btn',
         'aria-label': discard.label,
         disabled: a.busy,
@@ -419,8 +414,7 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
         // the same two-press gesture that is fine for one file is too cheap for
         // a directory.
         onClick: () => { a.hideTip(); discard.onAct() },
-      }, h('span', { 'aria-hidden': true }, h(TrashIcon, { size: 14 })))),
+      }, h('span', { 'aria-hidden': true }, h(TrashIcon, { size: 14 }))) }),
     ]),
   ])
 }
-
