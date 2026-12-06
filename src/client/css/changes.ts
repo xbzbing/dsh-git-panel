@@ -62,7 +62,10 @@ export const CSS = `
  * stays on screen; the invisible LRM the text is prefixed with anchors the
  * leading '/', which the ellipsis then swallows with the rest of the head. */
 .gp-files__status-body{flex:0 1 auto;min-width:0;direction:rtl;unicode-bidi:isolate;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gp-files__refresh{flex:none;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer}
+/* The tooltip anchor is the bar's flex item: it owns the trailing alignment
+ * even while no browse root or root-menu trigger is available. */
+.gp-files__refresh-slot{flex:none;margin-left:auto}
+.gp-files__refresh{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer}
 .gp-files__refresh:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .gp-files__refresh:disabled{opacity:.55;cursor:default}
 .gp-files__refresh:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}

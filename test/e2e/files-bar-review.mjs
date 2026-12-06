@@ -5,7 +5,9 @@
  * bar keeps the path, both copy buttons, the official source/render switcher
  * and the fullscreen reading entry. Also locks the wrap contract: the trailing
  * cluster is one flex item, so a narrow preview moves it whole instead of
- * splitting its buttons across rows. Run setup.mjs first.
+ * splitting its buttons across rows. The tree status bar also keeps refresh
+ * right-aligned with an unresolved root or an elided path in all three layouts.
+ * Run setup.mjs first.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -52,14 +54,21 @@ await page.evaluate(async (snap) => {
     rpc: {
       call: async (_c, endpoint, payload) => {
         const request = payload && payload.args && payload.args.request
-        if (endpoint === 'dbGitPanel/snapshot') return { ok: true, value: { ok: true, value: snap } }
+        const statusFixture = window.__statusFixture?.sessionId === request?.sessionId ? window.__statusFixture : null
+        if (endpoint === 'dbGitPanel/snapshot') return statusFixture === null
+          ? { ok: true, value: { ok: true, value: snap } }
+          : { ok: true, value: { ok: false, error: { code: 'not-a-git-repo', ...(statusFixture.root === null ? {} : { cwd: statusFixture.root }) } } }
         if (endpoint === 'dbGitPanel/query') {
           const q = request.query
+          // No scan-derived cwd: the rootless case represents an older host
+          // whose non-Git failure omits cwd, with no root-menu candidates.
+          if (statusFixture !== null && q.kind === 'repo-list') return { ok: true, value: { ok: false, error: { code: 'not-a-git-repo' } } }
           if (q.kind === 'history') return { ok: true, value: { ok: true, value: { kind: 'history', total: 0, commits: [] } } }
           if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: 'de54fc0' }], remote: [] } } }
           if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [] } } }
           if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
           if (q.kind === 'dir-list') {
+            if (statusFixture?.holdRead) await new Promise((done) => { statusFixture.releaseRead = done })
             return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries: q.path === ''
               ? ['README.md', 'b.md', 'a.txt', 'large.txt', 'a.html', 'picture.png'].map((name) => ({ name, dir: false, size: 24 }))
               : [] } } }
@@ -114,6 +123,17 @@ await page.evaluate(async (snap) => {
   window.ReactDOM.createRoot(panelHost).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
   await new Promise((r) => setTimeout(r, 600))
   window.__panelHost = panelHost
+  window.__mountStatusPanel = ({ sessionId, width, host, root }) => {
+    window.__statusFixture = { sessionId, root, holdRead: false }
+    const container = document.createElement('div')
+    container.id = 'files-status-fixture'
+    container.style.cssText = `width:${width}px;height:600px`
+    panelHost.before(container)
+    const reactRoot = window.ReactDOM.createRoot(container)
+    // Exercise the same Panel component on its conversation and sidebar hosts.
+    reactRoot.render(window.React.cloneElement(registered['conversation.view'].component({ sessionId }), { host }))
+    window.__unmountStatusPanel = () => { reactRoot.unmount(); container.remove() }
+  }
   window.__openFile = async (name) => {
     if (!document.querySelector('.gp-files')) {
       const tab = [...document.querySelectorAll('.gp-tabbar [role="tab"], .gp-tabbar button')]
@@ -348,6 +368,60 @@ await page.evaluate(() => {
 await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
 await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
 assert.equal(await page.locator('[role="tooltip"], .gp-tip').count(), 0, 'touch and its resulting focus never show a toolbar hint')
+
+// ── Tree status-bar alignment ──────────────────────────────────────────────
+async function statusGeometry() {
+  return page.locator('#files-status-fixture .gp-files__statusbar').evaluate((bar) => {
+    const button = bar.querySelector('.gp-files__refresh')
+    const path = bar.querySelector('.gp-files__status-body')
+    const box = bar.getBoundingClientRect()
+    const control = button.getBoundingClientRect()
+    return {
+      right: control.right, contentRight: box.right - parseFloat(getComputedStyle(bar).paddingRight),
+      width: control.width, height: control.height,
+      pathWidth: path?.getBoundingClientRect().width ?? null,
+      pathElided: path === null ? false : path.scrollWidth > path.clientWidth,
+      overflow: bar.scrollWidth > bar.clientWidth + 1,
+      slotIsFlexItem: button.parentElement.parentElement === bar,
+    }
+  })
+}
+for (const [mode, width, host] of [['wide', 900, 'conversation'], ['compact', 300, 'conversation'], ['stacked', 300, 'sidebar']]) {
+  for (const root of [null, '/workspace/' + 'long-directory/'.repeat(20) + 'checkout']) {
+    const tag = `${mode}/${root === null ? 'rootless' : 'long-root'}`
+    await page.evaluate((options) => window.__mountStatusPanel(options), { sessionId: 'status-' + tag, width, host, root })
+    await page.waitForFunction((layout) => document.querySelector('#files-status-fixture .gp-panel')?.getAttribute('data-layout') === layout, mode)
+    await page.waitForSelector('#files-status-fixture .gp-files__entry')
+    const before = await statusGeometry()
+    assert.equal(before.slotIsFlexItem, true, `${tag}: the tooltip anchor is the status bar's flex item`)
+    assert.ok(Math.abs(before.right - before.contentRight) <= 1, `${tag}: refresh hugs the content's right edge`)
+    assert.equal(before.width, mode === 'compact' ? 30 : 28, `${tag}: refresh retains its layout-specific width`)
+    assert.equal(before.height, before.width, `${tag}: refresh retains its square hit target`)
+    assert.equal(before.overflow, false, `${tag}: the status bar never overflows sideways`)
+    if (root === null) assert.equal(before.pathWidth, null, `${tag}: no synthetic path or menu trigger takes up space`)
+    else {
+      assert.ok(before.pathWidth > 120, `${tag}: the path keeps the remaining space instead of being squeezed by auto margin`)
+      assert.equal(before.pathElided, true, `${tag}: the long root elides rather than displacing refresh`)
+    }
+    const refresh = '#files-status-fixture .gp-files__refresh'
+    await tip(refresh, 'files.refresh')
+    assert.deepEqual(await statusGeometry(), before, `${tag}: hovering does not change the status-bar geometry`)
+    await page.evaluate(() => {
+      window.__statusRefreshButton = document.querySelector('#files-status-fixture .gp-files__refresh')
+      window.__statusFixture.holdRead = true
+    })
+    await page.locator(refresh).click()
+    await page.waitForFunction(() => window.__statusFixture.releaseRead !== undefined && window.__statusRefreshButton.disabled)
+    assert.equal(await page.locator(refresh).getAttribute('aria-busy'), 'true', `${tag}: a parked refresh exposes its busy state`)
+    assert.deepEqual(await statusGeometry(), before, `${tag}: refreshing keeps alignment and dimensions`)
+    await page.evaluate(() => { window.__statusFixture.holdRead = false; window.__statusFixture.releaseRead() })
+    await page.waitForFunction(() => !window.__statusRefreshButton.disabled)
+    assert.equal(await page.evaluate(() => window.__statusRefreshButton === document.querySelector('#files-status-fixture .gp-files__refresh')), true,
+      `${tag}: refresh settles without replacing its button`)
+    assert.deepEqual(await statusGeometry(), before, `${tag}: the settled refresh preserves the same layout`)
+    await page.evaluate(() => window.__unmountStatusPanel())
+  }
+}
 assert.deepEqual(errors, [], 'toolbar and tooltip interactions report no console errors')
 
 await browser.close()

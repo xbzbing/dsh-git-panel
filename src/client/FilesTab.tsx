@@ -602,7 +602,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // The refresh control sits in the tree column's status bar, above the
   // scrolling entries: same re-list/re-read behaviour, one refresh at a time
   // via `refreshFlight`, busy state on the button itself.
-  const refreshButton = h(ShortTip, { key: 'refresh', resetKey: tipResetKey, label: t('files.refresh'), children: h('button', {
+  const refreshButton = h(ShortTip, { key: 'refresh', className: 'gp-files__refresh-slot', resetKey: tipResetKey, label: t('files.refresh'), children: h('button', {
     type: 'button', className: `gp-files__refresh${refreshing ? ' gp-files__refresh--busy' : ''}`,
     'aria-label': t('files.refresh'),
     'aria-busy': refreshing, disabled: refreshing,
