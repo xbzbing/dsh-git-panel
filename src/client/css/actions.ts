@@ -68,20 +68,18 @@ export const CSS = `
 .gp-stash-row__meta{display:flex;gap:8px;font-size:10px;color:var(--dsw-alias-label-tertiary)}
 .gp-stash-row__actions{flex:none;display:flex;align-items:center;gap:4px}
 
-/* Commit preview: the public inline anchor is a naturally blockified grid item,
- * preserving the row's own grid and the virtual window's height contract. */
+/* Commit preview: the fixed-height wrapper preserves the row's own grid and the
+ * virtual window's height contract; the card itself is portalled elsewhere. */
 .gp-commit-preview{display:grid;min-width:0;height:100%}
-.gp-commit-preview-group{display:contents}
 .gp-commit-row[role="button"]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-/* Legacy pointer-anchored shell; public cards style only our inner content. */
-.gp-hovercard{position:fixed;z-index:70;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-radius:10px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2));box-shadow:0 8px 28px rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.12);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
-.gp-hovercard--content{position:static;z-index:auto;min-width:0;min-height:0;flex:1 1 auto;pointer-events:auto;max-height:none;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:auto;user-select:text}
+/* Read-only row-anchored preview: no pointer interaction, so scanning the list
+ * can never land the cursor on a card. Surface keeps the public preview+media
+ * material (translucent menu fill, backdrop blur, radius-lg, panel elevation);
+ * only the content is ours. 18/20px = the media card's 8px plus the content's
+ * former 10px/12px inset, so the text sits where the public card had it. */
+.gp-hovercard{position:fixed;z-index:70;box-sizing:border-box;padding:18px 20px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--dsw-elevation-panel,0 8px 24px rgba(0,0,0,.16));color:var(--dsw-alias-label-primary);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
 .gp-hovercard__subject{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:4px;white-space:normal;word-break:break-word;overflow-wrap:anywhere}
 .gp-hovercard__meta{display:flex;align-items:baseline;gap:8px;font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px;flex-wrap:wrap}
 .gp-hovercard__loading{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .gp-hovercard__body{margin:0;font-family:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word;overflow-y:auto;min-height:0}
-.gp-hovercard--content .gp-hovercard__subject,.gp-hovercard--content .gp-hovercard__meta{flex:none}
-.gp-hovercard--content .gp-hovercard__meta{overflow-wrap:anywhere}
-.gp-hovercard--content .gp-hovercard__loading{display:flex;align-items:center;gap:6px}
-.gp-hovercard--content .gp-hovercard__body{flex:none;overflow:visible;overflow-wrap:anywhere}
 `

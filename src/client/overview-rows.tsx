@@ -4,34 +4,94 @@
  * Split out of OverviewTab so the row memo and its props live next to the JSX
  * they guard, and the tab file keeps only orchestration.
  */
-import { createElement as h, memo } from 'react'
+import { createElement as h, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { JSX, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
+import type { FocusEvent as ReactFocusEvent, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { GraphCommit } from './types.js'
 import type { GitKey } from './locales.js'
+import type { CommitHover, CommitHoverAnchor } from './overview-hooks.js'
 import { ChevronIcon } from './icons.js'
 import { CommitGraph } from './CommitGraph.js'
 import type { GraphRow } from './git-graph.js'
 import type { buildFileTree } from './file-tree.js'
 import { absoluteDateTime, absoluteTime, timeAgo } from './time.js'
 import { statusChar, statusClass } from './status.js'
-import { CommitPreview, hasCommitHoverCard } from './commit-hover-card.js'
 
 export interface HoverCardCbs {
   t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
-/** Floating card showing a commit's full message (comment), anchored near the pointer. */
 export function renderHoverCard(
-  hover: { commit: GraphCommit; x: number; y: number } | null,
+  hover: CommitHover | null,
   body: string | null,
   t: HoverCardCbs['t'],
+  onDismiss: () => void,
 ): JSX.Element | null {
   if (hover === null || typeof document === 'undefined') return null
-  const maxW = 460
-  const left = Math.min(hover.x + 16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - maxW - 12)
-  const top = hover.y + 14
-  const card = h('div', { className: 'gp-hovercard', style: { left, top, maxWidth: maxW } }, [
+  return createPortal(h(CommitPreviewCard, { key: hover.commit.hash, hover, body, t, onDismiss }), document.body, 'commit-hovercard')
+}
+
+const CARD_GAP = 8
+const CARD_INSET = 24
+const CARD_MARGIN = 8
+const CARD_MIN_WIDTH = 240
+
+/** Capture the row rectangle before scroll or reflow can move it. */
+function hoverAnchorOf(el: HTMLElement): CommitHoverAnchor {
+  const rect = el.getBoundingClientRect()
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width }
+}
+
+/**
+ * Read-only preview of a commit's full message. It carries no pointer
+ * interaction on purpose: hovering a row previews, clicking opens the detail,
+ * and the card must never capture the cursor while the list is being scanned.
+ */
+function CommitPreviewCard({ hover, body, t, onDismiss }: {
+  hover: CommitHover
+  body: string | null
+  t: HoverCardCbs['t']
+  onDismiss: () => void
+}): JSX.Element {
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const [top, setTop] = useState<number | null>(null)
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined)
+  const viewportWidth = typeof window === 'undefined' ? 1200 : window.innerWidth
+  const width = Math.max(CARD_MIN_WIDTH, Math.min(hover.anchor.width - CARD_INSET * 2, viewportWidth - CARD_MARGIN * 2))
+  const left = Math.max(CARD_MARGIN, Math.min(hover.anchor.left + CARD_INSET, viewportWidth - width - CARD_MARGIN))
+  // The card is below the row when it fits, otherwise above it. Measuring after
+  // paint keeps a late-arriving body from pushing the card off the viewport.
+  useLayoutEffect(() => {
+    const el = cardRef.current
+    if (el === null) return
+    const place = (): void => {
+      const height = el.offsetHeight
+      const below = hover.anchor.bottom + CARD_GAP
+      const above = hover.anchor.top - CARD_GAP - height
+      const next = below + height <= window.innerHeight - CARD_MARGIN ? below : Math.max(CARD_MARGIN, above)
+      setTop(next)
+      setMaxHeight(Math.max(160, Math.min(Math.round(window.innerHeight * 0.6), window.innerHeight - CARD_MARGIN - next)))
+    }
+    place()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(el)
+    window.addEventListener('resize', place)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', place) }
+  }, [hover, body])
+  // A row-anchored card cannot follow the list, so a scroll closes it instead
+  // of leaving it floating over rows it no longer describes.
+  useEffect(() => {
+    const dismiss = (): void => onDismiss()
+    window.addEventListener('scroll', dismiss, true)
+    return () => window.removeEventListener('scroll', dismiss, true)
+  }, [onDismiss])
+  return h('div', {
+    ref: cardRef,
+    className: 'gp-hovercard',
+    'data-gp-tip-kind': 'detail',
+    'aria-hidden': 'true',
+    style: { left, top: top ?? hover.anchor.bottom + CARD_GAP, width, maxHeight, boxSizing: 'border-box', visibility: top === null ? 'hidden' : 'visible' },
+  }, [
     h('div', { key: 'subj', className: 'gp-hovercard__subject' }, hover.commit.subject),
     h('div', { key: 'meta', className: 'gp-hovercard__meta' }, [
       h('span', { key: 'h', className: 'gp-commit-hash' }, hover.commit.shortHash),
@@ -44,7 +104,6 @@ export function renderHoverCard(
         ? h('div', { key: 'e', className: 'gp-hovercard__loading' }, t('overview.noMessage'))
         : h('pre', { key: 'body', className: 'gp-hovercard__body' }, body),
   ])
-  return createPortal(card, document.body, 'commit-hovercard')
 }
 
 export interface RowProps {
@@ -66,12 +125,8 @@ export interface RowProps {
   /** Takes the row's commit rather than closing over it, so this props object
    * keeps a stable identity across renders and `memo` can skip the row. */
   onSelect: (commit: GraphCommit) => void
-  onHoverEnter: (commit: GraphCommit, x: number, y: number) => void
+  onHoverEnter: (commit: GraphCommit, anchor: CommitHoverAnchor) => void
   onHoverLeave: () => void
-  previewDisabled: boolean
-  previewScope: string
-  previewWidthRef: RefObject<HTMLElement | null>
-  readPreview: (hash: string) => Promise<string | null>
   /** Right-click props for this commit row (absent on hosts without menus). */
   menu?: (commit: { hash: string; shortHash: string; subject: string }) => Record<string, unknown>
   t: (key: GitKey, params?: Record<string, string | number>) => string
@@ -126,10 +181,16 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     // Hover only for a real pointer: a tap synthesizes mouseenter and never
     // sends mouseleave, so on a touch screen the card would stay up until the
     // next row was tapped (the same rule `tip.tsx` applies).
-    onPointerEnter: (e: { pointerType: string; clientX: number; clientY: number }) => {
-      if (!hasCommitHoverCard && e.pointerType === 'mouse') cb.onHoverEnter(c, e.clientX, e.clientY)
+    onPointerEnter: (e: { pointerType: string; currentTarget: HTMLElement }) => {
+      if (e.pointerType === 'mouse') cb.onHoverEnter(c, hoverAnchorOf(e.currentTarget))
     },
-    onPointerLeave: (e: { pointerType: string }) => { if (!hasCommitHoverCard && e.pointerType === 'mouse') cb.onHoverLeave() },
+    onPointerLeave: (e: { pointerType: string }) => { if (e.pointerType === 'mouse') cb.onHoverLeave() },
+    // Keyboard focus previews too, but only when the browser reports a visible
+    // focus ring: a mouse click focuses the row without asking for a card.
+    onFocus: (e: ReactFocusEvent<HTMLDivElement>) => {
+      if (e.currentTarget.matches(':focus-visible')) cb.onHoverEnter(c, hoverAnchorOf(e.currentTarget))
+    },
+    onBlur: () => cb.onHoverLeave(),
   }, [
     graphCell,
     h('div', { key: 's', className: 'gp-commit-subject' }, [...refChips, c.subject]),
@@ -137,10 +198,8 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     cb.showAuthor ? h('div', { key: 'a', className: 'gp-commit-author' }, c.author) : null,
     h('div', { key: 'd', className: 'gp-commit-date', title: absoluteTime(c.dateIso) }, timeAgo(c.dateIso, cb.now, cb.t)),
   ])
-  return h(CommitPreview, {
-    commit: c, anchor, disabled: cb.previewDisabled, scope: cb.previewScope,
-    widthAnchorRef: cb.previewWidthRef, readPreview: cb.readPreview, t: cb.t,
-  })
+  // The wrapper keeps the row's grid height; the card itself is portalled.
+  return h('div', { key: c.hash, className: 'gp-commit-preview' }, anchor)
 })
 
 export interface FileTreeCbs {

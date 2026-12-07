@@ -315,14 +315,28 @@ export function useHistory(
   return { commits, topology, appliedFilter, total, loading, listError, pathSearchSupport, pathSearchUnsupported, hasMore, listRef, loadMore }
 }
 
+/** Row rectangle a commit preview anchors to; the card never follows the pointer. */
+export interface CommitHoverAnchor {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly width: number
+}
+
+export interface CommitHover {
+  readonly commit: GraphCommit
+  readonly anchor: CommitHoverAnchor
+}
+
 /**
  * Right column + hover card: the selected commit's detail and its changed-file
  * diffs. Owns an LRU `show` cache (immutable per hash) shared by the detail
  * pane and the hover card, the full-width file-diff overlay (generation-guarded
- * + Esc-to-close), and hover reads (visible-content or debounced fallback).
+ * + Esc-to-close), and the debounced, bounded preview read.
  *
  * `menuOpen` is the shared context-menu popup's presence. Preview reads and the
- * pointer-card fallback stay suppressed while that popup owns the gesture.
+ * read-only row card stay suppressed while that popup owns the gesture.
  */
 export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defaultDiffView: DiffViewMode, visible = true, menuOpen = false, previewEnabled = true): {
   selected: GraphCommit | null
@@ -351,11 +365,11 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   /** Open the "compare with a revision" overlay: `<rev>` (old side) against the
    * work tree. `label` names the old side in the header. */
   closeFileDiff: () => void
-  hover: { commit: GraphCommit; x: number; y: number } | null
+  hover: CommitHover | null
   hoverBody: string | null
-  onHoverEnter: (commit: GraphCommit, x: number, y: number) => void
+  onHoverEnter: (commit: GraphCommit, anchor: CommitHoverAnchor) => void
   onHoverLeave: () => void
-  /** Called only by mounted public-card content, after the platform's dwell. */
+  /** The hover path's bounded read; also the single-flight entry used by tests. */
   readPreview: (hash: string, signal?: AbortSignal) => Promise<string | null>
 } {
   const [selected, setSelected] = useState<GraphCommit | null>(null)
@@ -492,7 +506,7 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     return () => document.removeEventListener('keydown', onKey)
   }, [fileDiff, closeFileDiff])
 
-  const [hover, setHover] = useState<{ commit: GraphCommit; x: number; y: number } | null>(null)
+  const [hover, setHover] = useState<CommitHover | null>(null)
   const [hoverBody, setHoverBody] = useState<string | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hoverHash = useRef<string | null>(null)
@@ -514,7 +528,7 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     return d?.body ?? null
   }, [readDetail, scope])
 
-  const onHoverEnter = useCallback((commit: GraphCommit, x: number, y: number) => {
+  const onHoverEnter = useCallback((commit: GraphCommit, anchor: CommitHoverAnchor) => {
     if (!mounted.current || !previewRef.current.enabled || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
     const serial = previewRef.current.serial
     if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
@@ -524,7 +538,7 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       if (!mounted.current || !previewRef.current.enabled || previewRef.current.serial !== serial
         || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
       hoverHash.current = commit.hash
-      setHover({ commit, x, y })
+      setHover({ commit, anchor })
       const cached = getReader().peek(commit.hash)
       if (cached !== undefined) { setHoverBody(cached.body); return }
       setHoverBody(null)
@@ -562,8 +576,8 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     detailReader.current?.cancelPreviews()
     onHoverLeave()
   }), [onHoverLeave])
-  // Invalidate callbacks and pending replies after teardown, including the
-  // public card's content read (which has no fallback hover timer).
+  // Invalidate callbacks and pending replies after teardown, including reads
+  // whose card was dismissed before the reply arrived.
   useLayoutEffect(() => {
     mounted.current = true
     return () => {

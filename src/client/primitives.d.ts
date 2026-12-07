@@ -15,7 +15,7 @@
  * — plugin-used — subset is what is declared here.
  */
 declare module '@deepseek-ai/dsh-client-ui-primitives' {
-  import type { JSX, ReactNode, RefObject } from 'react'
+  import type { JSX, ReactNode } from 'react'
 
   export interface MarkdownCodeLabels {
     copyLabel: string
@@ -169,28 +169,6 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     openOnClick?: boolean
     onlyWhenClipped?: boolean
     children: JSX.Element
-  }): JSX.Element
-
-  /** Public hover preview; the caller supplies content, never the platform's
-   * private card component or stylesheet. Older shells may lack this export. */
-  export function HoverCard(props: {
-    anchor: ReactNode
-    content: ReactNode
-    inline?: boolean
-    fitContent?: boolean
-    openDelayMs?: number
-    disabled?: boolean
-    grouped?: boolean
-    variant?: 'compact' | 'preview'
-    widthAnchorRef?: RefObject<HTMLElement | null>
-  } & ({ copyText: string; copyLabel: string; copiedLabel: string } | {
-    copyText?: undefined; copyLabel?: string; copiedLabel?: string
-  })): JSX.Element
-
-  export function HoverCardGroup(props: {
-    children: ReactNode
-    className?: string
-    as?: 'div' | 'span'
   }): JSX.Element
 
   /** One equal-width tab: its label plus the caller-owned tab/panel DOM ids. */
