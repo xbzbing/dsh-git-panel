@@ -73,6 +73,10 @@ const RUNNERS = [
   // park, so a stale or in-flight pack is a real race rather than a sleep.
   'html-preview-lifecycle',
   'overview-detail-scroll',
+  // The read-only commit preview: side/height fitting against its panel, the
+  // click a covered row must not receive, the bounded body, a failed read, and
+  // the dwell/show/refresh lifetimes.
+  'commit-preview',
   'context-menu',
   // The comparison flows: ref / revision pickers, the revision diff overlay and
   // its Escape layering, the file-history chip against the other filters, and

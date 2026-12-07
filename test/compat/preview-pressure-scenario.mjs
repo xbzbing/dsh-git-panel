@@ -62,7 +62,19 @@ export async function verifyPublishedPreviewPressure(page) {
   const body = `Shared published body for ${final.hash}`
   await page.evaluate((hash) => window.pressure.pending.get(hash)(), final.hash)
   await page.waitForFunction((body) => document.querySelector('#panel .gp-detail__body')?.textContent === body, body)
+  // Activating the row opened the detail and dropped the preview (the card is a
+  // preview, not a second reading surface). Hovering it again serves the settled
+  // read from the shared cache, so the two surfaces show the same body without a
+  // fourth show.
+  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
+  const settledCalls = await page.evaluate(() => window.pressure.calls.length)
+  await page.mouse.move(1390, 995)
+  const lastRow = page.locator('#panel .gp-commit-row').filter({ has: page.locator('.gp-commit-subject', { hasText: new RegExp(`^${final.subject}$`) }) })
+  await lastRow.scrollIntoViewIfNeeded()
+  const lastBox = await lastRow.boundingBox()
+  await page.mouse.move(lastBox.x + lastBox.width / 2, lastBox.y + lastBox.height / 2)
   await page.waitForFunction((body) => document.querySelector('[data-gp-tip-kind="detail"] .gp-hovercard__body')?.textContent === body, body)
+  assert.equal(await page.evaluate(() => window.pressure.calls.length), settledCalls, 'the reopened card reuses the settled read')
   assert.equal(await page.locator('#panel .gp-detail__body').textContent(), await page.locator('[data-gp-tip-kind="detail"] .gp-hovercard__body').textContent(), 'selection and the real card share the same body')
   await page.mouse.move(1380, 980)
   await page.locator('[data-gp-tip-kind="detail"]').waitFor({ state: 'detached' })

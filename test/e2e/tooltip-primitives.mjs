@@ -58,29 +58,21 @@ try {
   await page.evaluate(() => {
     const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
     let setDisabled
-    window.fixtureCalls = { clicks: 0, mounts: 0 }
+    window.fixtureCalls = { clicks: 0 }
     window.currentLabel = 'resolved label'
-    function Content({ name }) {
-      R.useEffect(() => { window.fixtureCalls.mounts++; return () => { window.fixtureCalls.mounts-- } }, [])
-      return R.createElement('div', { 'data-card-content': name }, name)
-    }
     function App() {
       const [disabled, update] = R.useState(false); setDisabled = update
       return R.createElement('div', { style: { display: 'flex', gap: 30, padding: 20 } },
         R.createElement(P.Tooltip, { label: () => window.currentLabel, portal: true, disabled },
           R.createElement('button', { id: 'short', onClick: () => { window.fixtureCalls.clicks++ } }, 'short')),
         R.createElement(P.Tooltip, { label: 'disabled explanation', portal: true },
-          R.createElement('span', { id: 'disabled-shell', tabIndex: 0 }, R.createElement('button', { disabled: true }, 'unavailable'))),
-        R.createElement(P.HoverCardGroup, null,
-          ...['first', 'second'].map((name) => R.createElement(P.HoverCard, { key: name, grouped: true, inline: true, disabled,
-            openDelayMs: 25, anchor: R.createElement('button', { id: name }, name), content: R.createElement(Content, { name }) }))))
+          R.createElement('span', { id: 'disabled-shell', tabIndex: 0 }, R.createElement('button', { disabled: true }, 'unavailable'))))
     }
     window.primitiveRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
     window.primitiveRoot.render(R.createElement(App))
     window.disableFixture = (disabled) => setDisabled(disabled)
   })
   await page.locator('#short').waitFor()
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 0, 'closed cards never mount content')
   await page.locator('#short').hover()
   await page.getByRole('tooltip').waitFor()
   assert.equal(await page.getByRole('tooltip').textContent(), 'resolved label')
@@ -98,26 +90,8 @@ try {
   await page.locator('#short').evaluate((node) => node.blur())
   await page.getByRole('tooltip').filter({ hasText: 'disabled explanation' }).waitFor()
   assert.equal(await page.locator('#disabled-shell button').isDisabled(), true, 'explanation does not enable the action')
-  await page.locator('#first').hover()
-  await page.locator('[data-card-content="first"]').waitFor()
-  assert.equal(await page.locator('[data-fixture-tip-surface="info"]').evaluate((node) => node.parentElement === document.body), true)
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 1)
-  const rect = await page.locator('[data-fixture-tip-surface="info"]').boundingBox()
-  await page.mouse.move(rect.x + 10, rect.y + 10, { steps: 4 })
-  assert.equal(await page.locator('[data-card-content="first"]').count(), 1, 'pointer grace allows entry into portalled card')
-  await page.locator('#first').evaluate((node) => node.dispatchEvent(new PointerEvent('pointerout', {
-    bubbles: true, pointerType: 'mouse', relatedTarget: window,
-  })))
-  await page.locator('[data-card-content="first"]').waitFor({ state: 'detached' })
-  assert.deepEqual(errors, [], 'leaving toward Window is not a Node.contains argument')
-  await page.locator('#first').hover()
-  await page.locator('[data-card-content="first"]').waitFor()
-  await page.locator('#second').hover()
-  await page.locator('[data-card-content="second"]').waitFor()
-  assert.equal(await page.locator('[data-card-content="first"]').count(), 0, 'group owns at most one mounted content')
+  assert.deepEqual(errors, [], 'no console errors or warnings while the tooltip fixture runs')
   await page.evaluate(() => window.disableFixture(true))
-  await page.locator('[data-card-content]').waitFor({ state: 'detached' })
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 0, 'disabled cards release mounted content')
   await page.locator('#short').hover()
   assert.equal(await page.getByRole('tooltip').count(), 0, 'disabled tooltip is suppressed')
   await page.evaluate(() => window.primitiveRoot.unmount())
@@ -212,17 +186,14 @@ try {
     const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
     window.touchRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
     window.touchRoot.render(R.createElement('div', null,
-      R.createElement(P.Tooltip, { label: 'touch tooltip', portal: true }, R.createElement('button', { id: 'touch-short' }, 'short')),
-      R.createElement(P.HoverCard, { inline: true, anchor: R.createElement('button', { id: 'touch-card' }, 'card'),
-        content: R.createElement('div', { id: 'touch-content' }, 'info') })))
+      R.createElement(P.Tooltip, { label: 'touch tooltip', portal: true }, R.createElement('button', { id: 'touch-short' }, 'short'))))
   })
   await touch.locator('#touch-short').tap()
-  await touch.locator('#touch-card').tap()
   await touch.evaluate(async () => {
     // Flush both tap-triggered focus and any wrongly scheduled zero-delay mount.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
-  assert.equal(await touch.locator('[data-fixture-tip-surface], #touch-content').count(), 0, 'touch never raises hover or focus tips')
+  assert.equal(await touch.locator('[data-fixture-tip-surface]').count(), 0, 'touch never raises hover or focus tips')
   // This checks the stand-in's event path only. Real hover capability media
   // queries and published primitives are exercised in alpha4-ui.mjs.
   await touch.locator('#touch-short').hover()

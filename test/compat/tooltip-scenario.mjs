@@ -143,10 +143,20 @@ export async function verifyPublishedTooltips(page) {
   await page.waitForSelector('[data-gp-tip-kind="detail"]')
   await rows.first().press('Enter')
   assert.equal(await page.evaluate(() => window.previewShowCalls.length), 1, 'preview and selection share one in-flight show')
+  // Activating the row opens the detail and drops the preview: the card previews,
+  // it is not a second reading surface.
+  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
   await page.evaluate(() => window.releasePreviewShow())
-  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"] .gp-hovercard__body')?.textContent.startsWith('Published tooltip preview'))
+  await page.waitForFunction(() => document.querySelector('#panel .gp-detail__body')?.textContent.startsWith('Published tooltip preview'))
   assert.match(await page.locator('#panel .gp-detail__body').textContent(), /^Published tooltip preview/)
-  assert.equal((await rows.first().boundingBox()).height, rowHeight, 'public wrapper does not change virtual row height')
+  assert.equal((await rows.first().boundingBox()).height, rowHeight, 'the row wrapper keeps the virtual row height')
+  // Re-open the preview: the settled read is served from the shared cache, so the
+  // surface can be measured without a second show.
+  await page.mouse.move(1380, 990)
+  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
+  await rows.first().hover()
+  await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"] .gp-hovercard__body')?.textContent.startsWith('Published tooltip preview'))
+  assert.equal(await page.evaluate(() => window.previewShowCalls.length), 1, 'the settled read is served from the shared cache')
   const previewBounds = await detail.evaluate((node) => {
     const r = node.getBoundingClientRect()
     return {
@@ -172,7 +182,7 @@ export async function verifyPublishedTooltips(page) {
   await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
   const underMenu = await page.evaluate(() => window.previewShowCalls.length)
   await rows.first().hover()
-  assert.equal(await detail.count(), 0, 'owner menu gate suppresses public preview content')
+  assert.equal(await detail.count(), 0, 'the menu gate suppresses the read-only preview')
   assert.equal(await page.evaluate(() => window.previewShowCalls.length), underMenu)
   await page.evaluate(() => window.__contextMenusStub.close())
   await clearHover()

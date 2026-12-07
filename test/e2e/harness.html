@@ -10,7 +10,6 @@
   /* Fixture surfaces, not copies of the platform's private stylesheet. */
   [data-fixture-tip-surface]{box-sizing:border-box;width:max-content;max-width:260px;padding:8px;white-space:normal;overflow-wrap:anywhere;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#111);border:1px solid var(--dsw-alias-border-l2,#ccc);border-radius:8px;z-index:1100}
   [data-fixture-tip-surface="short"]{pointer-events:none}
-  [data-fixture-tip-surface="preview"]{width:min(500px,calc(100vw - 16px));max-width:500px;max-height:320px;overflow:auto}
 </style>
 </head>
 <body>
@@ -25,7 +24,6 @@
   document.addEventListener('pointerdown', function (event) { fixtureInput = event.pointerType || 'mouse'; }, true);
   document.addEventListener('pointermove', function (event) { if (event.pointerType === 'mouse') fixtureInput = 'mouse'; }, true);
   document.addEventListener('keydown', function () { fixtureInput = 'keyboard'; }, true);
-  var FixtureHoverGroup = window.React.createContext(null);
   function fixtureSurfaceStyle(anchor, maxWidth) {
     if (!anchor) return {};
     var rect = anchor.getBoundingClientRect();
@@ -77,55 +75,6 @@
     return react.createElement(react.Fragment, null, child,
       bubble && props.portal ? window.ReactDOM.createPortal(bubble, document.body) : bubble);
   }
-  function FixtureHoverCard(props) {
-    var react = window.React, group = react.useContext(FixtureHoverGroup);
-    var id = react.useId(), state = react.useState(false), open = state[0], setOpen = state[1];
-    var anchor = react.useRef(null), surface = react.useRef(null), timer = react.useRef();
-    var grouped = props.grouped && group;
-    var shown = open && !props.disabled && (!grouped || group.active === id);
-    function close() { clearTimeout(timer.current); setOpen(false); }
-    function enter(event, focus) {
-      if (props.disabled || (focus && fixtureInput === 'touch') || (!focus && event.pointerType === 'touch')) return;
-      clearTimeout(timer.current);
-      timer.current = setTimeout(function () {
-        if (grouped) { group.warmed.current = true; group.setActive(id); }
-        setOpen(true);
-      }, focus || (grouped && group.warmed.current) ? 0 : props.openDelayMs || 0);
-    }
-    function leave(event) {
-      var target = event.relatedTarget;
-      if (target instanceof Node && (anchor.current?.contains(target) || surface.current?.contains(target))) return;
-      clearTimeout(timer.current); timer.current = setTimeout(close, props.closeDelayMs || 120);
-    }
-    react.useEffect(function () {
-      function dismiss(event) {
-        if (event.type === 'keydown' && event.key !== 'Escape') return;
-        if (event.target instanceof Node && surface.current?.contains(event.target)) return;
-        close();
-      }
-      document.addEventListener('pointerdown', dismiss, true);
-      document.addEventListener('contextmenu', dismiss, true);
-      document.addEventListener('keydown', dismiss, true);
-      return function () { clearTimeout(timer.current); document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('contextmenu', dismiss, true); document.removeEventListener('keydown', dismiss, true); };
-    }, []);
-    react.useEffect(function () { if (props.disabled) close(); }, [props.disabled]);
-    var bubble = shown ? react.createElement('div', {
-      ref: surface, role: 'region', 'data-fixture-tip-surface': props.variant === 'preview' ? 'preview' : 'info',
-      style: fixtureSurfaceStyle(anchor.current, props.variant === 'preview' ? 500 : 260),
-      onPointerEnter: function () { clearTimeout(timer.current); }, onPointerLeave: leave,
-    }, props.content) : null;
-    // inline keeps the actual button in the focus path; do not add a second tab stop.
-    return react.createElement('span', { ref: anchor, 'data-fixture-hover-anchor': '',
-      style: { display: props.inline ? 'inline' : 'inline-block' },
-      onPointerEnter: function (event) { enter(event, false); }, onPointerLeave: leave,
-      onFocus: function (event) { enter(event, true); }, onBlur: leave,
-    }, props.anchor, bubble ? window.ReactDOM.createPortal(bubble, document.body) : null);
-  }
-  function FixtureHoverCardGroup(props) {
-    var react = window.React, state = react.useState(null), warmed = react.useRef(false);
-    return react.createElement(FixtureHoverGroup.Provider, { value: { active: state[0], setActive: state[1], warmed } },
-      react.createElement('div', { className: props.className }, props.children));
-  }
   // Module table the plugin's `require` resolves against.
   var MOD = {
     'react': window.React,
@@ -176,8 +125,6 @@
         });
       },
       Tooltip: FixtureTooltip,
-      HoverCard: FixtureHoverCard,
-      HoverCardGroup: FixtureHoverCardGroup,
       useCodeHighlighter: function (language) {
         return window.React.useCallback(function (code) {
           return language ? code.split('\n').map(function (line) {
