@@ -12,6 +12,7 @@ import { useVisibleRequest } from './use-visible-request.js'
 import { pageVisibility } from './visibility.js'
 import type { QueryKey } from './query-key.js'
 import { CommitShowReader, type ShowPriority } from './commit-show-reader.js'
+import { PREVIEW_DWELL_MS } from './preview-fit.js'
 
 const PAGE = 100
 
@@ -315,14 +316,22 @@ export function useHistory(
   return { commits, topology, appliedFilter, total, loading, listError, pathSearchSupport, pathSearchUnsupported, hasMore, listRef, loadMore }
 }
 
+export interface CommitHover {
+  readonly commit: GraphCommit
+  /** The row the card anchors to. The card reads its rectangle at open and on
+   *  every re-measure, so a reflow between the dwell and the open cannot leave
+   *  it on a stale position. */
+  readonly anchorEl: HTMLElement
+}
+
 /**
  * Right column + hover card: the selected commit's detail and its changed-file
  * diffs. Owns an LRU `show` cache (immutable per hash) shared by the detail
  * pane and the hover card, the full-width file-diff overlay (generation-guarded
- * + Esc-to-close), and hover reads (visible-content or debounced fallback).
+ * + Esc-to-close), and the debounced, bounded preview read.
  *
  * `menuOpen` is the shared context-menu popup's presence. Preview reads and the
- * pointer-card fallback stay suppressed while that popup owns the gesture.
+ * read-only row card stay suppressed while that popup owns the gesture.
  */
 export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defaultDiffView: DiffViewMode, visible = true, menuOpen = false, previewEnabled = true): {
   selected: GraphCommit | null
@@ -351,11 +360,14 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   /** Open the "compare with a revision" overlay: `<rev>` (old side) against the
    * work tree. `label` names the old side in the header. */
   closeFileDiff: () => void
-  hover: { commit: GraphCommit; x: number; y: number } | null
+  hover: CommitHover | null
   hoverBody: string | null
-  onHoverEnter: (commit: GraphCommit, x: number, y: number) => void
+  /** The preview read failed: the card reports the failure instead of claiming
+   *  the commit has no message. */
+  hoverError: boolean
+  onHoverEnter: (commit: GraphCommit, row: HTMLElement) => void
   onHoverLeave: () => void
-  /** Called only by mounted public-card content, after the platform's dwell. */
+  /** The hover path's bounded read; also the single-flight entry used by tests. */
   readPreview: (hash: string, signal?: AbortSignal) => Promise<string | null>
 } {
   const [selected, setSelected] = useState<GraphCommit | null>(null)
@@ -492,11 +504,13 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     return () => document.removeEventListener('keydown', onKey)
   }, [fileDiff, closeFileDiff])
 
-  const [hover, setHover] = useState<{ commit: GraphCommit; x: number; y: number } | null>(null)
+  const [hover, setHover] = useState<CommitHover | null>(null)
   const [hoverBody, setHoverBody] = useState<string | null>(null)
+  const [hoverError, setHoverError] = useState(false)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hoverHash = useRef<string | null>(null)
   const hoverRead = useRef<AbortController | null>(null)
+  const hoverScroll = useRef<(() => void) | null>(null)
   // The menu/layout/visibility may change during either the dwell or show read.
   const previewRef = useRef({ enabled: visible && !menuOpen && previewEnabled, serial: 0 })
   const previewAllowed = visible && !menuOpen && previewEnabled
@@ -514,17 +528,44 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     return d?.body ?? null
   }, [readDetail, scope])
 
-  const onHoverEnter = useCallback((commit: GraphCommit, x: number, y: number) => {
+  // The dwell belongs to one row. A scroll that moves that row cancels the
+  // preview instead of opening a card on the rectangle it had a moment ago;
+  // the listener only sees scrolls of the row's own ancestors, so scrolling
+  // another pane does not drop a card the user is reading.
+  const dropHover = useCallback(() => {
+    if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
+    hoverRead.current?.abort()
+    hoverRead.current = null
+    hoverHash.current = null
+    hoverScroll.current?.()
+    hoverScroll.current = null
+    setHover(null)
+    setHoverBody(null)
+    setHoverError(false)
+  }, [])
+
+  const onHoverEnter = useCallback((commit: GraphCommit, row: HTMLElement) => {
     if (!mounted.current || !previewRef.current.enabled || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
     const serial = previewRef.current.serial
     if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
     hoverRead.current?.abort()
     hoverRead.current = null
+    hoverScroll.current?.()
+    hoverScroll.current = null
+    if (typeof document !== 'undefined') {
+      const onScroll = (event: Event): void => {
+        const target = event.target
+        if (target instanceof Node && target.contains(row)) dropHover()
+      }
+      document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+      hoverScroll.current = () => document.removeEventListener('scroll', onScroll, { capture: true })
+    }
     hoverTimer.current = setTimeout(() => {
       if (!mounted.current || !previewRef.current.enabled || previewRef.current.serial !== serial
-        || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
+        || !pageVisibility.isVisible() || scopeRef.current.serial !== scope || !row.isConnected) return
       hoverHash.current = commit.hash
-      setHover({ commit, x, y })
+      setHover({ commit, anchorEl: row })
+      setHoverError(false)
       const cached = getReader().peek(commit.hash)
       if (cached !== undefined) { setHoverBody(cached.body); return }
       setHoverBody(null)
@@ -533,19 +574,13 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       void readPreview(commit.hash, intent.signal).then((body) => {
         if (intent.signal.aborted || hoverRead.current !== intent || !mounted.current || scopeRef.current.serial !== scope || previewRef.current.serial !== serial
           || !previewRef.current.enabled || !pageVisibility.isVisible() || hoverHash.current !== commit.hash) return
-        setHoverBody(body ?? '')
+        setHoverBody(body)
+        setHoverError(body === null)
       })
-    }, 260)
-  }, [getReader, readPreview, scope])
+    }, PREVIEW_DWELL_MS)
+  }, [dropHover, getReader, readPreview, scope])
 
-  const onHoverLeave = useCallback(() => {
-    if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
-    hoverRead.current?.abort()
-    hoverRead.current = null
-    hoverHash.current = null
-    setHover(null)
-    setHoverBody(null)
-  }, [])
+  const onHoverLeave = dropHover
 
   useEffect(() => { if (!previewAllowed) onHoverLeave() }, [previewAllowed, onHoverLeave])
   const resetScope = useRef(scope)
@@ -562,8 +597,8 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     detailReader.current?.cancelPreviews()
     onHoverLeave()
   }), [onHoverLeave])
-  // Invalidate callbacks and pending replies after teardown, including the
-  // public card's content read (which has no fallback hover timer).
+  // Invalidate callbacks and pending replies after teardown, including reads
+  // whose card was dismissed before the reply arrived.
   useLayoutEffect(() => {
     mounted.current = true
     return () => {
@@ -578,12 +613,14 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       hoverRead.current = null
       previewRef.current.serial += 1
       if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
+      hoverScroll.current?.()
+      hoverScroll.current = null
     }
   }, [])
 
   return {
     selected, detail, detailError, select, resyncSelected, clearSelection,
     fileDiff, fileDiffData, fileDiffError, fileDiffMode, setFileDiffMode, fileDiffExpanded, fileDiffDataExpanded, openFileDiff, closeFileDiff,
-    hover, hoverBody, onHoverEnter, onHoverLeave, readPreview,
+    hover, hoverBody, hoverError, onHoverEnter, onHoverLeave, readPreview,
   }
 }

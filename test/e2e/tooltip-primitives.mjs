@@ -39,11 +39,10 @@ try {
   await build({ stdin: { contents: [
     `import { PlatformTip, ShortTip } from ${JSON.stringify(resolve(sourceRoot, 'src/client/platform-tip.tsx'))};`,
     `import { InfoTip } from ${JSON.stringify(resolve(sourceRoot, 'src/client/info-tip.tsx'))};`,
-    `import { CommitPreview, CommitPreviewGroup } from ${JSON.stringify(resolve(sourceRoot, 'src/client/commit-hover-card.tsx'))};`,
     `import { TipSuppressedContext } from ${JSON.stringify(resolve(sourceRoot, 'src/client/tip-context.ts'))};`,
     `import { CSS as infoCSS } from ${JSON.stringify(resolve(sourceRoot, 'src/client/css/info-tip.ts'))};`,
     `import { CSS as fallbackCSS } from ${JSON.stringify(resolve(sourceRoot, 'src/client/css/config.ts'))};`,
-    'window.tipAdapters = {PlatformTip, ShortTip, InfoTip, CommitPreview, CommitPreviewGroup, TipSuppressedContext};',
+    'window.tipAdapters = {PlatformTip, ShortTip, InfoTip, TipSuppressedContext};',
     'window.tipAdapterCSS = infoCSS + fallbackCSS;',
   ].join('\n'), resolveDir: DIR }, bundle: true, format: 'iife', platform: 'browser',
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
@@ -59,29 +58,21 @@ try {
   await page.evaluate(() => {
     const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
     let setDisabled
-    window.fixtureCalls = { clicks: 0, mounts: 0 }
+    window.fixtureCalls = { clicks: 0 }
     window.currentLabel = 'resolved label'
-    function Content({ name }) {
-      R.useEffect(() => { window.fixtureCalls.mounts++; return () => { window.fixtureCalls.mounts-- } }, [])
-      return R.createElement('div', { 'data-card-content': name }, name)
-    }
     function App() {
       const [disabled, update] = R.useState(false); setDisabled = update
       return R.createElement('div', { style: { display: 'flex', gap: 30, padding: 20 } },
         R.createElement(P.Tooltip, { label: () => window.currentLabel, portal: true, disabled },
           R.createElement('button', { id: 'short', onClick: () => { window.fixtureCalls.clicks++ } }, 'short')),
         R.createElement(P.Tooltip, { label: 'disabled explanation', portal: true },
-          R.createElement('span', { id: 'disabled-shell', tabIndex: 0 }, R.createElement('button', { disabled: true }, 'unavailable'))),
-        R.createElement(P.HoverCardGroup, null,
-          ...['first', 'second'].map((name) => R.createElement(P.HoverCard, { key: name, grouped: true, inline: true, disabled,
-            openDelayMs: 25, anchor: R.createElement('button', { id: name }, name), content: R.createElement(Content, { name }) }))))
+          R.createElement('span', { id: 'disabled-shell', tabIndex: 0 }, R.createElement('button', { disabled: true }, 'unavailable'))))
     }
     window.primitiveRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
     window.primitiveRoot.render(R.createElement(App))
     window.disableFixture = (disabled) => setDisabled(disabled)
   })
   await page.locator('#short').waitFor()
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 0, 'closed cards never mount content')
   await page.locator('#short').hover()
   await page.getByRole('tooltip').waitFor()
   assert.equal(await page.getByRole('tooltip').textContent(), 'resolved label')
@@ -99,26 +90,8 @@ try {
   await page.locator('#short').evaluate((node) => node.blur())
   await page.getByRole('tooltip').filter({ hasText: 'disabled explanation' }).waitFor()
   assert.equal(await page.locator('#disabled-shell button').isDisabled(), true, 'explanation does not enable the action')
-  await page.locator('#first').hover()
-  await page.locator('[data-card-content="first"]').waitFor()
-  assert.equal(await page.locator('[data-fixture-tip-surface="info"]').evaluate((node) => node.parentElement === document.body), true)
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 1)
-  const rect = await page.locator('[data-fixture-tip-surface="info"]').boundingBox()
-  await page.mouse.move(rect.x + 10, rect.y + 10, { steps: 4 })
-  assert.equal(await page.locator('[data-card-content="first"]').count(), 1, 'pointer grace allows entry into portalled card')
-  await page.locator('#first').evaluate((node) => node.dispatchEvent(new PointerEvent('pointerout', {
-    bubbles: true, pointerType: 'mouse', relatedTarget: window,
-  })))
-  await page.locator('[data-card-content="first"]').waitFor({ state: 'detached' })
-  assert.deepEqual(errors, [], 'leaving toward Window is not a Node.contains argument')
-  await page.locator('#first').hover()
-  await page.locator('[data-card-content="first"]').waitFor()
-  await page.locator('#second').hover()
-  await page.locator('[data-card-content="second"]').waitFor()
-  assert.equal(await page.locator('[data-card-content="first"]').count(), 0, 'group owns at most one mounted content')
+  assert.deepEqual(errors, [], 'no console errors or warnings while the tooltip fixture runs')
   await page.evaluate(() => window.disableFixture(true))
-  await page.locator('[data-card-content]').waitFor({ state: 'detached' })
-  assert.equal(await page.evaluate(() => window.fixtureCalls.mounts), 0, 'disabled cards release mounted content')
   await page.locator('#short').hover()
   assert.equal(await page.getByRole('tooltip').count(), 0, 'disabled tooltip is suppressed')
   await page.evaluate(() => window.primitiveRoot.unmount())
@@ -213,24 +186,21 @@ try {
     const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
     window.touchRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
     window.touchRoot.render(R.createElement('div', null,
-      R.createElement(P.Tooltip, { label: 'touch tooltip', portal: true }, R.createElement('button', { id: 'touch-short' }, 'short')),
-      R.createElement(P.HoverCard, { inline: true, anchor: R.createElement('button', { id: 'touch-card' }, 'card'),
-        content: R.createElement('div', { id: 'touch-content' }, 'info') })))
+      R.createElement(P.Tooltip, { label: 'touch tooltip', portal: true }, R.createElement('button', { id: 'touch-short' }, 'short'))))
   })
   await touch.locator('#touch-short').tap()
-  await touch.locator('#touch-card').tap()
   await touch.evaluate(async () => {
     // Flush both tap-triggered focus and any wrongly scheduled zero-delay mount.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
-  assert.equal(await touch.locator('[data-fixture-tip-surface], #touch-content').count(), 0, 'touch never raises hover or focus tips')
+  assert.equal(await touch.locator('[data-fixture-tip-surface]').count(), 0, 'touch never raises hover or focus tips')
   // This checks the stand-in's event path only. Real hover capability media
   // queries and published primitives are exercised in alpha4-ui.mjs.
   await touch.locator('#touch-short').hover()
   await touch.getByRole('tooltip').waitFor()
   assert.equal(await touch.getByRole('tooltip').textContent(), 'touch tooltip', 'fixture mouse events remain reachable after touch input')
   await touch.close()
-  for (const mode of ['memo', 'no-hover', 'no-group', 'no-tooltip', 'legacy']) {
+  for (const mode of ['memo', 'no-tooltip', 'legacy']) {
     const adapterPage = await browser.newPage({ hasTouch: mode === 'legacy', viewport: { width: 900, height: 700 } })
     const adapterErrors = []
     adapterPage.on('pageerror', (error) => adapterErrors.push(error.message))
@@ -240,9 +210,7 @@ try {
     await adapterPage.evaluate((mode) => {
       const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
       window.adapterMode = mode
-      if (mode === 'memo') for (const name of ['Tooltip', 'HoverCard', 'HoverCardGroup']) P[name] = R.memo(P[name])
-      if (mode === 'no-hover') { P.HoverCard = undefined; P.HoverCardGroup = undefined }
-      if (mode === 'no-group') P.HoverCardGroup = undefined
+      if (mode === 'memo') P.Tooltip = R.memo(P.Tooltip)
       if (mode === 'no-tooltip') P.Tooltip = undefined
       if (mode === 'legacy') P.Tooltip = function LegacyTooltip(props) {
         const [open, setOpen] = R.useState(false)
@@ -261,7 +229,6 @@ try {
     await adapterPage.addStyleTag({ content: await adapterPage.evaluate(() => window.tipAdapterCSS) })
     await adapterPage.evaluate(() => {
       const R = window.React, A = window.tipAdapters
-      window.adapterReads = []; window.adapterClicks = 0
       function App() {
         const [suppressed, setSuppressed] = R.useState(false)
         const [disabled, setDisabled] = R.useState(window.adapterMode === 'legacy')
@@ -272,25 +239,17 @@ try {
         window.adapterDisableTip = setTipDisabled
         window.adapterDisableInfo = setInfoDisabled
         window.adapterDisabled = setDisabled
-        const widthAnchorRef = R.useRef(null)
         window.adapterSuppress = setSuppressed
         return R.createElement(A.TipSuppressedContext.Provider, { value: suppressed },
-          R.createElement('div', { ref: widthAnchorRef, style: { display: 'flex', gap: 20, padding: 20 } },
+          R.createElement('div', { style: { display: 'flex', gap: 20, padding: 20 } },
             R.createElement(A.ShortTip, { label: () => view === 0 ? 'adapter short' : 'adapter changed view', resetKey: view, disabled: tipDisabled }, R.createElement('button', { id: 'adapter-short', disabled }, 'short')),
             R.createElement(A.ShortTip, { label: 'adapter next short' }, R.createElement('button', { id: 'adapter-next-short' }, 'next short')),
-            R.createElement(A.InfoTip, { content: 'adapter information', disabled: infoDisabled }, R.createElement('button', { id: 'adapter-info' }, 'info')),
-            R.createElement(A.CommitPreviewGroup, null, R.createElement(A.CommitPreview, {
-              anchor: R.createElement('button', { id: 'adapter-preview', onClick: () => { window.adapterClicks++ } }, 'preview'),
-              disabled: false, scope: 'fixture', widthAnchorRef,
-              commit: { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', subject: 'adapter subject', author: 'author', dateIso: '2026-01-01T00:00:00Z' },
-              readPreview: async (hash) => { window.adapterReads.push(hash); return '' }, t: (key) => key,
-            }))))
+            R.createElement(A.InfoTip, { content: 'adapter information', disabled: infoDisabled }, R.createElement('button', { id: 'adapter-info' }, 'info'))))
       }
       window.adapterRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
       window.adapterRoot.render(R.createElement(App))
     })
     await adapterPage.locator('#adapter-short').waitFor()
-    assert.deepEqual(await adapterPage.evaluate(() => window.adapterReads), [], `${mode}: closed preview does not read`)
     if (mode === 'legacy') {
       await adapterPage.evaluate(() => { window.originalAdapterButton = document.getElementById('adapter-short') })
       await adapterPage.locator('.gp-tip-wrap').filter({ has: adapterPage.locator('#adapter-short') }).tap()
@@ -346,18 +305,8 @@ try {
     await adapterPage.evaluate(() => window.adapterDisableInfo(false))
     assert.equal(await adapterPage.evaluate(() => document.getElementById('adapter-info') === window.infoActionNode && document.activeElement === window.infoActionNode), true, `${mode}: restoring information keeps the same action too`)
     await adapterPage.evaluate(() => document.activeElement.blur())
-    await adapterPage.locator('#adapter-preview').hover()
-    if (mode === 'no-hover') {
-      await adapterPage.locator('#adapter-preview').click()
-      assert.equal(await adapterPage.evaluate(() => window.adapterClicks), 1, 'missing HoverCard preserves preview anchor action')
-      assert.deepEqual(await adapterPage.evaluate(() => window.adapterReads), [], 'missing HoverCard never starts invisible preview reads')
-    } else {
-      await adapterPage.locator('[data-gp-tip-kind="detail"]').waitFor()
-      await adapterPage.waitForFunction(() => document.querySelector('.gp-hovercard__loading')?.textContent === 'overview.noMessage')
-      assert.equal(await adapterPage.evaluate(() => window.adapterReads.length), 1, `${mode}: visible preview reads once, including without Group`)
-    }
     await adapterPage.evaluate(() => window.adapterSuppress(true))
-    await adapterPage.locator('[data-gp-tip-kind="detail"], [role="tooltip"]').waitFor({ state: 'detached' })
+    await adapterPage.locator('[role="tooltip"]').waitFor({ state: 'detached' })
     assert.equal(await adapterPage.getByRole('tooltip').count(), 0, `${mode}: suppression closes public or fallback surfaces`)
     assert.deepEqual(adapterErrors, [], `${mode}: no adapter runtime warnings`)
     await adapterPage.close()

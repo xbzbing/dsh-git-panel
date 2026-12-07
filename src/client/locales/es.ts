@@ -215,6 +215,7 @@ export const es: Record<GitKey, string> = {
   'overview.last30d': 'Últimos 30 días',
   'overview.selectCommit': 'Seleccione una confirmación para ver los detalles',
   'overview.noMessage': '(sin cuerpo de confirmación)',
+  'overview.previewMore': 'Haz clic en la fila para ver el mensaje completo',
   'overview.noResults': 'No hay confirmaciones que coincidan',
   'overview.loadFailed': 'Error al cargar',
   'overview.detailFailed': 'Error al cargar los detalles',

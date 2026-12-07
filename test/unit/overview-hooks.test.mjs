@@ -25,6 +25,8 @@ function historyRemote(page) {
 
 /** A full object id, so topology fixtures read as real hashes. */
 const H = (c) => c.repeat(40)
+/** The row element a preview anchors to; the card reads its rectangle itself. */
+const ROW = { isConnected: true }
 const FILTERED = { ref: null, search: 'x', author: '', since: '' }
 
 test('useHistory loads page 0 on mount and appends on loadMore', async () => {
@@ -720,7 +722,7 @@ test('useCommitDetail hover writes go through the same LRU cap (no unbounded gro
   // hover fetch is debounced (~260ms), so wait past it before settling.
   const past = () => new Promise((r) => setTimeout(r, 300))
   for (let i = 0; i < 55; i++) {
-    h.value.onHoverEnter({ hash: 'h' + i }, 0, 0)
+    h.value.onHoverEnter({ hash: 'h' + i }, ROW)
     await past()
     await h.settle()
     h.value.onHoverLeave()
@@ -742,7 +744,7 @@ test('useCommitDetail raises no hover card while a menu is open', async () => {
   const state = { menuOpen: false }
   const h = mount(() => useCommitDetail(remote, 's', 'unified', true, state.menuOpen))
   const past = () => new Promise((r) => setTimeout(r, 300))
-  h.value.onHoverEnter({ hash: H('a') }, 1, 1)
+  h.value.onHoverEnter({ hash: H('a') }, ROW)
   await past(); await h.settle()
   assert.ok(h.value.hover, 'the card is up before any menu opens')
 
@@ -750,13 +752,13 @@ test('useCommitDetail raises no hover card while a menu is open', async () => {
   h.rerender(); await h.settle()
   assert.equal(h.value.hover, null, 'opening a menu drops the card already shown')
 
-  h.value.onHoverEnter({ hash: H('b') }, 2, 2)
+  h.value.onHoverEnter({ hash: H('b') }, ROW)
   await past(); await h.settle()
   assert.equal(h.value.hover, null, 'a row hovered under an open menu raises nothing')
 
   state.menuOpen = false
   h.rerender(); await h.settle()
-  h.value.onHoverEnter({ hash: H('b') }, 2, 2)
+  h.value.onHoverEnter({ hash: H('b') }, ROW)
   await past(); await h.settle()
   assert.ok(h.value.hover, 'the card returns once the menu closes')
   h.unmount()
@@ -766,7 +768,7 @@ test('useCommitDetail cancels a pending hover when the menu opens mid-debounce',
   const remote = showRemote({ n: 0 })
   const state = { menuOpen: false }
   const h = mount(() => useCommitDetail(remote, 's', 'unified', true, state.menuOpen))
-  h.value.onHoverEnter({ hash: H('c') }, 1, 1)
+  h.value.onHoverEnter({ hash: H('c') }, ROW)
   // Past the enter but well inside the 260ms debounce: the right-click that
   // opens the menu lands in this window.
   await new Promise((r) => setTimeout(r, 100))
@@ -893,4 +895,47 @@ test('useCommitDetail closed preview gates discard queued demand before any drai
   await h.settle()
   assert.equal(requests.length, 3, 'a completed active read cannot drain hidden preview work')
   assert.equal(h.value.detail.body, 'selected', 'hiding preview consumers never cancels selection')
+})
+
+test('useCommitDetail keeps a failed preview read separate from an empty message', async () => {
+  let fail = true
+  const remote = {
+    query: async (req) => {
+      if (req.query.kind !== 'show') return { ok: true, value: { kind: req.query.kind } }
+      return fail
+        ? { ok: false, error: { code: 'git-timeout' } }
+        : { ok: true, value: { kind: 'show', ref: req.query.ref, commit: { hash: req.query.ref }, body: '', stats: [], insertions: 0, deletions: 0 } }
+    },
+  }
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  const past = () => new Promise((r) => setTimeout(r, 300))
+  h.value.onHoverEnter({ hash: H('f') }, ROW)
+  await past(); await h.settle()
+  assert.ok(h.value.hover, 'the card is up')
+  assert.equal(h.value.hoverBody, null, 'a failed read publishes no body')
+  assert.equal(h.value.hoverError, true, 'the failure is not rendered as an empty message')
+  h.value.onHoverLeave(); await h.settle()
+  assert.equal(h.value.hoverError, false, 'dismissing the card clears the failure')
+  // A successful read of a commit without a body is a different state: no error,
+  // an empty body, and the card says so itself.
+  fail = false
+  h.value.onHoverEnter({ hash: H('g') }, ROW)
+  await past(); await h.settle()
+  assert.equal(h.value.hoverBody, '', 'an empty body is published as an empty string')
+  assert.equal(h.value.hoverError, false, 'an empty message is not a read failure')
+  h.unmount()
+})
+
+test('useCommitDetail cancels the dwell when its row is gone before the card opens', async () => {
+  const remote = showRemote({ n: 0 })
+  const h = mount(() => useCommitDetail(remote, 's', 'unified'))
+  const row = { isConnected: true }
+  h.value.onHoverEnter({ hash: H('d') }, row)
+  // The virtual window slid the row out during the dwell: the timer must not
+  // open a card anchored to a node that is no longer in the document.
+  row.isConnected = false
+  await new Promise((r) => setTimeout(r, 300))
+  await h.settle()
+  assert.equal(h.value.hover, null, 'a detached row raises no card')
+  h.unmount()
 })

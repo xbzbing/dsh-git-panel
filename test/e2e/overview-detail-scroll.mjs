@@ -150,6 +150,30 @@ try {
     `a long body still overflows into a scrollport (content ${out.long.scrollH}px vs pane ${out.long.clientH}px)`,
   )
 
+  // 3. The hover preview is read-only: the pointer must never land on the card.
+  // The row sits near the top of the list, so the card opens below it — the
+  // exact place a downward scan would otherwise enter.
+  await page.locator('.gp-commit-row').first().hover()
+  await page.locator('[data-gp-tip-kind="detail"]').waitFor()
+  out.preview = await page.evaluate(() => {
+    const el = document.querySelector('[data-gp-tip-kind="detail"]')
+    const row = document.querySelector('.gp-commit-row')
+    const card = el.getBoundingClientRect()
+    const anchor = row.getBoundingClientRect()
+    const hit = document.elementFromPoint(card.left + card.width / 2, card.top + Math.min(20, card.height / 2))
+    return {
+      pointerEvents: getComputedStyle(el).pointerEvents,
+      top: Math.round(card.top),
+      rowBottom: Math.round(anchor.bottom),
+      insideHitsCard: hit === el || el.contains(hit),
+    }
+  })
+  assert.equal(out.preview.pointerEvents, 'none', 'the preview card ignores the pointer')
+  assert.equal(out.preview.insideHitsCard, false, 'a point over the card resolves to the list underneath')
+  assert.ok(out.preview.top >= out.preview.rowBottom, `the card opens below its row (${out.preview.top} >= ${out.preview.rowBottom})`)
+  await page.mouse.move(640, 840)
+  await page.locator('[data-gp-tip-kind="detail"]').waitFor({ state: 'detached' })
+
   assert.deepEqual(errors, [], 'no console errors')
   console.log('e2e/overview-detail-scroll: all assertions passed', JSON.stringify(out))
 } finally {

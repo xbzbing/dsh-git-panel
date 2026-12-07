@@ -215,6 +215,7 @@ export const ja: Record<GitKey, string> = {
   'overview.last30d': '過去 30 日',
   'overview.selectCommit': 'コミットを選択すると詳細を表示します',
   'overview.noMessage': '（コミット本文なし）',
+  'overview.previewMore': '行をクリックすると全文を表示',
   'overview.noResults': '一致するコミットはありません',
   'overview.loadFailed': '読み込みに失敗しました',
   'overview.detailFailed': '詳細の読み込みに失敗しました',
