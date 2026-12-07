@@ -62,7 +62,7 @@ import { BranchScroll, renderBranchSheet, type BranchTrees } from './overview-br
 import type { OverviewMenuCommands, OverviewMenuFacts } from './overview-menu.js'
 import { MENU_KIND } from './menu-owners.js'
 import type { PanelMenu } from './menu-bindings.js'
-import { CommitRow, renderFileTree, renderHoverCard } from './overview-rows.js'
+import { CommitRow, renderCommitPreview, renderFileTree } from './overview-rows.js'
 import { renderFileDiffModal } from './overview-filediff.js'
 import { diffReviewOf, type ReviewHost } from './DiffReviewBar.js'
 
@@ -1675,7 +1675,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     rightCol.divider,
     // right: detail
     h('div', { key: 'right', className: 'gp-col gp-col--right gp-detail', style: { flex: `0 0 ${rightCol.width}px` } }, detailBody),
-    // hover card: read-only full message (comment) of the hovered commit
-    tipSuppressed ? null : renderHoverCard(detail.hover, detail.hoverBody, t, detail.onHoverLeave),
+    // read-only preview of the hovered commit's message (the detail pane owns
+    // the complete text)
+    tipSuppressed ? null : renderCommitPreview(detail.hover, detail.hoverBody, detail.hoverError, t, detail.onHoverLeave),
   ])
 }

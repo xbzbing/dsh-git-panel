@@ -12,6 +12,7 @@ import { useVisibleRequest } from './use-visible-request.js'
 import { pageVisibility } from './visibility.js'
 import type { QueryKey } from './query-key.js'
 import { CommitShowReader, type ShowPriority } from './commit-show-reader.js'
+import { PREVIEW_DWELL_MS } from './preview-fit.js'
 
 const PAGE = 100
 
@@ -315,18 +316,12 @@ export function useHistory(
   return { commits, topology, appliedFilter, total, loading, listError, pathSearchSupport, pathSearchUnsupported, hasMore, listRef, loadMore }
 }
 
-/** Row rectangle a commit preview anchors to; the card never follows the pointer. */
-export interface CommitHoverAnchor {
-  readonly left: number
-  readonly top: number
-  readonly right: number
-  readonly bottom: number
-  readonly width: number
-}
-
 export interface CommitHover {
   readonly commit: GraphCommit
-  readonly anchor: CommitHoverAnchor
+  /** The row the card anchors to. The card reads its rectangle at open and on
+   *  every re-measure, so a reflow between the dwell and the open cannot leave
+   *  it on a stale position. */
+  readonly anchorEl: HTMLElement
 }
 
 /**
@@ -367,7 +362,10 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
   closeFileDiff: () => void
   hover: CommitHover | null
   hoverBody: string | null
-  onHoverEnter: (commit: GraphCommit, anchor: CommitHoverAnchor) => void
+  /** The preview read failed: the card reports the failure instead of claiming
+   *  the commit has no message. */
+  hoverError: boolean
+  onHoverEnter: (commit: GraphCommit, row: HTMLElement) => void
   onHoverLeave: () => void
   /** The hover path's bounded read; also the single-flight entry used by tests. */
   readPreview: (hash: string, signal?: AbortSignal) => Promise<string | null>
@@ -508,9 +506,11 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
 
   const [hover, setHover] = useState<CommitHover | null>(null)
   const [hoverBody, setHoverBody] = useState<string | null>(null)
+  const [hoverError, setHoverError] = useState(false)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hoverHash = useRef<string | null>(null)
   const hoverRead = useRef<AbortController | null>(null)
+  const hoverScroll = useRef<(() => void) | null>(null)
   // The menu/layout/visibility may change during either the dwell or show read.
   const previewRef = useRef({ enabled: visible && !menuOpen && previewEnabled, serial: 0 })
   const previewAllowed = visible && !menuOpen && previewEnabled
@@ -528,17 +528,44 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     return d?.body ?? null
   }, [readDetail, scope])
 
-  const onHoverEnter = useCallback((commit: GraphCommit, anchor: CommitHoverAnchor) => {
+  // The dwell belongs to one row. A scroll that moves that row cancels the
+  // preview instead of opening a card on the rectangle it had a moment ago;
+  // the listener only sees scrolls of the row's own ancestors, so scrolling
+  // another pane does not drop a card the user is reading.
+  const dropHover = useCallback(() => {
+    if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
+    hoverRead.current?.abort()
+    hoverRead.current = null
+    hoverHash.current = null
+    hoverScroll.current?.()
+    hoverScroll.current = null
+    setHover(null)
+    setHoverBody(null)
+    setHoverError(false)
+  }, [])
+
+  const onHoverEnter = useCallback((commit: GraphCommit, row: HTMLElement) => {
     if (!mounted.current || !previewRef.current.enabled || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
     const serial = previewRef.current.serial
     if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
     hoverRead.current?.abort()
     hoverRead.current = null
+    hoverScroll.current?.()
+    hoverScroll.current = null
+    if (typeof document !== 'undefined') {
+      const onScroll = (event: Event): void => {
+        const target = event.target
+        if (target instanceof Node && target.contains(row)) dropHover()
+      }
+      document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+      hoverScroll.current = () => document.removeEventListener('scroll', onScroll, { capture: true })
+    }
     hoverTimer.current = setTimeout(() => {
       if (!mounted.current || !previewRef.current.enabled || previewRef.current.serial !== serial
-        || !pageVisibility.isVisible() || scopeRef.current.serial !== scope) return
+        || !pageVisibility.isVisible() || scopeRef.current.serial !== scope || !row.isConnected) return
       hoverHash.current = commit.hash
-      setHover({ commit, anchor })
+      setHover({ commit, anchorEl: row })
+      setHoverError(false)
       const cached = getReader().peek(commit.hash)
       if (cached !== undefined) { setHoverBody(cached.body); return }
       setHoverBody(null)
@@ -547,19 +574,13 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       void readPreview(commit.hash, intent.signal).then((body) => {
         if (intent.signal.aborted || hoverRead.current !== intent || !mounted.current || scopeRef.current.serial !== scope || previewRef.current.serial !== serial
           || !previewRef.current.enabled || !pageVisibility.isVisible() || hoverHash.current !== commit.hash) return
-        setHoverBody(body ?? '')
+        setHoverBody(body)
+        setHoverError(body === null)
       })
-    }, 260)
-  }, [getReader, readPreview, scope])
+    }, PREVIEW_DWELL_MS)
+  }, [dropHover, getReader, readPreview, scope])
 
-  const onHoverLeave = useCallback(() => {
-    if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
-    hoverRead.current?.abort()
-    hoverRead.current = null
-    hoverHash.current = null
-    setHover(null)
-    setHoverBody(null)
-  }, [])
+  const onHoverLeave = dropHover
 
   useEffect(() => { if (!previewAllowed) onHoverLeave() }, [previewAllowed, onHoverLeave])
   const resetScope = useRef(scope)
@@ -592,12 +613,14 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
       hoverRead.current = null
       previewRef.current.serial += 1
       if (hoverTimer.current !== undefined) clearTimeout(hoverTimer.current)
+      hoverScroll.current?.()
+      hoverScroll.current = null
     }
   }, [])
 
   return {
     selected, detail, detailError, select, resyncSelected, clearSelection,
     fileDiff, fileDiffData, fileDiffError, fileDiffMode, setFileDiffMode, fileDiffExpanded, fileDiffDataExpanded, openFileDiff, closeFileDiff,
-    hover, hoverBody, onHoverEnter, onHoverLeave, readPreview,
+    hover, hoverBody, hoverError, onHoverEnter, onHoverLeave, readPreview,
   }
 }

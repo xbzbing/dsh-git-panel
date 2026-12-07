@@ -215,6 +215,7 @@ export const en: Record<GitKey, string> = {
   'overview.last30d': 'Last 30 days',
   'overview.selectCommit': 'Select a commit to see details',
   'overview.noMessage': '(no commit body)',
+  'overview.previewMore': 'Click the row for the full message',
   'overview.noResults': 'No matching commits',
   'overview.loadFailed': 'Load failed',
   'overview.detailFailed': 'Failed to load details',

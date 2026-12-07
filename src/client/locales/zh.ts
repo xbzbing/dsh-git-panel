@@ -222,6 +222,7 @@ export const zh = {
   'overview.last30d': '近 30 天',
   'overview.selectCommit': '选择一个提交查看详情',
   'overview.noMessage': '（无提交正文）',
+  'overview.previewMore': '点击行查看完整信息',
   'overview.noResults': '没有匹配的提交',
   'overview.loadFailed': '加载失败',
   'overview.detailFailed': '详情加载失败',

@@ -215,6 +215,7 @@ export const ru: Record<GitKey, string> = {
   'overview.last30d': 'За 30 дней',
   'overview.selectCommit': 'Выберите фиксацию, чтобы увидеть подробности',
   'overview.noMessage': '(нет описания фиксации)',
+  'overview.previewMore': 'Нажмите на строку, чтобы увидеть сообщение целиком',
   'overview.noResults': 'Нет подходящих фиксаций',
   'overview.loadFailed': 'Ошибка загрузки',
   'overview.detailFailed': 'Не удалось загрузить подробности',

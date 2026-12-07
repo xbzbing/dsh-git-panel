@@ -1,96 +1,180 @@
 /**
  * Rows of the overview surfaces: the commit row (history list), the changed-file
- * tree (detail pane) and the hover card that shows a commit's full message.
- * Split out of OverviewTab so the row memo and its props live next to the JSX
- * they guard, and the tab file keeps only orchestration.
+ * tree (detail pane) and the read-only preview of a commit message. Split out of
+ * OverviewTab so the row memo and its props live next to the JSX they guard, and
+ * the tab file keeps only orchestration.
  */
-import { createElement as h, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FocusEvent as ReactFocusEvent, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GraphCommit } from './types.js'
 import type { GitKey } from './locales.js'
-import type { CommitHover, CommitHoverAnchor } from './overview-hooks.js'
+import type { CommitHover } from './overview-hooks.js'
 import { ChevronIcon } from './icons.js'
 import { CommitGraph } from './CommitGraph.js'
 import type { GraphRow } from './git-graph.js'
 import type { buildFileTree } from './file-tree.js'
 import { absoluteDateTime, absoluteTime, timeAgo } from './time.js'
 import { statusChar, statusClass } from './status.js'
+import { clipPreviewBody, fitPreview } from './preview-fit.js'
 
-export interface HoverCardCbs {
+export interface PreviewCardCbs {
   t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
-export function renderHoverCard(
+export function renderCommitPreview(
   hover: CommitHover | null,
   body: string | null,
-  t: HoverCardCbs['t'],
+  failed: boolean,
+  t: PreviewCardCbs['t'],
   onDismiss: () => void,
 ): JSX.Element | null {
   if (hover === null || typeof document === 'undefined') return null
-  return createPortal(h(CommitPreviewCard, { key: hover.commit.hash, hover, body, t, onDismiss }), document.body, 'commit-hovercard')
+  return createPortal(h(CommitPreviewCard, { key: hover.commit.hash, hover, body, failed, t, onDismiss }), document.body, 'commit-hovercard')
 }
 
-const CARD_GAP = 8
-const CARD_INSET = 24
-const CARD_MARGIN = 8
-const CARD_MIN_WIDTH = 240
+/** The vertical band the card must stay inside: its panel, not the window. */
+function previewBandOf(row: HTMLElement, viewportHeight: number): { top: number; bottom: number } {
+  const panel = row.closest('.gp-panel')
+  const rect = panel === null ? undefined : panel.getBoundingClientRect()
+  if (rect === undefined) return { top: 0, bottom: viewportHeight }
+  return { top: Math.max(0, rect.top), bottom: Math.min(viewportHeight, rect.bottom) }
+}
 
-/** Capture the row rectangle before scroll or reflow can move it. */
-function hoverAnchorOf(el: HTMLElement): CommitHoverAnchor {
-  const rect = el.getBoundingClientRect()
-  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width }
+interface CardBox {
+  readonly top: number
+  readonly left: number
+  readonly width: number
+  readonly maxHeight: number
+  /** The body is taller than the space it got: the card says where the rest is. */
+  readonly overflow: boolean
 }
 
 /**
- * Read-only preview of a commit's full message. It carries no pointer
- * interaction on purpose: hovering a row previews, clicking opens the detail,
- * and the card must never capture the cursor while the list is being scanned.
+ * Read-only preview of a commit's message. It carries no pointer interaction on
+ * purpose: hovering a row previews, clicking opens the detail, and the card must
+ * never capture the cursor while the list is being scanned. A press inside its
+ * rectangle is swallowed, so the covered row underneath is never selected by a
+ * click the user aimed at the card.
  */
-function CommitPreviewCard({ hover, body, t, onDismiss }: {
+function CommitPreviewCard({ hover, body, failed, t, onDismiss }: {
   hover: CommitHover
   body: string | null
-  t: HoverCardCbs['t']
+  failed: boolean
+  t: PreviewCardCbs['t']
   onDismiss: () => void
 }): JSX.Element {
   const cardRef = useRef<HTMLDivElement | null>(null)
-  const [top, setTop] = useState<number | null>(null)
-  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined)
-  const viewportWidth = typeof window === 'undefined' ? 1200 : window.innerWidth
-  const width = Math.max(CARD_MIN_WIDTH, Math.min(hover.anchor.width - CARD_INSET * 2, viewportWidth - CARD_MARGIN * 2))
-  const left = Math.max(CARD_MARGIN, Math.min(hover.anchor.left + CARD_INSET, viewportWidth - width - CARD_MARGIN))
-  // The card is below the row when it fits, otherwise above it. Measuring after
-  // paint keeps a late-arriving body from pushing the card off the viewport.
-  useLayoutEffect(() => {
+  const [box, setBox] = useState<CardBox | null>(null)
+  const clip = useMemo(() => clipPreviewBody(body ?? ''), [body])
+  // The body arrives after the first paint, the row moves with a reflow and the
+  // panel resizes, so the placement is re-measured after every render. A pass
+  // that computes the same numbers hands React its previous state and stops.
+  const place = useCallback((): void => {
     const el = cardRef.current
     if (el === null) return
-    const place = (): void => {
-      const height = el.offsetHeight
-      const below = hover.anchor.bottom + CARD_GAP
-      const above = hover.anchor.top - CARD_GAP - height
-      const next = below + height <= window.innerHeight - CARD_MARGIN ? below : Math.max(CARD_MARGIN, above)
-      setTop(next)
-      setMaxHeight(Math.max(160, Math.min(Math.round(window.innerHeight * 0.6), window.innerHeight - CARD_MARGIN - next)))
-    }
-    place()
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    const row = hover.anchorEl
+    if (!row.isConnected) { onDismiss(); return }
+    const anchor = row.getBoundingClientRect()
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    const fit = fitPreview(
+      { left: anchor.left, top: anchor.top, right: anchor.right, bottom: anchor.bottom, width: anchor.width },
+      el.offsetHeight,
+      viewport,
+      previewBandOf(row, viewport.height),
+    )
+    // A panel with no room beside the row gets no preview: a stub that covers
+    // the row (or paints outside the panel) is worse than none.
+    if (fit === null) { onDismiss(); return }
+    const bodyEl = el.querySelector('.gp-hovercard__body')
+    const overflow = bodyEl !== null && bodyEl.scrollHeight - bodyEl.clientHeight > 1
+    setBox((prev) => prev !== null && prev.top === fit.top && prev.left === fit.left && prev.width === fit.width
+      && prev.maxHeight === fit.maxHeight && prev.overflow === overflow
+      ? prev
+      : { top: fit.top, left: fit.left, width: fit.width, maxHeight: fit.maxHeight, overflow })
+  }, [hover, onDismiss])
+  useLayoutEffect(() => { place() })
+  useEffect(() => {
+    const el = cardRef.current
+    if (el === null) return
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { place() })
     observer?.observe(el)
+    // A panel resize moves the anchor row without resizing the card.
+    const panel = hover.anchorEl.closest('.gp-panel')
+    if (panel !== null) observer?.observe(panel)
     window.addEventListener('resize', place)
     return () => { observer?.disconnect(); window.removeEventListener('resize', place) }
-  }, [hover, body])
-  // A row-anchored card cannot follow the list, so a scroll closes it instead
-  // of leaving it floating over rows it no longer describes.
+  }, [place, hover.anchorEl])
+  // The card itself ignores the pointer, so a press inside its rectangle would
+  // reach the row it covers. Swallow exactly that gesture — a press on a covered
+  // row, and the focus a mousedown would move into it — then drop the card. A
+  // toolbar, the list background or an overlay above the card passes through.
   useEffect(() => {
-    const dismiss = (): void => onDismiss()
-    window.addEventListener('scroll', dismiss, true)
-    return () => window.removeEventListener('scroll', dismiss, true)
+    const coveredRow = (event: MouseEvent): Element | null => {
+      const el = cardRef.current
+      if (el === null) return null
+      const card = el.getBoundingClientRect()
+      if (event.clientX < card.left || event.clientX > card.right || event.clientY < card.top || event.clientY > card.bottom) return null
+      const target = event.target
+      if (!(target instanceof Element)) return null
+      const row = target.closest('.gp-commit-row')
+      // The anchor row wins: a press on it is a normal row interaction.
+      return row === hover.anchorEl ? null : row
+    }
+    const hold = (event: MouseEvent): void => {
+      if (coveredRow(event) === null) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    const dismiss = (event: MouseEvent): void => {
+      if (coveredRow(event) === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      onDismiss()
+    }
+    document.addEventListener('mousedown', hold, true)
+    document.addEventListener('click', dismiss, true)
+    document.addEventListener('auxclick', dismiss, true)
+    document.addEventListener('contextmenu', dismiss, true)
+    return () => {
+      document.removeEventListener('mousedown', hold, true)
+      document.removeEventListener('click', dismiss, true)
+      document.removeEventListener('auxclick', dismiss, true)
+      document.removeEventListener('contextmenu', dismiss, true)
+    }
+  }, [hover, onDismiss])
+  // Escape closes the preview, like the platform hover surfaces. It stays the
+  // owner's key: no stopPropagation, so an open modal still handles its own Escape.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onDismiss() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
   }, [onDismiss])
+  // The card is `aria-hidden`: the status marks stay visual, the detail pane is
+  // the announced surface.
+  const status = failed
+    ? h('div', { key: 'f', className: 'gp-hovercard__status' }, t('overview.detailFailed'))
+    : body === null
+      ? h('div', { key: 'l', className: 'gp-hovercard__status' }, [
+        h(StateDot, { key: 'd', state: 'ongoing', size: 12 }),
+        t('common.loading'),
+      ])
+      : clip.text === ''
+        ? h('div', { key: 'e', className: 'gp-hovercard__status' }, t('overview.noMessage'))
+        : h('pre', { key: 'body', className: 'gp-hovercard__body' }, clip.text)
   return h('div', {
     ref: cardRef,
     className: 'gp-hovercard',
     'data-gp-tip-kind': 'detail',
     'aria-hidden': 'true',
-    style: { left, top: top ?? hover.anchor.bottom + CARD_GAP, width, maxHeight, boxSizing: 'border-box', visibility: top === null ? 'hidden' : 'visible' },
+    style: {
+      left: box?.left ?? 0,
+      top: box?.top ?? 0,
+      width: box?.width ?? 0,
+      maxHeight: box?.maxHeight,
+      visibility: box === null ? 'hidden' : 'visible',
+    },
   }, [
     h('div', { key: 'subj', className: 'gp-hovercard__subject' }, hover.commit.subject),
     h('div', { key: 'meta', className: 'gp-hovercard__meta' }, [
@@ -98,11 +182,10 @@ function CommitPreviewCard({ hover, body, t, onDismiss }: {
       h('span', { key: 'a' }, hover.commit.author),
       h('span', { key: 't' }, absoluteDateTime(hover.commit.dateIso)),
     ]),
-    body === null
-      ? h('div', { key: 'l', className: 'gp-hovercard__loading' }, t('common.loading'))
-      : body === ''
-        ? h('div', { key: 'e', className: 'gp-hovercard__loading' }, t('overview.noMessage'))
-        : h('pre', { key: 'body', className: 'gp-hovercard__body' }, body),
+    status,
+    body !== null && !failed && clip.text !== '' && (clip.clipped || box?.overflow === true)
+      ? h('div', { key: 'more', className: 'gp-hovercard__more' }, t('overview.previewMore'))
+      : null,
   ])
 }
 
@@ -125,7 +208,7 @@ export interface RowProps {
   /** Takes the row's commit rather than closing over it, so this props object
    * keeps a stable identity across renders and `memo` can skip the row. */
   onSelect: (commit: GraphCommit) => void
-  onHoverEnter: (commit: GraphCommit, anchor: CommitHoverAnchor) => void
+  onHoverEnter: (commit: GraphCommit, row: HTMLElement) => void
   onHoverLeave: () => void
   /** Right-click props for this commit row (absent on hosts without menus). */
   menu?: (commit: { hash: string; shortHash: string; subject: string }) => Record<string, unknown>
@@ -167,7 +250,7 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     key: c.hash,
     className: `gp-commit-row${cb.selected ? ' gp-commit-row--active' : ''}`,
     style: { gridTemplateColumns: cb.gridTpl },
-    onClick: () => cb.onSelect(c),
+    onClick: () => { cb.onHoverLeave(); cb.onSelect(c) },
     ...menuProps,
     role: 'button',
     tabIndex: 0,
@@ -176,19 +259,20 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
       if (typeof menuProps.onKeyDown === 'function') menuProps.onKeyDown(event)
       if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
       event.preventDefault()
+      cb.onHoverLeave()
       cb.onSelect(c)
     },
-    // Hover only for a real pointer: a tap synthesizes mouseenter and never
-    // sends mouseleave, so on a touch screen the card would stay up until the
-    // next row was tapped (the same rule `tip.tsx` applies).
+    // Hover for every real pointer (mouse, pen, trackpad); only a touch tap is
+    // excluded: it synthesizes mouseenter without a later mouseleave, so the
+    // card would stay up until the next row was tapped (the rule `tip.tsx` applies).
     onPointerEnter: (e: { pointerType: string; currentTarget: HTMLElement }) => {
-      if (e.pointerType === 'mouse') cb.onHoverEnter(c, hoverAnchorOf(e.currentTarget))
+      if (e.pointerType !== 'touch') cb.onHoverEnter(c, e.currentTarget)
     },
-    onPointerLeave: (e: { pointerType: string }) => { if (e.pointerType === 'mouse') cb.onHoverLeave() },
+    onPointerLeave: (e: { pointerType: string }) => { if (e.pointerType !== 'touch') cb.onHoverLeave() },
     // Keyboard focus previews too, but only when the browser reports a visible
     // focus ring: a mouse click focuses the row without asking for a card.
     onFocus: (e: ReactFocusEvent<HTMLDivElement>) => {
-      if (e.currentTarget.matches(':focus-visible')) cb.onHoverEnter(c, hoverAnchorOf(e.currentTarget))
+      if (e.currentTarget.matches(':focus-visible')) cb.onHoverEnter(c, e.currentTarget)
     },
     onBlur: () => cb.onHoverLeave(),
   }, [

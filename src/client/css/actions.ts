@@ -76,10 +76,17 @@ export const CSS = `
  * can never land the cursor on a card. Surface keeps the public preview+media
  * material (translucent menu fill, backdrop blur, radius-lg, panel elevation);
  * only the content is ours. 18/20px = the media card's 8px plus the content's
- * former 10px/12px inset, so the text sits where the public card had it. */
-.gp-hovercard{position:fixed;z-index:70;box-sizing:border-box;padding:18px 20px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--dsw-elevation-panel,0 8px 24px rgba(0,0,0,.16));color:var(--dsw-alias-label-primary);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
+ * former 10px/12px inset, so the text sits where the public card had it.
+ * Placement, width and the height cap come from preview-fit.ts (they need a
+ * measurement); the card clips its body and says where the rest lives instead
+ * of growing a scrollport it cannot scroll. z-index 70 keeps it over the sticky
+ * toolbar (40) and under the modals (999+); the context menu suppresses it.
+ * The pointer-events:none surface is guarded by the card's own capture
+ * listeners, so a press inside its rectangle cannot select the row beneath. */
+.gp-hovercard{position:fixed;z-index:70;box-sizing:border-box;padding:18px 20px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--dsw-elevation-panel,0 8px 24px rgba(0,0,0,.16));color:var(--dsw-alias-label-primary);font-size:12px;pointer-events:none;overflow:hidden;display:flex;flex-direction:column}
 .gp-hovercard__subject{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:4px;white-space:normal;word-break:break-word;overflow-wrap:anywhere}
-.gp-hovercard__meta{display:flex;align-items:baseline;gap:8px;font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px;flex-wrap:wrap}
-.gp-hovercard__loading{font-size:11px;color:var(--dsw-alias-label-tertiary)}
-.gp-hovercard__body{margin:0;font-family:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word;overflow-y:auto;min-height:0}
+.gp-hovercard__meta{display:flex;align-items:baseline;gap:8px;font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px;flex-wrap:wrap;overflow-wrap:anywhere}
+.gp-hovercard__status{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.gp-hovercard__body{flex:0 1 auto;margin:0;font-family:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word;overflow:hidden;min-height:0}
+.gp-hovercard__more{flex:none;margin-top:8px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2);font-size:11px;color:var(--dsw-alias-label-tertiary)}
 `
