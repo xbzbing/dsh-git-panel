@@ -25,6 +25,7 @@ function historyRemote(page) {
 
 /** A full object id, so topology fixtures read as real hashes. */
 const H = (c) => c.repeat(40)
+const ANCHOR = { left: 0, top: 0, right: 0, bottom: 0, width: 0 }
 const FILTERED = { ref: null, search: 'x', author: '', since: '' }
 
 test('useHistory loads page 0 on mount and appends on loadMore', async () => {
@@ -720,7 +721,7 @@ test('useCommitDetail hover writes go through the same LRU cap (no unbounded gro
   // hover fetch is debounced (~260ms), so wait past it before settling.
   const past = () => new Promise((r) => setTimeout(r, 300))
   for (let i = 0; i < 55; i++) {
-    h.value.onHoverEnter({ hash: 'h' + i }, 0, 0)
+    h.value.onHoverEnter({ hash: 'h' + i }, ANCHOR)
     await past()
     await h.settle()
     h.value.onHoverLeave()
@@ -742,7 +743,7 @@ test('useCommitDetail raises no hover card while a menu is open', async () => {
   const state = { menuOpen: false }
   const h = mount(() => useCommitDetail(remote, 's', 'unified', true, state.menuOpen))
   const past = () => new Promise((r) => setTimeout(r, 300))
-  h.value.onHoverEnter({ hash: H('a') }, 1, 1)
+  h.value.onHoverEnter({ hash: H('a') }, ANCHOR)
   await past(); await h.settle()
   assert.ok(h.value.hover, 'the card is up before any menu opens')
 
@@ -750,13 +751,13 @@ test('useCommitDetail raises no hover card while a menu is open', async () => {
   h.rerender(); await h.settle()
   assert.equal(h.value.hover, null, 'opening a menu drops the card already shown')
 
-  h.value.onHoverEnter({ hash: H('b') }, 2, 2)
+  h.value.onHoverEnter({ hash: H('b') }, ANCHOR)
   await past(); await h.settle()
   assert.equal(h.value.hover, null, 'a row hovered under an open menu raises nothing')
 
   state.menuOpen = false
   h.rerender(); await h.settle()
-  h.value.onHoverEnter({ hash: H('b') }, 2, 2)
+  h.value.onHoverEnter({ hash: H('b') }, ANCHOR)
   await past(); await h.settle()
   assert.ok(h.value.hover, 'the card returns once the menu closes')
   h.unmount()
@@ -766,7 +767,7 @@ test('useCommitDetail cancels a pending hover when the menu opens mid-debounce',
   const remote = showRemote({ n: 0 })
   const state = { menuOpen: false }
   const h = mount(() => useCommitDetail(remote, 's', 'unified', true, state.menuOpen))
-  h.value.onHoverEnter({ hash: H('c') }, 1, 1)
+  h.value.onHoverEnter({ hash: H('c') }, ANCHOR)
   // Past the enter but well inside the 260ms debounce: the right-click that
   // opens the menu lands in this window.
   await new Promise((r) => setTimeout(r, 100))

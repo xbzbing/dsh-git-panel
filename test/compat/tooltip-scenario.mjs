@@ -149,21 +149,24 @@ export async function verifyPublishedTooltips(page) {
   assert.equal((await rows.first().boundingBox()).height, rowHeight, 'public wrapper does not change virtual row height')
   const previewBounds = await detail.evaluate((node) => {
     const r = node.getBoundingClientRect()
-    node.scrollTop = node.scrollHeight
-    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, viewportW: innerWidth, viewportH: innerHeight, scrollable: node.scrollHeight > node.clientHeight, scrollTop: node.scrollTop }
+    return {
+      left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+      viewportW: innerWidth, viewportH: innerHeight,
+      pointerEvents: getComputedStyle(node).pointerEvents,
+      inside: (() => {
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(20, r.height / 2))
+        return hit === node || node.contains(hit)
+      })(),
+    }
   })
   assert.ok(previewBounds.left >= 0 && previewBounds.right <= previewBounds.viewportW)
   assert.ok(previewBounds.top >= 0 && previewBounds.bottom <= previewBounds.viewportH)
-  assert.equal(previewBounds.scrollable, true)
-  assert.ok(previewBounds.scrollTop > 0, 'long message is genuinely scrollable, not clipped')
-  const selected = await page.locator('#panel .gp-commit-row--active').getAttribute('aria-label')
-  await detail.click()
-  assert.equal(await page.locator('#panel .gp-commit-row--active').getAttribute('aria-label'), selected, 'reading card text never selects another row')
-  await detail.evaluate((node) => { node.scrollTop = 0 })
+  assert.equal(previewBounds.pointerEvents, 'none', 'the preview is read-only and ignores the pointer')
+  assert.equal(previewBounds.inside, false, 'the pointer lands on the list underneath, never on the card')
   await capture('detail')
   await rows.last().hover()
   await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"] .gp-hovercard__subject')?.textContent === 'init: first commit')
-  assert.equal(await detail.count(), 1, 'real HoverCardGroup displays only one preview')
+  assert.equal(await detail.count(), 1, 'one row-anchored preview is shown at a time')
   await rows.last().click({ button: 'right' })
   await page.waitForFunction(() => window.__contextMenusStub.active.getSnapshot() !== null)
   await page.waitForFunction(() => document.querySelector('[data-gp-tip-kind="detail"]') === null)
@@ -198,7 +201,7 @@ export async function verifyPublishedTooltips(page) {
   await page.evaluate(() => { document.getElementById('panel').style.width = '1000px'; document.getElementById('second').style.display = '' })
   await page.waitForFunction(() => document.querySelector('#panel .gp-panel')?.dataset.layout === 'wide')
   await clearHover()
-  console.log('Published Tooltip/HoverCard/Group: three classes, keyboard/disabled, long path and message, portal reading, one-flight and menu/compact gates PASS')
+  console.log('Published Tooltip/read-only preview: three classes, keyboard/disabled, long path and message, portal reading, one-flight and menu/compact gates PASS')
 }
 
 /** Terminal input phase: disabling native touch emulation on Linux headless

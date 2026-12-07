@@ -39,11 +39,10 @@ try {
   await build({ stdin: { contents: [
     `import { PlatformTip, ShortTip } from ${JSON.stringify(resolve(sourceRoot, 'src/client/platform-tip.tsx'))};`,
     `import { InfoTip } from ${JSON.stringify(resolve(sourceRoot, 'src/client/info-tip.tsx'))};`,
-    `import { CommitPreview, CommitPreviewGroup } from ${JSON.stringify(resolve(sourceRoot, 'src/client/commit-hover-card.tsx'))};`,
     `import { TipSuppressedContext } from ${JSON.stringify(resolve(sourceRoot, 'src/client/tip-context.ts'))};`,
     `import { CSS as infoCSS } from ${JSON.stringify(resolve(sourceRoot, 'src/client/css/info-tip.ts'))};`,
     `import { CSS as fallbackCSS } from ${JSON.stringify(resolve(sourceRoot, 'src/client/css/config.ts'))};`,
-    'window.tipAdapters = {PlatformTip, ShortTip, InfoTip, CommitPreview, CommitPreviewGroup, TipSuppressedContext};',
+    'window.tipAdapters = {PlatformTip, ShortTip, InfoTip, TipSuppressedContext};',
     'window.tipAdapterCSS = infoCSS + fallbackCSS;',
   ].join('\n'), resolveDir: DIR }, bundle: true, format: 'iife', platform: 'browser',
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
@@ -230,7 +229,7 @@ try {
   await touch.getByRole('tooltip').waitFor()
   assert.equal(await touch.getByRole('tooltip').textContent(), 'touch tooltip', 'fixture mouse events remain reachable after touch input')
   await touch.close()
-  for (const mode of ['memo', 'no-hover', 'no-group', 'no-tooltip', 'legacy']) {
+  for (const mode of ['memo', 'no-tooltip', 'legacy']) {
     const adapterPage = await browser.newPage({ hasTouch: mode === 'legacy', viewport: { width: 900, height: 700 } })
     const adapterErrors = []
     adapterPage.on('pageerror', (error) => adapterErrors.push(error.message))
@@ -240,9 +239,7 @@ try {
     await adapterPage.evaluate((mode) => {
       const R = window.React, P = MOD['@deepseek-ai/dsh-client-ui-primitives']
       window.adapterMode = mode
-      if (mode === 'memo') for (const name of ['Tooltip', 'HoverCard', 'HoverCardGroup']) P[name] = R.memo(P[name])
-      if (mode === 'no-hover') { P.HoverCard = undefined; P.HoverCardGroup = undefined }
-      if (mode === 'no-group') P.HoverCardGroup = undefined
+      if (mode === 'memo') P.Tooltip = R.memo(P.Tooltip)
       if (mode === 'no-tooltip') P.Tooltip = undefined
       if (mode === 'legacy') P.Tooltip = function LegacyTooltip(props) {
         const [open, setOpen] = R.useState(false)
@@ -261,7 +258,6 @@ try {
     await adapterPage.addStyleTag({ content: await adapterPage.evaluate(() => window.tipAdapterCSS) })
     await adapterPage.evaluate(() => {
       const R = window.React, A = window.tipAdapters
-      window.adapterReads = []; window.adapterClicks = 0
       function App() {
         const [suppressed, setSuppressed] = R.useState(false)
         const [disabled, setDisabled] = R.useState(window.adapterMode === 'legacy')
@@ -272,25 +268,17 @@ try {
         window.adapterDisableTip = setTipDisabled
         window.adapterDisableInfo = setInfoDisabled
         window.adapterDisabled = setDisabled
-        const widthAnchorRef = R.useRef(null)
         window.adapterSuppress = setSuppressed
         return R.createElement(A.TipSuppressedContext.Provider, { value: suppressed },
-          R.createElement('div', { ref: widthAnchorRef, style: { display: 'flex', gap: 20, padding: 20 } },
+          R.createElement('div', { style: { display: 'flex', gap: 20, padding: 20 } },
             R.createElement(A.ShortTip, { label: () => view === 0 ? 'adapter short' : 'adapter changed view', resetKey: view, disabled: tipDisabled }, R.createElement('button', { id: 'adapter-short', disabled }, 'short')),
             R.createElement(A.ShortTip, { label: 'adapter next short' }, R.createElement('button', { id: 'adapter-next-short' }, 'next short')),
-            R.createElement(A.InfoTip, { content: 'adapter information', disabled: infoDisabled }, R.createElement('button', { id: 'adapter-info' }, 'info')),
-            R.createElement(A.CommitPreviewGroup, null, R.createElement(A.CommitPreview, {
-              anchor: R.createElement('button', { id: 'adapter-preview', onClick: () => { window.adapterClicks++ } }, 'preview'),
-              disabled: false, scope: 'fixture', widthAnchorRef,
-              commit: { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', subject: 'adapter subject', author: 'author', dateIso: '2026-01-01T00:00:00Z' },
-              readPreview: async (hash) => { window.adapterReads.push(hash); return '' }, t: (key) => key,
-            }))))
+            R.createElement(A.InfoTip, { content: 'adapter information', disabled: infoDisabled }, R.createElement('button', { id: 'adapter-info' }, 'info'))))
       }
       window.adapterRoot = window.ReactDOM.createRoot(document.getElementById('panel'))
       window.adapterRoot.render(R.createElement(App))
     })
     await adapterPage.locator('#adapter-short').waitFor()
-    assert.deepEqual(await adapterPage.evaluate(() => window.adapterReads), [], `${mode}: closed preview does not read`)
     if (mode === 'legacy') {
       await adapterPage.evaluate(() => { window.originalAdapterButton = document.getElementById('adapter-short') })
       await adapterPage.locator('.gp-tip-wrap').filter({ has: adapterPage.locator('#adapter-short') }).tap()
@@ -346,18 +334,8 @@ try {
     await adapterPage.evaluate(() => window.adapterDisableInfo(false))
     assert.equal(await adapterPage.evaluate(() => document.getElementById('adapter-info') === window.infoActionNode && document.activeElement === window.infoActionNode), true, `${mode}: restoring information keeps the same action too`)
     await adapterPage.evaluate(() => document.activeElement.blur())
-    await adapterPage.locator('#adapter-preview').hover()
-    if (mode === 'no-hover') {
-      await adapterPage.locator('#adapter-preview').click()
-      assert.equal(await adapterPage.evaluate(() => window.adapterClicks), 1, 'missing HoverCard preserves preview anchor action')
-      assert.deepEqual(await adapterPage.evaluate(() => window.adapterReads), [], 'missing HoverCard never starts invisible preview reads')
-    } else {
-      await adapterPage.locator('[data-gp-tip-kind="detail"]').waitFor()
-      await adapterPage.waitForFunction(() => document.querySelector('.gp-hovercard__loading')?.textContent === 'overview.noMessage')
-      assert.equal(await adapterPage.evaluate(() => window.adapterReads.length), 1, `${mode}: visible preview reads once, including without Group`)
-    }
     await adapterPage.evaluate(() => window.adapterSuppress(true))
-    await adapterPage.locator('[data-gp-tip-kind="detail"], [role="tooltip"]').waitFor({ state: 'detached' })
+    await adapterPage.locator('[role="tooltip"]').waitFor({ state: 'detached' })
     assert.equal(await adapterPage.getByRole('tooltip').count(), 0, `${mode}: suppression closes public or fallback surfaces`)
     assert.deepEqual(adapterErrors, [], `${mode}: no adapter runtime warnings`)
     await adapterPage.close()
