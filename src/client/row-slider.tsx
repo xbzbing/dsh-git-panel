@@ -82,8 +82,12 @@ export function useRowSlider({ activeSelector, deps, collapsed = false, host: sh
     }
     if (host === null || collapsed) return
     if (active === null) {
-      shownRef.current = false
-      setShown(false)
+      // A same-value setter can still queue a sync update while other state
+      // is pending. Repeated measurements must not keep that work from settling.
+      if (shownRef.current) {
+        shownRef.current = false
+        setShown(false)
+      }
       return
     }
     const base = host.getBoundingClientRect()

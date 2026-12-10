@@ -40,7 +40,7 @@ async function run(fontDelta) {
     await page.addScriptTag({ path: fileURLToPath(new URL(file, import.meta.url)) })
   }
 
-  const result = await page.evaluate(async ({ fontDelta, picked }) => {
+  await page.evaluate((fontDelta) => {
     const now = new Date().toISOString()
     const hashOf = (i) => (String(i).padStart(4, '0') + 'abcdef0123').slice(0, 10)
     const commits = Array.from({ length: 30 }, (_, i) => ({
@@ -77,7 +77,27 @@ async function run(fontDelta) {
     const view = registered['conversation.view']
     const root = window.ReactDOM.createRoot(document.getElementById('panel'))
     root.render(view.component({ sessionId: 'row-slider' }))
+    window.rowSliderFixture = { fixture, root }
+  }, fontDelta)
 
+  // Issue #183: the mock resolves the first dir-list immediately. Enter from
+  // a live panel with no file picked; layout updates must not crowd out the
+  // pending directory update or take down the entire Git view.
+  const tabs = page.locator('.gp-tabbar [role="tab"]')
+  await tabs.getByText('tab.overview', { exact: true }).click()
+  await page.locator('.gp-history__list .gp-commit-row').first().waitFor()
+  const filesTab = tabs.filter({ hasText: 'tab.files' })
+  await filesTab.click()
+  await page.waitForFunction(() => document.querySelector('.gp-files__entry') !== null
+    || document.querySelector('.gp-panel') === null)
+  assert.deepEqual(errors, [], 'opening Files with a fast directory response must not crash the panel')
+  assert.equal(await filesTab.getAttribute('aria-selected'), 'true', 'Files remains selected')
+  assert.ok(await page.locator('.gp-files__entry').first().isVisible(), 'the first file row is visible')
+  assert.equal(await page.locator('.gp-files__tree .gp-rowslider--off').count(), 1, 'an unselected file tree has no highlight')
+  assert.deepEqual(await page.evaluate(() => window.rowSliderFixture.fixture.fileQueries), [''], 'one root directory query')
+
+  const result = await page.evaluate(async ({ fontDelta, picked }) => {
+    const { fixture, root } = window.rowSliderFixture
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     const waitFor = async (test, label) => {
       const deadline = performance.now() + 6000
@@ -162,9 +182,9 @@ async function run(fontDelta) {
     await wait(250)
     const branches = measure('.gp-col-left__scroll', '.gp-branch-row--active')
 
-    // 1b. Folding the section that holds the filtered branch takes the row out of
-    // the DOM; unfolding brings it back at the same place, and the fill must be
-    // there at once rather than gliding in from the top of the list.
+    // 1b. The fill must hide when folding removes its row, then reappear at
+    // the row rather than gliding in from the top of the list on unfold.
+    let folded = null
     let refold = null
     if (fontDelta === 0) {
       const groupHead = [...document.querySelectorAll('.gp-panel .gp-col-left__scroll .gp-branch-group__head')]
@@ -172,6 +192,7 @@ async function run(fontDelta) {
       if (groupHead === undefined) throw new Error('no branch group holding the filtered branch')
       groupHead.click()
       await waitFor(() => branchScroll().querySelector('.gp-branch-row--active') === null, 'the folded section')
+      folded = branchScroll().querySelector('.gp-rowslider')?.classList.contains('gp-rowslider--off') ?? false
       await wait(100)
       groupHead.click()
       await waitFor(() => branchScroll().querySelector('.gp-branch-row--active') !== null, 'the unfolded section')
@@ -247,7 +268,7 @@ async function run(fontDelta) {
     const repos = measure('.gp-repolist__list', '.gp-repolist__item--active')
 
     root.unmount()
-    return { idle, branches, refold, history, detail, changes, files, repos, root: fixture.snapshot.root }
+    return { idle, branches, folded, refold, history, detail, changes, files, repos, root: fixture.snapshot.root }
   }, { fontDelta, picked: PICKED_COMMIT })
   await page.close()
 
@@ -256,6 +277,7 @@ async function run(fontDelta) {
   assert.equal(result.idle.off, true, step + 'no filter row: the branch fill is hidden')
   assert.equal(result.idle.head, 'HEAD', step + 'the checked-out branch carries the HEAD chip')
   assert.equal(result.idle.heads, 1, step + 'only the checked-out branch carries the chip')
+  if (fontDelta === 0) assert.equal(result.folded, true, step + 'the fill hides when its selected row leaves the DOM')
   const hosts = ['branches', 'history', 'detail', 'changes', 'files', 'repos']
   if (result.refold !== null) hosts.push('refold')
   for (const name of hosts) {
