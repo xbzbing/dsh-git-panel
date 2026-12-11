@@ -94,11 +94,9 @@ function CommitPreviewCard({ hover, body, failed, t, onDismiss }: {
       ? prev
       : { top: fit.top, left: fit.left, width: fit.width, maxHeight: fit.maxHeight, overflow })
   }, [hover, onDismiss])
-  // Re-measure after every render, but at most once per frame. The card's own
-  // height feeds back into its placement (maxHeight and the overflow hint
-  // change offsetHeight), so a pass queued while another is still pending can
-  // re-enter the same commit until React's nested-update limit trips (#183).
-  // Coalescing keeps that feedback to one measurement per frame instead.
+  // Coalesce render-driven measurements into the next frame. Even unchanged
+  // geometry can enqueue synchronous work from a layout effect while other
+  // updates are pending, hitting React's nested-update limit (#183).
   const frame = useRef(0)
   const queue = useCallback((): void => {
     if (frame.current !== 0) return
@@ -107,10 +105,13 @@ function CommitPreviewCard({ hover, body, failed, t, onDismiss }: {
       place()
     })
   }, [place])
-  useLayoutEffect(queue)
-  useEffect(() => () => {
+  // Clear the pending marker as well as the frame: effect replay reuses refs.
+  // Run before the layout setup below, including when the callback changes.
+  useLayoutEffect(() => () => {
     if (frame.current !== 0) cancelAnimationFrame(frame.current)
-  }, [])
+    frame.current = 0
+  }, [queue])
+  useLayoutEffect(queue)
   useEffect(() => {
     const el = cardRef.current
     if (el === null) return
