@@ -94,7 +94,23 @@ function CommitPreviewCard({ hover, body, failed, t, onDismiss }: {
       ? prev
       : { top: fit.top, left: fit.left, width: fit.width, maxHeight: fit.maxHeight, overflow })
   }, [hover, onDismiss])
-  useLayoutEffect(() => { place() })
+  // Re-measure after every render, but at most once per frame. The card's own
+  // height feeds back into its placement (maxHeight and the overflow hint
+  // change offsetHeight), so a pass queued while another is still pending can
+  // re-enter the same commit until React's nested-update limit trips (#183).
+  // Coalescing keeps that feedback to one measurement per frame instead.
+  const frame = useRef(0)
+  const queue = useCallback((): void => {
+    if (frame.current !== 0) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0
+      place()
+    })
+  }, [place])
+  useLayoutEffect(queue)
+  useEffect(() => () => {
+    if (frame.current !== 0) cancelAnimationFrame(frame.current)
+  }, [])
   useEffect(() => {
     const el = cardRef.current
     if (el === null) return
