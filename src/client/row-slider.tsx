@@ -27,6 +27,11 @@
  * virtual window that slid past it): gliding in from a stale position would
  * read as a glitch, not as a movement. While the row is absent the last box is
  * kept and only hidden.
+ *
+ * `shownRef` records the last enqueued visibility; `shown` is for rendering.
+ * `measure` updates both only on a visibility transition. Even a same-value
+ * setter in a layout effect can enqueue synchronous work while other updates
+ * are pending; repeated dispatch can hit React's update-depth limit (#183).
  */
 import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { JSX, RefObject } from 'react'
@@ -82,8 +87,6 @@ export function useRowSlider({ activeSelector, deps, collapsed = false, host: sh
     }
     if (host === null || collapsed) return
     if (active === null) {
-      // A same-value setter can still queue a sync update while other state
-      // is pending. Repeated measurements must not keep that work from settling.
       if (shownRef.current) {
         shownRef.current = false
         setShown(false)
