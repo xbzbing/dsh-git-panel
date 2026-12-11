@@ -87,12 +87,23 @@ async function run(fontDelta) {
   await tabs.getByText('tab.overview', { exact: true }).click()
   await page.locator('.gp-history__list .gp-commit-row').first().waitFor()
   const filesTab = tabs.filter({ hasText: 'tab.files' })
-  await filesTab.click()
-  await page.waitForFunction(() => document.querySelector('.gp-files__entry') !== null
-    || document.querySelector('.gp-panel') === null)
-  assert.deepEqual(errors, [], 'opening Files with a fast directory response must not crash the panel')
+  const firstFile = page.locator('.gp-files__entry').first()
+  // A crash can remove the panel before Playwright delivers pageerror. Wait
+  // for a visible file or the error itself, not for the panel to disappear.
+  let onCrash
+  const crashed = new Promise((_resolve, reject) => {
+    onCrash = (error) => reject(new Error(`opening Files with a fast directory response crashed the panel: ${error.message}`, { cause: error }))
+    page.once('pageerror', onCrash)
+  })
+  try {
+    await Promise.race([crashed, (async () => {
+      await filesTab.click()
+      await firstFile.waitFor({ state: 'visible', timeout: 6000 })
+    })()])
+  } finally {
+    page.off('pageerror', onCrash)
+  }
   assert.equal(await filesTab.getAttribute('aria-selected'), 'true', 'Files remains selected')
-  assert.ok(await page.locator('.gp-files__entry').first().isVisible(), 'the first file row is visible')
   assert.equal(await page.locator('.gp-files__tree .gp-rowslider--off').count(), 1, 'an unselected file tree has no highlight')
   assert.deepEqual(await page.evaluate(() => window.rowSliderFixture.fixture.fileQueries), [''], 'one root directory query')
 
