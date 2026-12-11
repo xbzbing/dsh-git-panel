@@ -15,7 +15,7 @@ if (!['all', 'e2e', 'dev', 'hooks', 'typecheck'].includes(mode) || !['both', '18
 }
 if (mode === 'dev') {
   process.env.E2E_REACT_MODE = 'development'
-  process.env.E2E_RUNNERS = 'react-runtime,image-load,commit-split,pill-follow,files-edit'
+  process.env.E2E_RUNNERS = 'react-runtime,image-load,commit-split,commit-preview,pill-follow,files-edit'
 }
 
 function run(args, env = process.env) {
