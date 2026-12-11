@@ -163,6 +163,8 @@ src/
 
 感谢 [@GandzyTM](https://github.com/GandzyTM) 让会话可以停在「枢纽」目录（#121）：他从多根工作区的真实用法出发提出并实现了 `.code-workspace` 支持（#122）——`codeWorkspace` 配置、JSONC 解析与 folder 认证、工作区外仓库的第三道门（ADR-0030），以及浏览与编辑跟随所选根；其后的扫描缓存 TTL、尝试上限与 `.code-workspace` 的编辑支持都建立在这套实现之上。
 
+感谢 [@KeepUpWithJason](https://github.com/KeepUpWithJason) 报告拖动分栏时的 Git 面板白屏，提供可定位到提交预览的现场堆栈（[#183](https://github.com/xbzbing/dsh-git-panel/issues/183)），并提交了将预览测量安排到下一动画帧的修复（[#187](https://github.com/xbzbing/dsh-git-panel/pull/187)）。
+
 ## 许可证
 
 本项目采用 [MIT License](https://github.com/xbzbing/dsh-git-panel/blob/main/LICENSE)。

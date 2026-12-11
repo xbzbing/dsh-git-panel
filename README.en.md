@@ -163,6 +163,8 @@ Thanks to [@homily707](https://github.com/homily707) for removing the confirmati
 
 Thanks to [@GandzyTM](https://github.com/GandzyTM) for letting a session stay in its hub directory (#121): he proposed and implemented `.code-workspace` support (#122) from real multi-root workspace usage — the `codeWorkspace` setting, the JSONC parser and folder certification, the third gate for repositories outside the workspace (ADR-0030), and browsing and editing following the selected root; the later scan-cache TTL, attempt ceiling and `.code-workspace` editing are built on top of that implementation.
 
+Thanks to [@KeepUpWithJason](https://github.com/KeepUpWithJason) for reporting the blank Git panel after dragging a divider, sharing the stack trace that pinpointed the commit preview ([#183](https://github.com/xbzbing/dsh-git-panel/issues/183)), and contributing the fix that defers preview measurement to the next animation frame ([#187](https://github.com/xbzbing/dsh-git-panel/pull/187)).
+
 ## License
 
 [MIT License](https://github.com/xbzbing/dsh-git-panel/blob/main/LICENSE).
