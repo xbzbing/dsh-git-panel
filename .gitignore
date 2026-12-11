@@ -40,3 +40,5 @@ ms-playwright/
 playwright-report/
 test-results/
 *.tgz
+
+.local
