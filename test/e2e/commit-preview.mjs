@@ -73,7 +73,7 @@ try {
   await page.addScriptTag({ path: resolve(E2E, 'mock-rpc.mjs') })
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
 
-  await page.evaluate(async ({ snap, commits, history, body, failIndex }) => {
+  await page.evaluate(async ({ snap, commits, history, body, failIndex, strict }) => {
     const { connection, fixture } = window.createGitPanelMock(snap)
     window.fixture = fixture
     window.__commits = commits
@@ -114,9 +114,15 @@ try {
     }
     window.__getLoaded().apply(ctx)
     await new Promise((r) => setTimeout(r, 400))
-    window.ReactDOM.createRoot(document.getElementById('panel')).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    const panel = registered['conversation.view'].component({ sessionId: 'sess-1' })
+    window.ReactDOM.createRoot(document.getElementById('panel')).render(strict
+      ? window.React.createElement(window.React.StrictMode, null, panel)
+      : panel)
     await new Promise((r) => setTimeout(r, 900))
-  }, { snap: SNAP, commits: COMMITS, history: historyReply(COMMITS), body: BODY, failIndex: FAIL_INDEX })
+  }, {
+    snap: SNAP, commits: COMMITS, history: historyReply(COMMITS), body: BODY, failIndex: FAIL_INDEX,
+    strict: process.env.E2E_REACT_MODE === 'development',
+  })
 
   const rows = page.locator('.gp-commit-row')
   await rows.first().waitFor()
@@ -214,6 +220,30 @@ try {
     'Escape closes the card and leaves the row focused',
   )
 
+  // Issue #183: a keyboard-opened preview can still be mounted when the
+  // divider moves, unlike a mouse preview that closes on pointer leave.
+  const divider = page.locator('.gp-overview .gp-resizer:visible').last()
+  const handle = await divider.boundingBox()
+  assert.ok(handle !== null, 'the right overview divider is visible')
+  const history = page.locator('.gp-history__list')
+  const widthBeforeDrag = await history.evaluate((node) => node.clientWidth)
+  const x = handle.x + handle.width / 2
+  const y = handle.y + Math.min(80, handle.height / 2)
+  await page.mouse.move(x, y)
+  await page.keyboard.press('Tab')
+  await card.waitFor()
+  await page.locator('.gp-hovercard__body').waitFor()
+  await page.mouse.down()
+  await page.mouse.move(x - 95, y, { steps: 18 })
+  await page.mouse.up()
+  assert.deepEqual(errors, [], 'dragging with a keyboard preview must not crash the panel')
+  await page.waitForFunction((width) => document.querySelector('.gp-history__list')?.clientWidth < width, widthBeforeDrag)
+  assert.equal(await page.locator('.gp-panel').isVisible(), true, 'the Git panel remains usable after the drag')
+  await page.keyboard.press('Escape')
+  await card.waitFor({ state: 'detached' })
+  await divider.dblclick()
+  await page.waitForFunction((width) => document.querySelector('.gp-history__list')?.clientWidth === width, widthBeforeDrag)
+
   // An overlay above the card keeps its own clicks: only a press that would land
   // on a covered row is swallowed.
   await page.keyboard.press('Tab')
@@ -269,7 +299,9 @@ try {
   // ── 6. the card follows its row across a history reload ──────────────────
   // The anchor is the row element, not a captured rectangle: a refresh that
   // inserts a commit at the head moves every row down, and the card must
-  // re-measure instead of keeping the position it had a moment ago.
+  // re-measure instead of keeping the position it had a moment ago. In the
+  // development StrictMode lane this also guards against effect cleanup leaving
+  // the frame marked pending when React replays the card's effects (#183).
   await page.mouse.click(4, 4)
   await page.locator('.gp-history__list').evaluate((el) => { el.scrollTop = 0 })
   await page.waitForTimeout(200)

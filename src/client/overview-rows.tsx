@@ -94,7 +94,24 @@ function CommitPreviewCard({ hover, body, failed, t, onDismiss }: {
       ? prev
       : { top: fit.top, left: fit.left, width: fit.width, maxHeight: fit.maxHeight, overflow })
   }, [hover, onDismiss])
-  useLayoutEffect(() => { place() })
+  // Coalesce render-driven measurements into the next frame. Even unchanged
+  // geometry can enqueue synchronous work from a layout effect while other
+  // updates are pending, hitting React's nested-update limit (#183).
+  const frame = useRef(0)
+  const queue = useCallback((): void => {
+    if (frame.current !== 0) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0
+      place()
+    })
+  }, [place])
+  // Clear the pending marker as well as the frame: effect replay reuses refs.
+  // Run before the layout setup below, including when the callback changes.
+  useLayoutEffect(() => () => {
+    if (frame.current !== 0) cancelAnimationFrame(frame.current)
+    frame.current = 0
+  }, [queue])
+  useLayoutEffect(queue)
   useEffect(() => {
     const el = cardRef.current
     if (el === null) return
