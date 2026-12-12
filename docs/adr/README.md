@@ -60,6 +60,7 @@
 | [ADR-0042](0042-unified-change-blocks.md) | 统一差异按连续变更块先删后增，增删底色覆盖整块 | UI |
 | [ADR-0043](0043-word-emphasis-heuristic.md) | 词级强调采用保守的 60% 启发式 | UI |
 | [ADR-0044](0044-marker-appearances.md) | 输入框标记四档外观，外观只分 CSS 类，旧配置靠 schema 无默认值迁移 | UI |
+| [ADR-0045](0045-files-git-status-decoration.md) | 文件浏览的 Git 状态装饰只读共享快照，不新增状态查询 | UI |
 
 ## 有效期
 

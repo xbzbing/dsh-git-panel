@@ -48,6 +48,7 @@
 - 新快照到达后修剪已消失的选择项；选择键只能经 `selection-keys.ts` 构造和解析。
 - 仓库选择与文件浏览根的标签页记录（`sessionStorage`）只经 `repo-select.ts`（其存储层是 `pick-store.ts`）读写，组件不得直接访问；只有用户的显式选择新增或覆盖记录（修复只会删掉其中一部分），面板自动挑的第一个子仓库只写内存；面板的仓库列表按会话归属，切换会话后要等新会话自己的列表才修复或自动选库。修复按 `listVerdict` / `sampleVerdict` 分级：只有确定的否决（不带 `unverified` 的 `invalid-repo`、`stale` 行）才删记录，`worktrees: 'failed'`、`worktreesTruncated: true` 或 `codeWorkspace.partial: true` 的列表不修剪（`worktreesTruncated` 只挡修剪；`failed` 与 `codeWorkspace.partial` 还会停下覆盖父行跟随与首次自动选库，精确匹配已认证的本仓库 checkout 根仍可跟随）；`invalid-repo` 带 `unverified` 时保留当前选择和记录。工作区 folder 未应答不写扫描缓存，取消请求不重试；部分扫描与 worktree 探测失败都显示可见提示，手动重试只经共享检出生命周期重取，不写配置。见 ADR-0038。
 - merge 提交的文件列表、统计和 diff 统一使用 first-parent。截断、降级和未跟踪折叠必须保留标记并显示提示；大仓库遵守 `STATS_FANOUT_LIMIT`、`UNTRACKED_NUMSTAT_LIMIT` 和有界 diff 上下文。
+- 文件浏览的 Git 状态装饰只读 `Panel` 传给 `FilesTab` 的共享快照，不为目录另发状态查询、也不新增定时器（`files-git-status.ts`）：只有根列表是在当前 `rootKey` / `worktreeGen` / 解析出的浏览根下读到的、且 `snapshot.root === browseRoot` 时才着色（`filesStatusSnapshot`）；暂存树只在同一浏览根与同一 HEAD 下恢复（`parkedTreeMatches`）；快照 `truncated` / `untrackedCollapsed` 或列表里有目录级条目时必须保留部分标记提示；目录只给圆点（内部有变更，或变更路径就是该目录），不给文件状态；忽略项灰显不动。见 ADR-0045。
 
 ## UI 约束
 
