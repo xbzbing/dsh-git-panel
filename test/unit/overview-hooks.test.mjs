@@ -270,6 +270,23 @@ test('append retry remains explicit through refresh failures and can queue behin
   assert.equal(h.value.commits.length, 2)
 })
 
+test('a scroll callback from before a failed append cannot start another request', async (t) => {
+  const { remote, requests } = controlledHistory()
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}))
+  t.after(() => h.unmount())
+  requests[0].resolve(historyResult([{ hash: 'a' }], 2)); await h.settle()
+  const queuedScroll = h.value.loadMore
+  queuedScroll()
+  requests[1].resolve({ ok: false, error: { code: 'timeout' } }); await h.settle()
+  assert.equal(h.value.pageError, 'append')
+  queuedScroll()
+  assert.equal(requests.length, 2, 'the failure blocks an already queued scroll callback before a new render reaches it')
+  const retry = h.value.retry()
+  assert.equal(requests[2].query.skip, 1)
+  requests[2].resolve(historyResult([{ hash: 'b' }], 2)); await retry; await h.settle()
+  assert.equal(h.value.pageError, null)
+})
+
 test('an append with a changed total does not stamp old rows with the new offset baseline', async (t) => {
   const { remote, requests } = controlledHistory()
   const h = mount(() => useHistory(remote, 's', F, [0], () => {}))

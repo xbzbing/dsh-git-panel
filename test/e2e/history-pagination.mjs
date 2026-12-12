@@ -86,7 +86,18 @@ try {
   }), 'the loading footer is in flow after the virtual rows and reachable at the bottom')
 
   await release(1, true)
-  await activity('overview.loadFailed').waitFor()
+  // Distinguish a product retry race from a missing status element if the
+  // browser cannot reach the expected state on one of the compatibility lanes.
+  try {
+    await activity('overview.loadFailed').waitFor()
+  } catch (error) {
+    const observed = await list.evaluate((el) => ({
+      offsets: window.pagination.requests.map(({ skip }) => skip),
+      footer: el.querySelector('.gp-history__footer')?.textContent ?? null,
+      visible: !document.hidden,
+    }))
+    throw new Error(`second page did not show its failure: ${JSON.stringify(observed)}`, { cause: error })
+  }
   const retry = footer.getByRole('button', { name: 'common.retry' })
   await retry.waitFor()
   // Scroll away and back while at the failed boundary; only explicit retry is allowed.

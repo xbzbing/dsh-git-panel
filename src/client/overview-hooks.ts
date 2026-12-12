@@ -381,12 +381,17 @@ export function useHistory(
   const append = (afterRefresh = false, explicit = false): Promise<void> => {
     if ((!afterRefresh && !canLoadMore) || target.generation !== generation || !target.visible || !pageVisibility.isVisible()
       || !target.alive) return Promise.resolve()
+    // A scroll effect can still hold the previous render's pageError after
+    // the request settles. Stop it before it can replace the failure with a
+    // second loading state; only an explicit retry can bypass this latch.
+    if (!afterRefresh && ((!explicit && appendFailed.current === key) || rebuildNeeded.current === key)) return Promise.resolve()
     const active = flight.current
     if (!afterRefresh && active?.key === key) {
-      if (active.kind === 'refresh' && (explicit || appendFailed.current !== key)) pendingAppend.current = key
+      if (active.kind === 'refresh') pendingAppend.current = key
       return Promise.resolve()
     }
     const previous = historyRef.current
+    if (previous.key !== key || previous.exhausted === true || (previous.total >= 0 && previous.commits.length >= previous.total)) return Promise.resolve()
     setLoading(true)
     const lifetime = target.lifetime
     const isCurrent = (): boolean => target.alive && target.lifetime === lifetime && target.generation === generation
