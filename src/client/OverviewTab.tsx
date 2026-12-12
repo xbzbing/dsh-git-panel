@@ -89,8 +89,9 @@ interface OverviewProps {
   /** HEAD-moving write path (revert/reset) routed through the controller so the
    * fresh snapshot refreshes the panel; tag ops bypass it (work tree untouched). */
   readonly onAction: (action: GitAction) => Promise<ActionReply>
-  /** Force an immediate snapshot refresh (used to re-pull the reset lost-file
-   * list on dialog open and to refresh the toolbar when there is no remote). */
+  /** Re-sample the current checkout from the toolbar when there is no remote. */
+  readonly onRefresh: () => Promise<void>
+  /** Force an immediate snapshot refresh to re-pull the reset lost-file list. */
   readonly onResync: () => void
   /** Compact (single-column drill-in) layout for a narrow panel. */
   readonly compact: boolean
@@ -181,7 +182,7 @@ function useNarrow(el: HTMLElement | null, min: number): boolean {
   return narrow
 }
 
-export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, onAction, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
+export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, onAction, onRefresh, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
   const { signal: querySignal, queryVisible, queryKey } = useGitQuerySignal(sessionId, visible, snapshot.root)
   // Latest snapshot for late replies: a direct status-bar write (pull / push /
   // clean switch) has no dialog, so nothing else would stop its failure from
@@ -310,6 +311,12 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const syncInFlight = useRef(false)
+  // A switch can abandon an unanswered snapshot or append. Its toolbar state
+  // and late completion must not lock or release the new checkout's button.
+  const refreshScope = useMemo(() => ({ remote, root: snapshot.root }), [remote, snapshot.root])
+  const [refreshingScope, setRefreshingScope] = useState<typeof refreshScope | null>(null)
+  const refreshInFlight = useRef<typeof refreshScope | null>(null)
+  const refreshing = refreshingScope === refreshScope
   const [pullBusy, setPullBusy] = useState(false)
   const pullInFlight = useRef(false)
   // Double-click window guard for the direct status-bar push (see runPushDirect).
@@ -471,7 +478,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     [panelMenu, detail.onHoverLeave],
   )
   const { commits, topology, appliedFilter, showLoading, pageError, hasMore, hasOlderPages, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
-    remote, sessionId, filter, overviewQueryKey, detail.clearSelection, queryVisible, snapshot.root, JSON.stringify([snapshot.head, opBump]),
+    remote, sessionId, filter, overviewQueryKey, detail.clearSelection,
+    { visible: queryVisible, root: snapshot.root, revision: { head: snapshot.head, refEpoch: opBump } },
   )
   // The panel root lets the Git Flow dialogs render inside the panel instead of
   // over the whole window (panel-root.ts).
@@ -1267,17 +1275,32 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   }, h('span', {
     key: 'c', className: `gp-toolbar__chev${moreOpen ? ' gp-toolbar__chev--up' : ''}`,
   }, h(ChevronIcon, { size: 14, open: true }))) : null
+  const refreshLabel = t(snapshot.remote === null ? 'changes.refresh' : 'overview.fetch')
   const fetchButton = h('button', {
     key: 'fetch', type: 'button', className: 'gp-icon-btn',
-    title: t(snapshot.remote === null ? 'changes.refresh' : 'overview.fetch'), disabled: syncBusy,
+    title: refreshLabel, 'aria-label': refreshLabel, disabled: syncBusy,
+    // Keep keyboard focus on the action while polling; the ref blocks activation.
+    'aria-busy': refreshing, 'aria-disabled': refreshing || undefined,
     onClick: () => {
+      if (refreshInFlight.current === refreshScope) return
       // A snapshot tick re-reads the first page; only an explicit retry can
       // resume an append that failed on the same history.
-      if (pageError === 'append') void retry()
-      if (snapshot.remote === null) onResync()
-      else void runCheckSync()
+      if (snapshot.remote !== null) {
+        if (pageError === 'append') void retry()
+        void runCheckSync()
+        return
+      }
+      refreshInFlight.current = refreshScope
+      setRefreshingScope(refreshScope)
+      // Snapshot and pagination already surface their own failures. Busy here
+      // belongs to this click, not to the background history refresh footer.
+      void Promise.allSettled([pageError === 'append' ? retry() : undefined, onRefresh()]).then(() => {
+        if (refreshInFlight.current !== refreshScope) return
+        refreshInFlight.current = null
+        setRefreshingScope(null)
+      })
     },
-  }, h(RefreshIcon, { size: 14 }))
+  }, refreshing ? h('span', { 'aria-hidden': true }, h(StateDot, { state: 'ongoing', size: 14 })) : h(RefreshIcon, { size: 14 }))
   const authorMenu = h(Menu, {
     key: 'author',
     open: authorOpen,

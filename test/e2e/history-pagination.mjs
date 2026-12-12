@@ -27,11 +27,29 @@ try {
       stats: { fileCount: 0, staged: 0, modified: 0, untracked: 0, insertions: 0, deletions: 0, lastChangeAt: null, headCommittedAt: null },
     })
     fixture.fingerprints = true
+    fixture.repos = [
+      { path: '', root: '/mock/paged', kind: 'workspace' },
+      { path: 'other', root: '/mock/paged/other', kind: 'nested' },
+    ]
     const control = { fixture, requests: [], commits, fullHistory: commits }
     window.pagination = control
     const call = connection.rpc.call
     connection.rpc.call = (channel, endpoint, payload) => {
-      const query = payload?.args?.request?.query
+      const request = payload?.args?.request
+      if (endpoint === 'dbGitPanel/snapshot' && control.switchReads !== undefined) {
+        const repo = request?.repo ?? ''
+        const root = repo === '' ? '/mock/paged' : '/mock/paged/other'
+        const value = { ...fixture.snapshot, root, stateFingerprint: root }
+        const reply = { ok: true, value: { ok: true, value } }
+        // Only the initial switch calibration is immediate. Each toolbar read
+        // can be released independently, even if its checkout was abandoned.
+        if (repo === 'other' && control.switchReads.length === 1) {
+          control.switchReads.push({ repo })
+          return Promise.resolve(reply)
+        }
+        return new Promise((resolve) => control.switchReads.push({ repo, release: () => resolve(reply) }))
+      }
+      const query = request?.query
       if (endpoint !== 'dbGitPanel/query' || query?.kind !== 'history') return call(channel, endpoint, payload)
       const { skip, limit } = query
       const value = { kind: 'history', total: control.commits.length, commits: control.commits.slice(skip, skip + limit) }
@@ -119,14 +137,56 @@ try {
   // Without a remote, the toolbar re-samples local state. A matching snapshot
   // fingerprint is not allowed to suppress a retry of the history request.
   const refresh = page.locator('.gp-history .gp-toolbar').getByRole('button', { name: 'changes.refresh', exact: true })
+  const busyRefresh = refresh.and(page.locator('[aria-busy="true"][aria-disabled="true"]'))
+  const readyRefresh = refresh.and(page.locator('[aria-busy="false"]:enabled'))
   const completeHeight = await list.evaluate((el) => el.scrollHeight)
-  await refresh.click()
+  const startRefresh = async ({ keyboard = false } = {}) => {
+    const before = await page.evaluate(() => {
+      const { fixture } = window.pagination
+      fixture.holdSnapshot = true
+      return fixture.snapshotCalls
+    })
+    if (keyboard) {
+      await refresh.focus()
+      await page.keyboard.press('Enter')
+    } else {
+      // Dispatch two same-turn clicks so the guard is exercised before React
+      // can publish the busy state.
+      await refresh.evaluate((button) => { button.click(); button.click() })
+    }
+    await page.waitForFunction(() => window.pagination.fixture.releaseSnapshot !== null)
+    await busyRefresh.waitFor()
+    await refresh.locator('[data-state="ongoing"]').waitFor()
+    assert.equal(await page.evaluate(() => window.pagination.fixture.snapshotCalls), before + 1)
+    return before
+  }
+  const releaseSnapshot = async (error = null) => {
+    await page.evaluate((error) => {
+      const { fixture } = window.pagination
+      fixture.snapshotError = error
+      fixture.holdSnapshot = false
+      fixture.releaseSnapshot()
+    }, error)
+    await readyRefresh.waitFor()
+  }
+  let before = await startRefresh()
+  assert.equal(await footer.count(), 0, 'a held snapshot reports busy in the toolbar, not the footer')
+  await releaseSnapshot({ code: 'transport' })
+  assert.deepEqual(await requestOffsets(), [0, 100, 100], 'a failed snapshot does not launch a history read')
+  assert.equal(await page.evaluate(() => window.pagination.fixture.snapshotCalls), before + 1, 'duplicates never queue a follow-up snapshot')
+
+  before = await startRefresh({ keyboard: true })
+  assert.ok(await refresh.evaluate((button) => document.activeElement === button), 'Enter leaves focus on the busy button')
+  await page.keyboard.press('Enter')
+  await releaseSnapshot()
+  assert.ok(await refresh.evaluate((button) => document.activeElement === button), 'the settled button retains keyboard focus')
   await request(3, 0)
   // Leave the read unresolved for two paints so the assertion samples the
   // pending UI, not just the frame before React commits the update.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   assert.equal(await footer.count(), 0, 'resampling a complete history does not mount or announce a loading footer')
   assert.equal(await list.evaluate((el) => el.scrollHeight), completeHeight, 'a same-scope resample leaves the scroll extent stable')
+  assert.equal(await page.evaluate(() => window.pagination.fixture.snapshotCalls), before + 1)
   await release(3, true)
   await activity('overview.loadFailed').waitFor()
   await commit(200).waitFor()
@@ -150,12 +210,45 @@ try {
   await request(5, 0)
   await release(5)
   await request(6, 100)
-  await release(6)
+  await release(6, true)
+  await scrollEnd()
+  await activity('overview.loadFailed').waitFor()
+  await refresh.click()
+  await request(7, 100)
+  await activity('common.loading').waitFor()
+  await release(7)
+  await request(8, 0)
+  await release(8)
   await footer.waitFor({ state: 'detached' })
   await scrollEnd()
   await commit(200).waitFor()
+  assert.deepEqual(await requestOffsets(), [0, 100, 100, 0, 0, 0, 100, 100, 0])
+
+  const other = page.locator('.gp-repolist__row button').filter({ hasText: 'other' })
+  const repoToggle = page.locator('button.gp-repolist__head[aria-expanded="false"]')
+  if (await repoToggle.count() > 0) await repoToggle.click()
+  await other.waitFor()
+  const switchReads = () => page.evaluate(() => window.pagination.switchReads.map(({ repo }) => repo))
+  const releaseSwitchRead = (index) => page.evaluate((i) => window.pagination.switchReads[i].release(), index)
+  await page.evaluate(() => { window.pagination.switchReads = [] })
+  await refresh.click()
+  await busyRefresh.waitFor()
+  assert.deepEqual(await switchReads(), [''])
+  await other.click()
+  await request(9, 0)
+  await readyRefresh.waitFor()
+  await release(9)
+  await refresh.click()
+  await busyRefresh.waitFor()
+  assert.deepEqual(await switchReads(), ['', 'other', 'other'], 'another checkout can start its own local refresh')
+  await releaseSwitchRead(0)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(await busyRefresh.count(), 1, 'late completion of the old checkout does not unlock the current button')
+  await releaseSwitchRead(2)
+  await readyRefresh.waitFor()
+  await request(10, 0)
+  await release(10)
   assert.equal(await page.evaluate(() => window.pagination.fixture.actions.length), 0, 'a local refresh never invokes Git fetch')
-  assert.deepEqual(await requestOffsets(), [0, 100, 100, 0, 0, 0, 100])
   assert.deepEqual(errors, [], 'frontend has no uncaught or console errors')
   console.log('history pagination: 100 → 200, deferred append error & keyboard retry, and local refresh recovery PASS')
 } finally {

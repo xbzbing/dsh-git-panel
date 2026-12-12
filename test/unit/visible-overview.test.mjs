@@ -24,7 +24,7 @@ test('hidden overview coalesces ticks and resumes one current ref/history batch'
   const props = { visible: false, key: 0, filter: F }
   const h = mount(() => ({
     tree: useBranchTree(remote, 's', [props.key], props.visible),
-    history: useHistory(remote, 's', props.filter, [props.key], () => {}, props.visible),
+    history: useHistory(remote, 's', props.filter, [props.key], () => {}, { visible: props.visible }),
   }))
   await h.settle()
   props.key = 1; h.rerender()
@@ -157,7 +157,7 @@ test('hidden history blocks pagination, then resumes current filter without poll
     calls.push(q)
     return { ok: true, value: { kind: 'history', commits: [{ hash: q.ref ?? 'main' }], total: 5 } }
   } }
-  const h = mount(() => useHistory(remote, 's', props.filter, [props.key], () => { resets++ }, props.visible))
+  const h = mount(() => useHistory(remote, 's', props.filter, [props.key], () => { resets++ }, { visible: props.visible }))
   await h.settle()
   props.visible = false; h.rerender()
   h.value.loadMore()
@@ -177,7 +177,7 @@ test('hidden path changes coalesce into one page zero and reject the old respons
   const requests = []
   const remote = { query: (req) => new Promise((resolve) => requests.push({ ...req, resolve })) }
   const props = { visible: true, filter: { ...F, pathSearch: 'old' }, key: 0 }
-  const h = mount(() => useHistory(remote, 's', props.filter, [props.key], () => {}, props.visible))
+  const h = mount(() => useHistory(remote, 's', props.filter, [props.key], () => {}, { visible: props.visible }))
   t.after(() => h.unmount())
   props.visible = false; h.rerender()
   props.filter = { ...F, pathSearch: 'middle' }; props.key++; h.rerender()
@@ -210,7 +210,7 @@ test('hidden remote and session changes reset capability immediately and query o
   const requests = []
   const makeRemote = () => ({ query: (req) => new Promise((resolve) => requests.push({ ...req, resolve })) })
   const props = { remote: makeRemote(), sid: 'old', visible: true, key: 0 }
-  const h = mount(() => useHistory(props.remote, props.sid, F, [props.key], () => {}, props.visible))
+  const h = mount(() => useHistory(props.remote, props.sid, F, [props.key], () => {}, { visible: props.visible }))
   t.after(() => h.unmount())
   requests[0].resolve({ ok: true, value: { kind: 'history', commits: [{ hash: 'old' }], total: 5, pathSearchSupported: true } })
   await h.settle()
@@ -254,7 +254,7 @@ test('path replacement failure preserves supported capability and blocks retaine
   props.filter = { ...F, pathSearch: 'new' }; h.rerender(); await h.settle()
   assert.equal(h.value.pathSearchSupport, 'supported')
   assert.equal(h.value.pathSearchUnsupported, false, 'query failure does not imply unsupported path search')
-  assert.equal(h.value.listError, true)
+  assert.equal(h.value.pageError, 'refresh')
   assert.equal(h.value.commits[0].hash, 'old')
   assert.equal(h.value.appliedFilter.pathSearch, 'old')
   h.value.loadMore(); await h.settle()
@@ -266,16 +266,16 @@ test('old pagination cannot clear the loading guard of a new first-page request'
   let filter = F
   const remote = { query: async ({ query: q }) => q.ref === 'new' ? newPage.promise : q.skip > 0 ? oldMore.promise
     : { ok: true, value: { kind: 'history', commits: [{ hash: 'old' }], total: 10 } } }
-  const h = mount(() => useHistory(remote, 's', filter, [1], () => {}, true))
+  const h = mount(() => useHistory(remote, 's', filter, [1], () => {}))
   await h.settle()
   h.value.loadMore()
   filter = { ...F, ref: 'new' }; h.rerender()
   oldMore.resolve({ ok: true, value: { kind: 'history', commits: [{ hash: 'stale' }], total: 10 } })
   await h.settle()
-  assert.equal(h.value.loading, true)
+  assert.equal(h.value.showLoading, true)
   newPage.resolve({ ok: true, value: { kind: 'history', commits: [{ hash: 'new' }], total: 1 } })
   await h.settle()
   assert.deepEqual(h.value.commits.map((c) => c.hash), ['new'])
-  assert.equal(h.value.loading, false)
+  assert.equal(h.value.showLoading, false)
   h.unmount()
 })

@@ -186,6 +186,37 @@ test('a resync drops every remembered sample', async (t) => {
   assert.equal(rootOf(h.controller), '/ws')
 })
 
+test('checkout refresh waits for its fresh sample and preserves the other checkout cache', async (t) => {
+  const older = deferred()
+  const fresh = deferred()
+  const ownSample = snapshot(Date.now(), '/ws')
+  const otherSample = snapshot(Date.now(), '/ws/site')
+  const h = setup(t, (n) => n === 3 ? older.promise : n === 4 ? fresh.promise : Promise.resolve(ok(n === 2 ? otherSample : ownSample)))
+  await h.controller.refresh()
+  await h.controller.setRepo('site')
+  const before = h.controller.getSnapshot()
+  const tick = h.controller.getQuerySignal().tick
+
+  const poll = h.controller.refresh()
+  let settled = false
+  const refreshing = h.controller.refreshRepo().then(() => { settled = true })
+  older.resolve(ok(snapshot(Date.now(), '/ws/site', 'superseded-poll')))
+  await poll
+  await drain()
+  assert.deepEqual(h.calls.map(({ repo }) => repo), ['', 'site', 'site', 'site'])
+  assert.equal(settled, false, 'the preceding poll cannot settle a click-triggered refresh')
+  assert.equal(h.controller.getSnapshot(), before)
+  assert.equal(h.controller.getQuerySignal().tick, tick, 'the superseded poll publishes no query tick')
+
+  fresh.resolve(ok({ ...otherSample, checkedAt: otherSample.checkedAt + 1 }))
+  await refreshing
+  assert.equal(h.controller.getSnapshot(), before, 'unchanged fingerprint does not repaint the snapshot')
+  assert.equal(h.controller.getQuerySignal().tick, tick + 1, 'unchanged fingerprint still refreshes the queries')
+  const back = h.controller.setRepo('')
+  assert.equal(rootOf(h.controller), '/ws', 'the unrelated checkout still replays before its server reply')
+  await back
+})
+
 // A broken transport says nothing about the repository. The last good sample
 // must stay on screen (flagged), not be replaced by the "git missing" error the
 // panel degrades on — that path also retires the user's repository pick.

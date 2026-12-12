@@ -482,7 +482,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (action.kind === 'branch-checkout' && action.stashMessage !== undefined) setWorktreeGen((n) => n + 1)
     // Only this checkout can have changed: keep the other checkouts' remembered
     // samples replayable (that is what makes switching back instant).
-    controllerFor(sessionId).refreshRepo()
+    void controllerFor(sessionId).refreshRepo()
     return { ok: false, error: opErrorText(result.error.code, result.error.message, t) }
   }
 
@@ -970,6 +970,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       defaultDiffView: snapshot.defaultDiffView,
       snapshot,
       onAction,
+      onRefresh: () => controllerFor(live).refreshRepo(),
       onResync: () => controllerFor(live).resync(),
       compact,
       stacked,
