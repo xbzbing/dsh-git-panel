@@ -319,8 +319,46 @@ for (const name of ['ignored.log', 'ignored-dir']) {
 for (const dir of ['src', 'docs', 'bulk', 'plain']) {
   assert.equal(rows[dir].dirDot, true, `${dir} reports that it contains changes`)
   assert.equal(rows[dir].status, null, `${dir} is never given a file status of its own`)
+  assert.equal(rows[dir].badgeHidden, 'true', `${dir}'s dot stays decorative`)
   assert.ok(rows[dir].aria.includes('(目录内有 Git 变更)'), `${dir}'s accessible name says what the dot means`)
 }
+const dot = await page.locator('.gp-files__git-status--dir').first().evaluate((badge) => {
+  const mark = getComputedStyle(badge, '::before')
+  const box = badge.getBoundingClientRect()
+  const icon = badge.parentElement.querySelector('.gp-tree-ic').getBoundingClientRect()
+  const fileBadge = badge.closest('.gp-files__tree').querySelector('.gp-files__entry[data-git-status] .gp-files__git-status')
+  const slot = getComputedStyle(badge)
+  return {
+    shape: [mark.content, mark.width, mark.height, mark.borderRadius],
+    usesStatusColor: mark.backgroundColor === slot.color,
+    text: badge.textContent,
+    placement: [slot.alignItems, slot.justifyItems],
+    width: box.width,
+    fileWidth: fileBadge.getBoundingClientRect().width,
+    centerOffset: Math.abs(box.y + box.height / 2 - (icon.y + icon.height / 2)),
+  }
+})
+assert.deepEqual(dot.shape, ['""', '6px', '6px', '50%'], 'folder changes use a 6px circle, not a font-dependent bullet')
+assert.equal(dot.usesStatusColor, true, 'the circle keeps the theme-aware status color')
+assert.equal(dot.text, '', 'the circle replaces the text glyph')
+assert.deepEqual(dot.placement, ['center', 'center'], 'the circle is centered in its status slot')
+assert.equal(dot.width, 14, 'the folder badge keeps the existing status slot width')
+assert.equal(dot.width, dot.fileWidth, 'file letters and folder dots share the same column width')
+assert.ok(dot.centerOffset <= 0.5, 'the dot and folder icon are vertically centered on the same row')
+await page.emulateMedia({ forcedColors: 'active' })
+const forcedDot = await page.locator('.gp-files__git-status--dir').first().evaluate((badge) => {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'forced-color-adjust:none;color:CanvasText;background:Canvas'
+  document.body.append(probe)
+  const { color: text, backgroundColor: background } = getComputedStyle(probe)
+  probe.remove()
+  const { backgroundColor: fill, forcedColorAdjust: adjust } = getComputedStyle(badge, '::before')
+  return { fill, adjust, text, background }
+})
+assert.equal(forcedDot.adjust, 'none', 'the system foreground is not remapped to a background')
+assert.equal(forcedDot.fill, forcedDot.text, 'the dot uses the system foreground in forced colors')
+assert.notEqual(forcedDot.fill, forcedDot.background, 'the dot does not blend into the forced background')
+await page.emulateMedia({ forcedColors: 'none' })
 // A change can name the folder row itself: a dirty submodule, or a path that
 // turned from a file into a folder.
 assert.equal(rows['sub'].dirDot, true, 'a change whose path is the folder itself marks that folder')
