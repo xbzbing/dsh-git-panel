@@ -1,5 +1,5 @@
 /** Interaction-contract fixture checks and real React StrictMode preview lifetime.
- * Published primitive compatibility is covered separately by alpha4-ui.mjs. */
+ * Published primitive compatibility is covered separately by dsh-release-ui.mjs. */
 import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -195,7 +195,7 @@ try {
   })
   assert.equal(await touch.locator('[data-fixture-tip-surface]').count(), 0, 'touch never raises hover or focus tips')
   // This checks the stand-in's event path only. Real hover capability media
-  // queries and published primitives are exercised in alpha4-ui.mjs.
+  // queries and published primitives are exercised in dsh-release-ui.mjs.
   await touch.locator('#touch-short').hover()
   await touch.getByRole('tooltip').waitFor()
   assert.equal(await touch.getByRole('tooltip').textContent(), 'touch tooltip', 'fixture mouse events remain reachable after touch input')

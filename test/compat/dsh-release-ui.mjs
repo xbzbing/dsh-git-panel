@@ -1,4 +1,4 @@
-/** Real alpha.4 release bundles and module loader; isolated services/RPC, not a live profile acceptance test. */
+/** Real DSH release bundles and module loader; isolated services/RPC, not a live profile acceptance test. */
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,9 +12,11 @@ import { installPublishedProofObservers, PROOF_POLL_MS } from './tooltip-proof-h
 import { verifyTooltipProofSelfTests } from './tooltip-proof-selftest-helper.mjs'
 import { pillNoticePriority, survivingRowScroll } from '../e2e/tooltip-interactions-scenario.mjs'
 import { verifyPublishedPreviewPressure } from './preview-pressure-scenario.mjs'
+import { dshWebLane } from './dsh-lanes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const target = resolve(ROOT, 'test/compat/dsh-alpha4')
+const { name, version } = dshWebLane()
+const target = resolve(ROOT, 'test/compat', `dsh-${name}`)
 const require = createRequire(join(target, 'package.json'))
 const packages = ['dsh-client-ui-react', 'dsh-client-ui-slots', 'dsh-client-ui-dockkit', 'dsh-client-ui-primitives']
 const bootstrapId = '@deepseek-ai/dsh-client-modules'
@@ -24,14 +26,15 @@ const pluginId = '@xbzbing/dsh-git-panel'
 const proofOnly = process.argv.includes('--tooltip-proof-only')
 const proofFault = process.argv.find((argument) => argument.startsWith('--tooltip-proof-fault='))?.slice('--tooltip-proof-fault='.length)
 assert.ok(proofFault === undefined || (proofOnly && ['block-refresh', 'omit-public-gate'].includes(proofFault)), 'unknown tooltip proof fault')
-const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'git-panel-alpha4-ui-')))
+const temporaryPrefix = 'git-panel-dsh-release-ui-'
+const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), temporaryPrefix)))
 let browser
 try {
   const entries = []
   for (const id of [bootstrapId, ...packages.map((name) => `@deepseek-ai/${name}`), pluginId]) {
     const packageDir = id === pluginId ? ROOT : dirname(require.resolve(`${id}/package.json`))
     const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
-    if (id !== pluginId) assert.equal(pkg.version, '0.2.3-alpha.4')
+    if (id !== pluginId) assert.equal(pkg.version, version)
     const directory = join(temporary, 'plugins', id)
     mkdirSync(directory, { recursive: true })
     cpSync(join(packageDir, 'lib'), directory, { recursive: true })
@@ -53,7 +56,7 @@ try {
       'import * as Cordis from "@deepseek-ai/cordis";',
       'import * as Zod from "zod";',
       'import * as Store from "@deepseek-ai/dsh-client-store";',
-      'window.alpha4Seed = {Cordis, Zod, Store};',
+      'window.releaseSeed = {Cordis, Zod, Store};',
     ].join('\n'), resolveDir: target },
     bundle: true, platform: 'browser', format: 'iife', target: 'es2022', outfile: join(temporary, 'seed.js'),
   })
@@ -62,7 +65,7 @@ try {
   const services = harness.slice(harness.indexOf('  window.createGitPanelSlotsMock'), harness.indexOf('  var LOADED = null;'))
   assert.ok(services.includes('window.__sessionsStub') && !services.includes('var MOD'))
   writeFileSync(join(temporary, 'services.js'), services)
-  writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>alpha4 release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div>')
+  writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>DSH release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div>')
   browser = await chromium.launch({ headless: true })
   const errors = []
   const external = []
@@ -83,7 +86,7 @@ try {
       window.__ModuleLoader__ = { mode: 'queue', pendingQueue: [], load(entry) { this.pendingQueue.push(entry) } }
     })
     await page.addScriptTag({ path: join(temporary, 'plugins', bootstrapId, 'client.js') })
-    await page.evaluate(async ({ entries, bootstrapId, pluginId }) => {
+    await page.evaluate(async ({ entries, bootstrapId, pluginId, version }) => {
       const target = window.__ModuleLoader__
       const index = target.pendingQueue.findIndex((item) => item.id === bootstrapId)
       const [registration] = target.pendingQueue.splice(index, 1)
@@ -97,11 +100,11 @@ try {
         script.onerror = () => { script.remove(); reject(new Error('fixture transport failed: ' + url)) }
         document.head.append(script)
       })
-      const storeManifest = window.alpha4Seed.Store.__$dsh_client_module_manifest
+      const storeManifest = window.releaseSeed.Store.__$dsh_client_module_manifest
       if (storeManifest?.id !== '@deepseek-ai/dsh-client-store') throw new Error('missing real staticLinked store manifest')
-      const staticModules = [...Object.entries({ '@deepseek-ai/cordis': window.alpha4Seed.Cordis, zod: window.alpha4Seed.Zod }).map(([id, exports]) => ({ id, factory: () => exports })), storeManifest]
+      const staticModules = [...Object.entries({ '@deepseek-ai/cordis': window.releaseSeed.Cordis, zod: window.releaseSeed.Zod }).map(([id, exports]) => ({ id, factory: () => exports })), storeManifest]
       window.modules = bootstrap.createClientModuleSystem(target, { id: bootstrapId, exports: bootstrap }, {
-        boot: { rev: 'fixture', release: { version: '0.2.3-alpha.4' }, entries, batches: entries.map((entry) => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })) },
+        boot: { rev: 'fixture', release: { version }, entries, batches: entries.map((entry) => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })) },
         staticModules, loadBundle,
       })
       await Promise.all(entries.filter((entry) => entry.immediately && entry.id !== bootstrapId).map((entry) => window.modules.prefetch(entry.id)))
@@ -120,7 +123,7 @@ try {
           window.releaseStyles++
         }
       }
-    }, { entries, bootstrapId, pluginId })
+    }, { entries, bootstrapId, pluginId, version })
     return page
   }
   const page = await preparePage()
@@ -324,10 +327,10 @@ try {
   await page.evaluate(() => window.refreshProof.dispose())
   assert.equal(await page.locator('.gp-panel').count(), 0, 'both roots unmount cleanly')
   assert.deepEqual(errors, [], 'teardown remains error/warning-free')
-  console.log(proofOnly ? 'DSH alpha.4 isolated tooltip causal proof PASS' : 'DSH alpha.4 published loader/React 19.3.1/primitives/plugin cold-load, two mounts, three tooltip classes, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)')
+  console.log(`DSH ${version} ` + (proofOnly ? 'isolated tooltip causal proof PASS' : 'published loader/React 19.3.1/primitives/plugin cold-load, two mounts, three tooltip classes, tabs, Markdown headings+TOC+highlight, Menu, quote, inert and real lazy editor/Mermaid PASS (fixture services/RPC; no live profile)'))
 } finally {
   try { await browser?.close() } finally {
-  assert.ok(dirname(temporary) === realpathSync.native(tmpdir()) && basename(temporary).startsWith('git-panel-alpha4-ui-'))
+    assert.ok(dirname(temporary) === realpathSync.native(tmpdir()) && basename(temporary).startsWith(temporaryPrefix))
     rmSync(temporary, { recursive: true, force: true })
   }
 }

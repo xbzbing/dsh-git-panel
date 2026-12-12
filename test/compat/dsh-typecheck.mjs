@@ -5,13 +5,17 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { dshWebLane } from './dsh-lanes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const canonical = (name) => realpathSync.native(name).replaceAll('\\', '/')
-const target = createRequire(resolve(ROOT, 'test/compat/dsh-alpha4/package.json'))
+const { name, version } = dshWebLane()
+const targetDir = resolve(ROOT, 'test/compat', `dsh-${name}`)
+const targetModules = resolve(targetDir, 'node_modules/@deepseek-ai')
+const target = createRequire(resolve(targetDir, 'package.json'))
 const react = createRequire(resolve(ROOT, 'test/compat/react19/package.json'))
 for (const pkg of ['dsh-subprocess-local', 'dsh-llm', 'dsh-typert-protocol', 'dsh-client-ui-primitives', 'dsh-util-code-language']) {
-  assert.equal(target(`@deepseek-ai/${pkg}/package.json`).version, '0.2.3-alpha.4')
+  assert.equal(target(`@deepseek-ai/${pkg}/package.json`).version, version)
 }
 const config = ts.readConfigFile(resolve(ROOT, 'tsconfig.json'), ts.sys.readFile)
 if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'))
@@ -20,7 +24,7 @@ const reactTypes = dirname(dirname(react.resolve('@types/react/package.json')))
 const nodeTypes = dirname(dirname(createRequire(import.meta.url).resolve('@types/node/package.json')))
 parsed.options.typeRoots = [reactTypes, nodeTypes]
 parsed.options.paths = {
-  '@deepseek-ai/*': [resolve(ROOT, 'test/compat/dsh-alpha4/node_modules/@deepseek-ai/*')],
+  '@deepseek-ai/*': [resolve(targetModules, '*')],
   react: [resolve(reactTypes, 'react/index.d.ts')],
   'react/*': [resolve(reactTypes, 'react/*')],
   'react-dom': [resolve(reactTypes, 'react-dom/index.d.ts')],
@@ -30,7 +34,7 @@ parsed.options.paths = {
 const shim = resolve(ROOT, 'src/client/primitives.d.ts')
 const rootNames = parsed.fileNames.filter((name) => canonical(name) !== canonical(shim))
 const program = ts.createProgram(rootNames, parsed.options)
-const targetScope = canonical(resolve(ROOT, 'test/compat/dsh-alpha4/node_modules/@deepseek-ai'))
+const targetScope = canonical(targetModules)
 
 function checkProgram(program) {
   const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)]
@@ -130,7 +134,7 @@ function selfTest() {
 assert.ok(process.argv.slice(2).every((arg) => arg === '--self-test'), 'usage: dsh-typecheck.mjs [--self-test]')
 try {
   const checked = checkProgram(program)
-  console.log(`DSH 0.2.3-alpha.4 / React 19: real platform declarations PASS (${checked.imports} module imports, ${checked.primitiveMembers} primitive members)`)
+  console.log(`DSH ${version} / React 19: real platform declarations PASS (${checked.imports} module imports, ${checked.primitiveMembers} primitive members)`)
   if (process.argv.includes('--self-test')) selfTest()
 } catch (error) {
   console.error(error.message)
