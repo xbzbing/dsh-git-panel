@@ -52,7 +52,7 @@ import { hasStashedUnsavedEdit, stashDraft } from './edit-store.js'
 import { renderEditControls, useEditPreview } from './files-edit-ui.js'
 import { editAvailability } from './edit-buffer.js'
 import { controllerFor } from './registry.js'
-import { matchesLineChangesHead } from './files-line-changes.js'
+import { matchesLineChangesHead, rememberFileHead, type FileHead } from './files-line-changes.js'
 
 interface FilesTabProps {
   /** The tagged remote face for the browser's requests (`withRepo` wrapper). */
@@ -114,6 +114,9 @@ interface FilesState {
   readonly open: ReadonlySet<string>
   readonly selected: string | null
   readonly file: FileState
+  readonly previewRoot: string | null
+  /** Last same-root HEAD, even if the panel no longer samples this browser root. */
+  readonly fileHead: FileHead | undefined
   readonly renderMarkdown: boolean
   /** Source-view word wrap (default on); nowrap scrolls horizontally. */
   readonly wrap: boolean
@@ -161,10 +164,10 @@ function restoreFilesState(sessionId: string, compactPackages: boolean, root: st
   // whose selection is its path, and dropping that would strand the draft.
   const rootListing = entry.state.dirs.get('')
   if (entry.state.compactPackages !== compactPackages || rootListing?.status !== 'ready' || !parkedTreeMatches(rootListing.origin, { root, head })) {
-    const previousRoot = rootListing?.status === 'ready' ? rootListing.origin.root : null
-    const clearPreview = previousRoot !== null && previousRoot !== root && !hasStashedUnsavedEdit(sessionId)
+    const previousRoot = entry.state.previewRoot
+    const clearPreview = root !== null && previousRoot !== null && previousRoot !== root && !hasStashedUnsavedEdit(sessionId)
     return { ...entry.state, dirs: new Map(), open: new Set(['']), compactPackages,
-      ...(clearPreview ? { selected: null, file: { kind: 'idle' }, pane: 'tree' } : {}),
+      ...(clearPreview ? { selected: null, file: { kind: 'idle' }, pane: 'tree', previewRoot: null } : {}),
     }
   }
   const dirs = new Map([...entry.state.dirs].filter(([, listing]) => listing.status === 'ready' && parkedTreeMatches(listing.origin, { root, head })))
@@ -281,43 +284,50 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   const fileSeq = useRef(0)
   const fileScope = useRef({ rootKey, worktreeGen, browseRoot, remote })
   fileScope.current = { rootKey, worktreeGen, browseRoot, remote }
-  const lastFileRead = useRef<{ path: string; head: typeof sampledHead } | null>(null)
-  const pendingSavedRead = useRef<string | null>(null)
+  const parkedRoot = useRef(init?.previewRoot ?? null)
+  const parkedUnverified = parkedRoot.current !== null && parkedRoot.current !== browseRoot
+  const foregroundRead = useRef<number | null>(null)
+  const lastBackgroundRead = useRef<{ path: string; head: typeof sampledHead } | null>(null)
   const canRefreshLineMarks = useRef(false)
+  const fileHead = useRef(init?.fileHead)
+  fileHead.current = rememberFileHead(fileHead.current, browseRoot, sampledHead)
+  const knownHead = fileHead.current?.root === browseRoot ? fileHead.current.head : undefined
 
   // Read bytes and their decorations together. Preserve the preview while a
   // refresh runs; a background decoration refresh must not blank valid text.
   const loadFile = useCallback((path: string, clear: boolean, background = false): Promise<void> => {
     const scope = fileScope.current
+    parkedRoot.current = null
     const seq = ++fileSeq.current
-    const sample = filesSample.current
-    const known = treeScope.current
-    const head = sample !== null && sample.root === scope.browseRoot ? sample.head
-      : known?.key === scope.rootKey && known.gen === scope.worktreeGen && known.root === scope.browseRoot ? known.head : undefined
-    lastFileRead.current = { path, head }
-    const pendingSaved = pendingSavedRead.current === path
-    pendingSavedRead.current = null
+    const head = fileHead.current?.root === scope.browseRoot ? fileHead.current.head : undefined
+    if (background) lastBackgroundRead.current = { path, head }
+    else {
+      foregroundRead.current = seq
+      lastBackgroundRead.current = null
+    }
     const current = (): boolean => seq === fileSeq.current && fileScope.current.rootKey === scope.rootKey
       && fileScope.current.worktreeGen === scope.worktreeGen && (scope.browseRoot === null || fileScope.current.browseRoot === scope.browseRoot)
     const fail = (code?: string): void => {
       if (!background || clear) setFile({ kind: 'error', path, ...(code === undefined ? {} : { code }) })
     }
     if (clear) setFile({ kind: 'loading', path })
+    const release = () => { if (foregroundRead.current === seq) foregroundRead.current = null }
     return scope.remote.query({ sessionId, query: { kind: 'file-content', path, includeLineChanges: true, ...(scope.browseRoot === null ? {} : { expectedRoot: scope.browseRoot }) } }).then((res) => {
+      release()
       if (!current()) return
       if (background && !canRefreshLineMarks.current) {
         // Returning to source can try again. Do not replace the file object
         // underneath a rendered, possibly stateful HTML preview.
-        lastFileRead.current = null
-        if (pendingSaved) pendingSavedRead.current = path
+        lastBackgroundRead.current = null
         return
       }
       const fc = queryAs(res, 'file-content')
       if (fc === null) { fail(res.ok ? undefined : res.error.code); return }
       const root = fileScope.current.browseRoot
       if (fc.path !== path || (root !== null && fc.root !== undefined && fc.root !== root)) { fail('invalid-repo'); return }
-      setFile(fileStateOf(path, fc))
+      setFile(fileStateOf(path, fc, head))
     }).catch(() => {
+      release()
       if (!current()) return
       fail()
     })
@@ -327,16 +337,22 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // Reuse the ordinary visible-file read if the saved file remains selected.
   const onSaved = useCallback((fc: Extract<GitQueryResult, { kind: 'file-content' }>, written: boolean) => {
     fileSeq.current += 1
-    pendingSavedRead.current = written && fc.lineChanges === undefined ? fc.path : null
-    setFile(fileStateOf(fc.path, fc))
+    foregroundRead.current = null
+    lastBackgroundRead.current = null
+    // A conflict reload is dispatched by the editor; the current HEAD here
+    // may already have moved. Don't stamp an unavailable reply at settle time.
+    const next = fileStateOf(fc.path, fc)
+    const root = fc.root ?? fileScope.current.browseRoot
+    setFile(written && next.kind === 'text' && next.lineComparison === undefined && root !== null
+      ? { ...next, lineComparison: { kind: 'saved', root } } : next)
   }, [])
   const onWritten = useCallback(() => { void controllerFor(sessionId).refresh() }, [sessionId])
   // The selection under a detached draft belongs to the root the browser
   // left: once the draft ends (saved or discarded), it goes too.
   const onDetachedEnd = useCallback(() => {
     fileSeq.current += 1
-    lastFileRead.current = null
-    pendingSavedRead.current = null
+    foregroundRead.current = null
+    lastBackgroundRead.current = null
     setSelected(null)
     setFile({ kind: 'idle' })
     setPane('tree')
@@ -356,7 +372,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // The rendered HTML preview: packing, the blob: URL, the heavy-document
   // question, the stopped render and the static hint all live in the hook.
   const htmlPreview = useHtmlPreview({
-    file: file.kind === 'text' && isHtmlPath(file.path) ? file : null,
+    file: !parkedUnverified && file.kind === 'text' && isHtmlPath(file.path) ? file : null,
     renderMarkdown,
     onRenderChange: setRenderMarkdown,
     remote,
@@ -481,6 +497,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   const pendingRootList = useRef(false)
   useEffect(() => {
     const previous = treeScope.current
+    const parkedMoved = browseRoot !== null && parkedRoot.current !== null && parkedRoot.current !== browseRoot
+    if (browseRoot !== null) parkedRoot.current = null
     const switched = previous !== null && (previous.key !== rootKey || previous.gen !== worktreeGen)
     const knownRoot = browseRoot ?? (switched ? null : previous?.root ?? null)
     const rootChanged = previous !== null && previous.root !== knownRoot
@@ -505,10 +523,10 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     }
     // Preserve the same-root preview across an observed HEAD or package change.
     // A draft remains attached to its original version even across root changes.
-    if (!(switched || (rootChanged && previous?.root != null))) return
+    if (!(parkedMoved || switched || (rootChanged && previous?.root != null))) return
     fileSeq.current += 1
-    lastFileRead.current = null
-    pendingSavedRead.current = null
+    foregroundRead.current = null
+    lastBackgroundRead.current = null
     if (editDirtyRef.current) return
     dropEdit()
     setSelected(null)
@@ -578,19 +596,21 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     if (canRefreshStatus) pending.push(controllerFor(sessionId).refresh())
     // A detached draft's file lives under the root the browser left: reading
     // the same path here would load another file under it.
-    if (selected !== null && !editDetached) pending.push(loadFile(selected, false))
+    if (selected !== null && !editDetached && !parkedUnverified) pending.push(loadFile(selected, false))
     const settle = (): void => {
       refreshFlight.current = false
       setRefreshing(false)
     }
     void Promise.all(pending).then(settle, settle)
-  }, [open, selected, editDetached, loadDir, loadFile, canRefreshStatus, sessionId])
+  }, [open, selected, editDetached, parkedUnverified, loadDir, loadFile, canRefreshStatus, sessionId])
 
   // Persist the browsing state when the panel unmounts (view-tab switch or
   // session change) so a quick return restores it; a ref carries the latest
   // values into the unmount-only cleanup.
-  const liveRef = useRef<FilesState>({ dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages })
-  liveRef.current = { dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages }
+  const comparison = file.kind === 'text' || file.kind === 'image' ? file.lineComparison : undefined
+  const previewRoot = comparison?.root ?? (file.kind === 'text' ? file.root : undefined) ?? (parkedRoot.current ?? browseRoot)
+  const liveRef = useRef<FilesState>({ dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages })
+  liveRef.current = { dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages }
   const editSnapshot = fileEdit.snapshot
   useEffect(() => () => {
     stashDraft(sessionId, editSnapshot())
@@ -601,19 +621,19 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // as idle; refetch it once on mount so the preview isn't left blank.
   const rehydrated = useRef(false)
   useEffect(() => {
-    if (rehydrated.current || !visible || editDetached) return
+    if (rehydrated.current || !visible || editDetached || parkedUnverified) return
     rehydrated.current = true
     if (init !== null && selected === init.selected && init.selected !== null && file.kind === 'idle') openFile(init.selected)
-  }, [init, selected, file.kind, openFile, visible, editDetached])
+  }, [init, selected, file.kind, openFile, visible, editDetached, parkedUnverified])
 
-  const lineChanges = file.kind === 'text' || file.kind === 'image' ? file.lineChanges : undefined
   const knownFileScope = treeScope.current
   const sameFileScope = knownFileScope === null || (knownFileScope.key === rootKey && knownFileScope.gen === worktreeGen)
-  const lineChangesForRoot = sameFileScope && lineChanges?.root === browseRoot ? lineChanges : undefined
-  const knownHead = sampledHead !== undefined ? sampledHead : sameFileScope && knownFileScope?.root === browseRoot ? knownFileScope.head : undefined
-  const oldLineChanges = lineChangesForRoot !== undefined && knownHead !== undefined
-    && !matchesLineChangesHead(lineChangesForRoot.head, knownHead)
-  const canRefresh = visible && (!compact || stacked || pane === 'preview') && !editing && !editDetached && selected !== null
+  const comparisonForRoot = sameFileScope && comparison?.root === browseRoot ? comparison : undefined
+  const oldLineChanges = comparisonForRoot?.kind === 'available' && knownHead !== undefined
+    && !matchesLineChangesHead(comparisonForRoot.head, knownHead)
+  const refreshComparison = comparisonForRoot?.kind === 'saved' || oldLineChanges || (
+    comparisonForRoot?.kind === 'unavailable' && knownHead !== undefined && knownHead !== comparisonForRoot.attemptedHead)
+  const canRefresh = visible && !parkedUnverified && (!compact || stacked || pane === 'preview') && !editing && !editDetached && selected !== null
     && (file.kind === 'text' ? file.path === selected && (!renderMarkdown || !isRichPath(file.path))
       : file.kind === 'image' && file.path === selected && file.content !== undefined && !renderMarkdown)
   canRefreshLineMarks.current = canRefresh
@@ -621,13 +641,13 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // comparison after a confirmed same-root HEAD change, and never retry the
   // same HEAD automatically if the host still can't return a comparison.
   useEffect(() => {
-    if (!canRefresh || selected === null) return
-    const last = lastFileRead.current
-    if (pendingSavedRead.current === selected || (oldLineChanges && (last?.path !== selected || last.head !== knownHead))) {
+    if (!canRefresh || selected === null || !refreshComparison || foregroundRead.current !== null) return
+    const last = lastBackgroundRead.current
+    if (last?.path !== selected || last.head !== knownHead) {
       void loadFile(selected, false, true)
     }
-  }, [canRefresh, selected, file, oldLineChanges, knownHead, loadFile])
-  const shownLineChanges = !editing && !oldLineChanges ? lineChangesForRoot?.changes : undefined
+  }, [canRefresh, selected, file, refreshComparison, knownHead, loadFile])
+  const shownLineChanges = !editing && !oldLineChanges && comparisonForRoot?.kind === 'available' ? comparisonForRoot.changes : undefined
 
   const alignedSnapshot = filesStatusSnapshot(listedRoot, { key: rootKey, gen: worktreeGen }, snapshot, browseRoot)
   // A capped list, or one that names a directory instead of the files under
@@ -1044,7 +1064,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     : null
 
 
-  const previewBlock = h('div', {
+  const previewBlock = parkedUnverified && !editing ? h('div', { key: 'right', className: 'gp-files__preview', 'aria-busy': true }) : h('div', {
     key: 'right',
     className: `gp-files__preview${fsActive ? ' gp-files__preview--full' : ''}`,
     ...(fsActive ? { ref: fsCardRef, role: 'dialog', 'aria-modal': true, 'aria-label': file.kind === 'text' ? file.path : '' } : {}),
@@ -1128,7 +1148,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     // An open draft keeps the preview in front: entering compact from a
     // wider tier must not unmount the editor (its undo history and the
     // unsaved marker live there), and the back button asks before leaving.
-    const shown = pane === 'preview' || fileEdit.draft !== null ? previewBlock : treeBlock
+    const shown = (pane === 'preview' && !parkedUnverified) || fileEdit.draft !== null ? previewBlock : treeBlock
     return withTipPortal(h('div', { className: 'gp-files gp-files--compact' }, [shown, fsBackdrop]))
   }
 

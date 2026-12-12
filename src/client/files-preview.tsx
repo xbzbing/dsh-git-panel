@@ -17,7 +17,7 @@ import { buildTops, findWindowRange, windowRange } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
 import { wrapCapOk } from './wrap-cap.js'
 import { gutterWidth } from './diff.js'
-import { fileLineChanges, indexLineChanges, type FileLineChanges } from './files-line-changes.js'
+import { fileLineChanges, indexLineChanges, type FileLineComparison } from './files-line-changes.js'
 
 // Source-view performance guards. Syntax highlighting is synchronous and DOM
 // cost scales with line count, so above these limits the code preview degrades
@@ -46,19 +46,23 @@ export type FileState =
   | { readonly kind: 'loading'; readonly path: string }
   // `sha256` / `edit` come from the host only for allow-listed files while
   // editing is enabled (file-content.edit); absent = no edit feature.
-  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo; readonly lineChanges?: FileLineChanges }
-  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number; readonly lineChanges?: FileLineChanges }
+  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo; readonly lineComparison?: FileLineComparison }
+  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number; readonly lineComparison?: FileLineComparison }
   | { readonly kind: 'binary'; readonly path: string; readonly size?: number; readonly mtimeMs?: number }
   | { readonly kind: 'tooLarge'; readonly path: string; readonly size?: number; readonly mtimeMs?: number; readonly edit?: FileEditInfo }
   | { readonly kind: 'error'; readonly path: string; readonly code?: string }
 
 /** Preview state for one `file-content` result (a read, or a save's answer). */
-export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'file-content' }>): FileState {
+export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'file-content' }>, attemptedHead?: string | null): FileState {
   const stat = { ...(fc.size !== undefined ? { size: fc.size } : {}), ...(fc.mtimeMs !== undefined ? { mtimeMs: fc.mtimeMs } : {}) }
   const edit = { ...(fc.sha256 !== undefined ? { sha256: fc.sha256 } : {}), ...(fc.edit !== undefined ? { edit: fc.edit } : {}) }
   if (fc.tooLarge === true) return { kind: 'tooLarge', path, ...stat, ...(fc.edit !== undefined ? { edit: fc.edit } : {}) }
   const changes = fileLineChanges(path, fc)
-  const source = changes === undefined ? {} : { lineChanges: changes }
+  const source: { readonly lineComparison?: FileLineComparison } = changes !== undefined
+    ? { lineComparison: { kind: 'available', ...changes } }
+    : fc.lineChangesUnavailable === true && fc.root !== undefined && fc.path === path && fc.content !== undefined
+      ? { lineComparison: { kind: 'unavailable', root: fc.root, attemptedHead } }
+      : {}
   if (fc.variant === 'image' && fc.dataUrl !== undefined) {
     // An SVG arrives with its markup beside the picture: one read feeds both
     // faces of the preview.

@@ -6,6 +6,21 @@ export interface FileLineChanges {
   readonly changes: readonly FileLineChange[]
 }
 
+export type FileLineComparison =
+  | ({ readonly kind: 'available' } & FileLineChanges)
+  | { readonly kind: 'unavailable'; readonly root: string; readonly attemptedHead: GitSnapshot['head'] | undefined }
+  | { readonly kind: 'saved'; readonly root: string }
+
+export type FileHead = { readonly root: string; readonly head: GitSnapshot['head'] }
+
+/** Keep the last sample when the controller samples another checkout or the
+ * browser rehydrates before its root resolves; never transfer it across roots. */
+export function rememberFileHead(previous: FileHead | undefined, root: string | null, head: GitSnapshot['head'] | undefined): FileHead | undefined {
+  if (root === null) return previous
+  if (head !== undefined) return { root, head }
+  return previous?.root === root ? previous : undefined
+}
+
 /** Coordinates are meaningful only for the exact content and root in this reply. */
 export function fileLineChanges(path: string, reply: Extract<GitQueryResult, { kind: 'file-content' }>): FileLineChanges | undefined {
   if (reply.path !== path || reply.root === undefined || reply.content === undefined
