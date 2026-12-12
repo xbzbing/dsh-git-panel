@@ -7,7 +7,7 @@
  */
 import { createElement as h, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import { Menu, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, StateDot, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type GitPanelRemote } from './rpc.js'
 import { selectTrigger } from './select-trigger.js'
 import { hasOverlay, overlayDepth } from './dialog-focus.js'
@@ -90,7 +90,7 @@ interface OverviewProps {
    * fresh snapshot refreshes the panel; tag ops bypass it (work tree untouched). */
   readonly onAction: (action: GitAction) => Promise<ActionReply>
   /** Force an immediate snapshot refresh (used to re-pull the reset lost-file
-   * list on dialog open, cutting the TOCTOU window against the shared AI). */
+   * list on dialog open and to refresh the toolbar when there is no remote). */
   readonly onResync: () => void
   /** Compact (single-column drill-in) layout for a narrow panel. */
   readonly compact: boolean
@@ -470,8 +470,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [panelMenu, detail.onHoverLeave],
   )
-  const { commits, topology, appliedFilter, loading, listError, hasMore, listRef, loadMore, pathSearchSupport, pathSearchUnsupported } = useHistory(
-    remote, sessionId, filter, overviewQueryKey, detail.clearSelection, queryVisible,
+  const { commits, topology, appliedFilter, showLoading, pageError, hasMore, hasOlderPages, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
+    remote, sessionId, filter, overviewQueryKey, detail.clearSelection, queryVisible, snapshot.root, JSON.stringify([snapshot.head, opBump]),
   )
   // The panel root lets the Git Flow dialogs render inside the panel instead of
   // over the whole window (panel-root.ts).
@@ -633,12 +633,6 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   const { setEl: trackWidth, width: listWidth } = useElementWidth()
   const columns = commitColumns(listWidth, graphW, timeW)
   const gridTpl = compact || stacked ? `${graphW}px minmax(0,1fr)` : columns.template
-
-  const onScroll = (): void => {
-    const el = listRef.current
-    if (el === null || !hasMore) return
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadMore()
-  }
 
   // Stable identity: it is handed to memoized rows as their click handler.
   const selectCommit = useCallback((commit: GraphCommit): void => {
@@ -883,7 +877,12 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       { busy: syncBusy, setBusy: setSyncBusy, inFlight: syncInFlight, setError: status },
       onAction,
       { kind: 'fetch' },
-      () => setSyncError(null),
+      () => {
+        setSyncError(null)
+        // Fetch can move a ref between already loaded older commits without
+        // changing HEAD, the first page or the total.
+        if (!silent && hasOlderPages) afterRefOp()
+      },
       t('error.generic'),
     )
   }
@@ -1268,7 +1267,17 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   }, h('span', {
     key: 'c', className: `gp-toolbar__chev${moreOpen ? ' gp-toolbar__chev--up' : ''}`,
   }, h(ChevronIcon, { size: 14, open: true }))) : null
-  const fetchButton = h('button', { key: 'fetch', type: 'button', className: 'gp-icon-btn', title: t('overview.fetch'), disabled: syncBusy, onClick: () => void runCheckSync() }, h(RefreshIcon, { size: 14 }))
+  const fetchButton = h('button', {
+    key: 'fetch', type: 'button', className: 'gp-icon-btn',
+    title: t(snapshot.remote === null ? 'changes.refresh' : 'overview.fetch'), disabled: syncBusy,
+    onClick: () => {
+      // A snapshot tick re-reads the first page; only an explicit retry can
+      // resume an append that failed on the same history.
+      if (pageError === 'append') void retry()
+      if (snapshot.remote === null) onResync()
+      else void runCheckSync()
+    },
+  }, h(RefreshIcon, { size: 14 }))
   const authorMenu = h(Menu, {
     key: 'author',
     open: authorOpen,
@@ -1376,9 +1385,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   // ref the list already owns instead of nesting another node (see row-slider.tsx).
   // Only the rows near the viewport mount: the history grows by a page per
   // scroll, and each row carries a commit-graph SVG, so a long session would
-  // otherwise hold every lane path of every commit in the DOM. The paging
-  // handler still reads the scroll box itself, and the row-slider fill measures
-  // against the same node.
+  // otherwise hold every lane path of every commit in the DOM. Paging and the
+  // row-slider fill measure against the same scroll box.
   const { setEl: trackList, viewport } = useViewportTracker()
   // (the chip sits directly above the history scroller — see historyBody)
   const attachList = useCallback((el: HTMLDivElement | null): void => {
@@ -1393,6 +1401,13 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     return { tops: all, totalH: all[rows.length]! }
   }, [rows, rowH])
   const historyWindow = windowRange(tops, viewport.top, viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK, rowH * VOVERSCAN)
+  useEffect(() => {
+    if (!queryVisible || !canLoadMore || pageError !== null || listEl === null) return
+    // Recheck after a scroll, a resize or a completed read. Measure the end
+    // of the rows, not the footer: its controls must not delay early paging.
+    const height = listEl.clientHeight
+    if (height > 0 && listEl.scrollTop + height >= totalH - 240) loadMore()
+  }, [queryVisible, canLoadMore, pageError, listEl, viewport, totalH, loadMore])
 
   const commitSlider = useRowSlider({
     activeSelector: '.gp-commit-row--active',
@@ -1401,6 +1416,18 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     deps: [selected?.hash ?? null, commits, compact, stacked, historyWindow.first, historyWindow.last],
     host: listRef,
   })
+  const historyPageState = !pathSearchUnsupported && (showLoading || pageError !== null || hasMore)
+    ? h('div', { key: 'page-state', className: commits.length === 0 ? 'gp-empty' : 'gp-history__footer' }, [
+      h('span', { key: 'message', role: 'status', className: 'gp-history__page-status' }, showLoading
+        ? [h('span', { key: 'dot', 'aria-hidden': 'true' }, h(StateDot, { state: 'ongoing', size: 12 })), t('common.loading')]
+        : pageError !== null ? t('overview.loadFailed') : null),
+      showLoading ? null : h('button', {
+        key: 'action', type: 'button', className: 'gp-btn',
+        disabled: pageError === null ? !canLoadMore : !queryVisible,
+        onClick: pageError === null ? loadMore : () => void retry(),
+      }, t(pageError === null ? 'common.loadMore' : 'common.retry')),
+    ])
+    : null
   const historyCol = h('div', { key: 'mid', className: 'gp-col gp-col--mid gp-history' }, [
     // Tight stacked only: the left column — repo list plus branch tree — names
     // the checkout whenever it stays in the band, so the bar would only repeat
@@ -1412,12 +1439,12 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       onClose: () => dismissedNotices.dismiss('path-search-unsupported'),
     }) : null,
     exactPathEl,
-    h('div', { key: 'list', className: 'gp-history__list', ref: attachList, onScroll }, [
-      commitSlider.slider,
+    h('div', { key: 'list', className: 'gp-history__list', ref: attachList }, [
       commits.length === 0
-        ? h('div', { key: 'empty', className: 'gp-empty' }, loading ? t('common.loading') : listError ? t('overview.loadFailed') : t('overview.noResults'))
-        : h('div', { key: 'vlist', className: 'gp-history__vlist', style: { height: totalH } },
-          rows.slice(historyWindow.first, historyWindow.last).map((row, k) => h('div', {
+        ? historyPageState === null && !pathSearchUnsupported ? h('div', { key: 'empty', className: 'gp-empty' }, t('overview.noResults')) : null
+        : h('div', { key: 'vlist', className: 'gp-history__vlist', style: { height: totalH } }, [
+          commitSlider.slider,
+          ...rows.slice(historyWindow.first, historyWindow.last).map((row, k) => h('div', {
             key: row.commit.hash,
             className: 'gp-history__vrow',
             style: { top: tops[historyWindow.first + k], height: rowH },
@@ -1434,7 +1461,9 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
             onHoverEnter: detail.onHoverEnter, onHoverLeave: detail.onHoverLeave,
             menu: commitMenu,
             t,
-          })))),
+          }))),
+        ]),
+      historyPageState,
     ]),
   ])
 

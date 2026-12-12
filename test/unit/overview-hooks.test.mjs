@@ -195,6 +195,197 @@ function historyResult(commits = [], total = commits.length, capable = true, top
   } }
 }
 
+test('history polling joins an in-flight append and keeps every loaded row on the same prefix', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const a = { hash: 'a' }, b = { hash: 'b' }
+  requests[0].resolve(historyResult([a], 3)); await h.settle()
+  h.value.loadMore()
+  tick++; h.rerender(); tick++; h.rerender(); await h.settle()
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 1])
+  requests[1].resolve(historyResult([b], 3)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, b])
+  assert.equal(h.value.loading, true, 'the queued refresh owns the loading state')
+  const renamed = { ...a, subject: 'updated decoration' }
+  requests[2].resolve(historyResult([renamed], 3)); await h.settle()
+  assert.deepEqual(h.value.commits, [renamed, b])
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 1, 0])
+})
+
+test('a changed history prefix rebuilds the loaded depth before changing visible rows', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const a = { hash: 'a' }, b = { hash: 'b' }, newer = { hash: 'new' }
+  requests[0].resolve(historyResult([a], 3)); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([b], 3)); await h.settle()
+  tick++; h.rerender(); requests[2].resolve(historyResult([newer], 4)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, b], 'no intermediate one-page publication')
+  assert.equal(requests[3].query.skip, 1)
+  requests[3].resolve(historyResult([a], 4)); await h.settle()
+  assert.deepEqual(h.value.commits, [newer, a], 'no duplicated or stale offset')
+})
+
+test('append failure survives a good snapshot refresh and explicit retry resumes at the same offset', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const first = historyResult([{ hash: 'a' }], 2)
+  requests[0].resolve(first); await h.settle()
+  h.value.loadMore(); requests[1].resolve({ ok: false, error: { code: 'timeout' } }); await h.settle()
+  assert.equal(h.value.pageError, 'append')
+  h.value.loadMore(); assert.equal(requests.length, 2, 'scroll cannot retry forever')
+  tick++; h.rerender(); requests[2].resolve(first); await h.settle()
+  assert.equal(h.value.pageError, 'append')
+  const retry = h.value.retry()
+  assert.equal(requests[3].query.skip, 1)
+  requests[3].resolve(historyResult([{ hash: 'b' }], 2)); await retry; await h.settle()
+  assert.equal(h.value.pageError, null)
+  assert.equal(h.value.hasMore, false)
+})
+
+test('append retry remains explicit through refresh failures and can queue behind an active refresh', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const first = historyResult([{ hash: 'a' }], 2)
+  const failed = { ok: false, error: { code: 'timeout' } }
+  requests[0].resolve(first); await h.settle()
+  h.value.loadMore(); requests[1].resolve(failed); await h.settle()
+  tick++; h.rerender(); requests[2].resolve(failed); await h.settle()
+  assert.equal(h.value.pageError, 'refresh')
+  tick++; h.rerender(); requests[3].resolve(first); await h.settle()
+  assert.equal(h.value.pageError, 'append')
+  h.value.loadMore(); assert.equal(requests.length, 4, 'recovering page zero cannot retry the failed append implicitly')
+  tick++; h.rerender(); void h.value.retry()
+  requests[4].resolve(first); await h.settle()
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 1, 0, 0, 0, 1])
+  requests[5].resolve(historyResult([{ hash: 'b' }], 2)); await h.settle()
+  assert.equal(h.value.pageError, null)
+  assert.equal(h.value.commits.length, 2)
+})
+
+test('a scroll callback from before a failed append cannot start another request', async (t) => {
+  const { remote, requests } = controlledHistory()
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}))
+  t.after(() => h.unmount())
+  requests[0].resolve(historyResult([{ hash: 'a' }], 2)); await h.settle()
+  const queuedScroll = h.value.loadMore
+  queuedScroll()
+  requests[1].resolve({ ok: false, error: { code: 'timeout' } }); await h.settle()
+  assert.equal(h.value.pageError, 'append')
+  queuedScroll()
+  assert.equal(requests.length, 2, 'the failure blocks an already queued scroll callback before a new render reaches it')
+  const retry = h.value.retry()
+  assert.equal(requests[2].query.skip, 1)
+  requests[2].resolve(historyResult([{ hash: 'b' }], 2)); await retry; await h.settle()
+  assert.equal(h.value.pageError, null)
+})
+
+test('an append with a changed total does not stamp old rows with the new offset baseline', async (t) => {
+  const { remote, requests } = controlledHistory()
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}))
+  t.after(() => h.unmount())
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((hash) => ({ hash }))
+  requests[0].resolve(historyResult([a], 4)); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([b], 4)); await h.settle()
+  h.value.loadMore(); requests[2].resolve(historyResult([d], 3)); await h.settle()
+  assert.equal(h.value.pageError, 'refresh')
+  assert.equal(h.value.total, 4)
+  assert.deepEqual(h.value.commits, [a, b])
+  const retry = h.value.retry()
+  requests[3].resolve(historyResult([a], 3)); await h.settle()
+  assert.equal(requests[4].query.skip, 1)
+  requests[4].resolve(historyResult([c], 3)); await retry; await h.settle()
+  assert.deepEqual(h.value.commits, [a, c])
+  assert.equal(h.value.pageError, null)
+})
+
+test('unknown-total history stops after an empty append, including after a stable poll', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const first = historyResult([{ hash: 'a' }], -1)
+  requests[0].resolve(first); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([], -1)); await h.settle()
+  assert.equal(h.value.pageError, null)
+  assert.equal(h.value.hasMore, false)
+  tick++; h.rerender(); requests[2].resolve(first); await h.settle()
+  assert.equal(h.value.hasMore, false)
+  h.value.loadMore(); assert.equal(requests.length, 3)
+})
+
+test('a tick during the first-page request schedules exactly one catch-up for the latest tick', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  tick++; h.rerender(); tick++; h.rerender(); await h.settle()
+  assert.equal(requests.length, 1)
+  requests[0].resolve(historyResult([{ hash: 'old' }])); await h.settle()
+  assert.equal(requests.length, 2)
+  requests[1].resolve(historyResult([{ hash: 'latest' }])); await h.settle()
+  assert.equal(requests.length, 2)
+  assert.equal(h.value.commits[0].hash, 'latest')
+})
+
+test('a pending append gets its turn before the next coalesced refresh', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const a = { hash: 'a' }, b = { hash: 'b' }, first = historyResult([a], 2)
+  requests[0].resolve(first); await h.settle()
+  tick++; h.rerender(); h.value.loadMore()
+  tick++; h.rerender(); h.value.loadMore()
+  requests[1].resolve(first); await h.settle()
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 0, 1])
+  requests[2].resolve(historyResult([b], 2)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, b])
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 0, 1, 0])
+  requests[3].resolve(first); await h.settle()
+  assert.equal(h.value.loading, false)
+})
+
+test('explicit ref invalidation refreshes badges on older pages even with an unchanged prefix and count', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let revision = 'old'
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}, true, '/repo', revision))
+  t.after(() => h.unmount())
+  const first = historyResult([{ hash: 'a' }], 2)
+  requests[0].resolve(first); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([{ hash: 'b', refs: [] }], 2)); await h.settle()
+  revision = 'new'; h.rerender()
+  requests[2].resolve(first); await h.settle()
+  assert.equal(requests[3].query.skip, 1)
+  requests[3].resolve(historyResult([{ hash: 'b', refs: [{ kind: 'tag', name: 'older-tag' }] }], 2)); await h.settle()
+  assert.deepEqual(h.value.commits[1].refs, [{ kind: 'tag', name: 'older-tag' }])
+})
+
+test('a poll queued before an overlapping append rebuilds an unchanged first page and total', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  const a = { hash: 'a' }, b = { hash: 'b' }, replacement = { hash: 'replacement' }
+  const first = historyResult([a], 3)
+  requests[0].resolve(first); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([b], 3)); await h.settle()
+  h.value.loadMore(); tick++; h.rerender()
+  requests[2].resolve(historyResult([b], 3)); await h.settle()
+  requests[3].resolve(first); await h.settle()
+  assert.equal(requests[4].query.skip, 1, 'overlap invalidates reuse even when the queued poll saw no error yet')
+  requests[4].resolve(historyResult([replacement], 3)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, replacement])
+  assert.equal(h.value.pageError, null)
+})
+
 test('useHistory learns capability only from successful current queries, including empty histories', async (t) => {
   const { remote, requests } = controlledHistory()
   const props = { key: 0 }
@@ -302,12 +493,13 @@ test('useHistory rejects every path response missing capability and blocks furth
   await h.settle()
   assert.equal(h.value.pathSearchSupport, 'unsupported')
   assert.equal(h.value.pathSearchUnsupported, true)
-  assert.equal(h.value.listError, true)
+  assert.equal(h.value.listError, false, 'capability refusal is not a transient read failure')
+  assert.equal(h.value.pageError, null)
   assert.equal(h.value.commits, previous.commits)
   assert.equal(h.value.appliedFilter, F)
   assert.equal(h.value.total, previous.total)
   assert.equal(h.value.hasMore, false)
-  h.value.loadMore(); await h.settle()
+  h.value.loadMore(); await h.value.retry(); await h.settle()
   assert.equal(requests.length, 2)
   props.key++; h.rerender()
   requests[2].resolve(historyResult([{ hash: 'match', parents: [] }], 10, true, [{ hash: 'hidden', parents: [] }]))
@@ -323,6 +515,7 @@ test('useHistory rejects every path response missing capability and blocks furth
   assert.equal(h.value.total, pathPage.total)
   assert.equal(h.value.appliedFilter, props.filter)
   assert.equal(h.value.pathSearchUnsupported, true, 'every append also requires capability')
+  assert.equal(h.value.pageError, null)
   h.value.loadMore(); await h.settle()
   assert.equal(requests.length, 4, 'missing capability revokes append readiness even after a valid page zero')
 })
@@ -345,11 +538,48 @@ test('a capability refusal survives a poll whose reply is pending or has failed'
   requests[2].reject(new Error('transport'))
   await h.settle()
   assert.equal(h.value.pathSearchUnsupported, true, 'a failed retry must not drop the explanation')
+  assert.equal(h.value.pageError, null, 'a later transport error does not offer a retry for a known unsupported query')
   assert.deepEqual(h.value.commits, retained, 'the retained rows stay on screen')
   props.filter = { ...F }; props.key++; h.rerender()
   requests[3].resolve(historyResult([], 0))
   await h.settle()
   assert.equal(h.value.pathSearchUnsupported, false, 'leaving path mode clears the refusal')
+})
+
+test('history exposes loading for the first read and explicit retry but not for a background refresh', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  await h.settle()
+  assert.equal(h.value.showLoading, true)
+  const loaded = historyResult([{ hash: 'a' }])
+  requests[0].resolve(loaded); await h.settle()
+  tick++; h.rerender(); await h.settle()
+  assert.equal(h.value.loading, true)
+  assert.equal(h.value.showLoading, false)
+  requests[1].reject(new Error('transport')); await h.settle()
+  assert.equal(h.value.pageError, 'refresh')
+  const retry = h.value.retry()
+  await h.settle()
+  assert.equal(h.value.showLoading, true)
+  requests[2].resolve(loaded); await retry; await h.settle()
+  assert.equal(h.value.showLoading, false)
+  assert.equal(h.value.pageError, null)
+})
+
+test('polling after a failed first read keeps the error and does not announce loading again', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let tick = 0
+  const h = mount(() => useHistory(remote, 's', F, [tick], () => {}))
+  t.after(() => h.unmount())
+  requests[0].reject(new Error('transport')); await h.settle()
+  tick++; h.rerender(); await h.settle()
+  assert.equal(h.value.loading, true)
+  assert.equal(h.value.showLoading, false)
+  assert.equal(h.value.pageError, 'refresh')
+  requests[1].resolve(historyResult()); await h.settle()
+  assert.equal(h.value.pageError, null)
 })
 
 test('message filters never send a path field', async (t) => {

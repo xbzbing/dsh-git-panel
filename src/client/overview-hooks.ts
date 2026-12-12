@@ -148,7 +148,11 @@ function mergeTopology(
 }
 
 interface HistoryData {
+  readonly key: string
   readonly commits: readonly GraphCommit[]
+  readonly firstPageLength: number
+  readonly exhausted?: boolean
+  readonly revision?: string
   readonly topology: readonly GitGraphNode[] | undefined
   readonly total: number
   readonly appliedFilter: HistoryFilter
@@ -166,17 +170,18 @@ interface PathCapabilityState {
   readonly refused: boolean
 }
 
+function reusePathCapability(previous: PathCapabilityState, next: PathCapabilityState): PathCapabilityState {
+  return previous.scope === next.scope && previous.support === next.support && previous.refused === next.refused ? previous : next
+}
+
 /**
- * Middle column: paged commit history. One effect owns page 0 (keyed on
- * filter + queryKey) so a filter change and a snapshot advance can't race and
- * discard each other; `seqRef` drops stale responses, `loadingRef` guards a
- * double page-append from two scroll events in one frame.
- *
- * `onReset` fires only when the *filter* changed (branch / search / author /
- * date), where the selected commit may have dropped out of the new list. A
- * content tick reloads page 0 to pick up new commits but preserves the
- * selection and scroll — otherwise a background poll would wipe the commit the
- * user is reading.
+ * The repository and filters own the paging generation; content ticks refresh
+ * that generation without invalidating an append. Keep old rows until the
+ * replacement covers the loaded range, so polling does not shrink the list
+ * beneath the viewport. Only a filter change resets selection and scroll.
+ * `root` is the resolved checkout, including when the same selector is repointed.
+ * `revision` is an opaque invalidation token (HEAD plus explicit ref edits), not
+ * a Git ref or a poll tick. A change forces the loaded older pages to be reread.
  */
 export function useHistory(
   remote: GitPanelRemote,
@@ -185,6 +190,8 @@ export function useHistory(
   queryKey: QueryKey,
   onReset: () => void,
   visible = true,
+  root?: string,
+  revision?: string,
 ): {
   commits: readonly GraphCommit[]
   /** Raw ancestry accumulated across the pages of one generation; undefined when
@@ -194,126 +201,273 @@ export function useHistory(
   appliedFilter: HistoryFilter
   total: number
   loading: boolean
+  /** User-facing activity; background refreshes retain the previous footer. */
+  showLoading: boolean
   listError: boolean
+  pageError: 'refresh' | 'append' | null
   pathSearchSupport: PathSearchSupport
   /** The current path query was refused because the host omitted its capability. */
   pathSearchUnsupported: boolean
   hasMore: boolean
+  hasOlderPages: boolean
+  canLoadMore: boolean
   /** Mutable: the caller attaches the list node through a composing callback ref
    * (the viewport tracker needs the same node), so the ref must be assignable. */
   listRef: React.MutableRefObject<HTMLDivElement | null>
   loadMore: () => void
+  retry: () => Promise<void>
 } {
   // The layout policy travels with its data, so a pending toolbar filter cannot
   // reinterpret the previous rows, even when React does not batch state updates.
-  const [history, setHistory] = useState<HistoryData>({ commits: [], topology: undefined, total: 0, appliedFilter: filter })
+  const [history, setHistory] = useState<HistoryData>({ key: '', commits: [], firstPageLength: 0, topology: undefined, total: 0, appliedFilter: filter })
   const { commits, topology, total, appliedFilter } = history
-  const [loading, setLoading] = useState(false)
-  const [listError, setListError] = useState(false)
-  // The request boundary serializes keys: remote objects themselves cannot
-  // distinguish facades. A local serial also invalidates responses while hidden.
-  const scopeRef = useRef({ remote, sessionId, serial: 0 })
-  if (scopeRef.current.remote !== remote || scopeRef.current.sessionId !== sessionId) {
-    scopeRef.current = { remote, sessionId, serial: scopeRef.current.serial + 1 }
+  const [loading, setLoading] = useState<'background' | 'foreground' | null>(null)
+  const [pageError, setPageError] = useState<'refresh' | 'append' | null>(null)
+  const scopeRef = useRef({ remote, sessionId, root, serial: 0 })
+  if (scopeRef.current.remote !== remote || scopeRef.current.sessionId !== sessionId || scopeRef.current.root !== root) {
+    scopeRef.current = { remote, sessionId, root, serial: scopeRef.current.serial + 1 }
   }
   const scope = scopeRef.current.serial
+  const historyKey: QueryKey = [scope, filter.ref, filter.search, filter.pathSearch?.trim() ?? '', filter.exactPath ?? '', filter.author, filter.since]
+  const filterKey = JSON.stringify(historyKey)
+  const refreshSignal = JSON.stringify(queryKey)
   const [capability, setCapability] = useState<PathCapabilityState>({ scope, support: 'unknown', refused: false })
   const pathSearchSupport = capability.scope === scope ? capability.support : 'unknown'
   const pathSearchUnsupported = capability.scope === scope && capability.refused
-  const seqRef = useRef(0)
-  const loadingRef = useRef(false)
   // Pagination merges against the last complete publication, not render timing.
   const historyRef = useRef(history)
-  const appendReady = useRef(false)
-  const currentPage = useRef<() => boolean>(() => false)
-  const visibleRef = useRef(visible)
-  visibleRef.current = visible
+  const rebuildNeeded = useRef<string | null>(null)
+  const pendingAppend = useRef<string | null>(null)
+  const appendFailed = useRef<string | null>(null)
+  const refusedKey = useRef<string | null>(null)
+  const flight = useRef<{ key: string; kind: 'refresh' | 'append'; promise: Promise<void> } | null>(null)
+  const targetRef = useRef({ filterKey, visible, generation: 0, activation: 0, lifetime: 0, alive: true, revision, refreshSignal })
+  const target = targetRef.current
+  if (target.filterKey !== filterKey) target.generation += 1
+  if (visible && !target.visible) target.activation += 1
+  if (!visible) pendingAppend.current = null
+  Object.assign(target, { filterKey, visible, revision, refreshSignal })
+  const { activation, generation } = target
+  const key = JSON.stringify([generation, ...historyKey])
+  const desiredRefresh = JSON.stringify([generation, activation, refreshSignal, revision])
+  const startedRefresh = useRef('')
+  const startedKey = useRef<string | null>(null)
+  useEffect(() => {
+    const lifetime = targetRef.current
+    lifetime.alive = true
+    return () => {
+      lifetime.alive = false
+      lifetime.lifetime += 1
+      flight.current = null
+      pendingAppend.current = null
+      startedKey.current = null
+    }
+  }, [])
   const listRef = useRef<HTMLDivElement>(null)
 
-  const loadPage = useCallback(async (skip: number, f: HistoryFilter, isCurrent: () => boolean) => {
-    if (loadingRef.current) return
-    loadingRef.current = true
-    const seq = seqRef.current
-    setLoading(true)
-    setListError(false)
-    const res = await remote.query({
-      sessionId,
-      query: {
-        kind: 'history', limit: PAGE, skip,
-        ...(f.ref ? { ref: f.ref } : {}),
-        ...(f.search ? { search: f.search } : {}),
-        ...(f.pathSearch?.trim() ? { pathSearch: f.pathSearch.trim() } : {}),
-        ...(f.exactPath !== undefined && f.exactPath !== '' ? { exactPath: f.exactPath } : {}),
-        ...(f.author ? { author: f.author } : {}),
-        ...(f.since ? { since: f.since } : {}),
-      },
-    })
-    if (!isCurrent() || seq !== seqRef.current) return
-    loadingRef.current = false
-    setLoading(false)
-    const history = queryAs(res, 'history')
-    if (history === null) { setListError(true); return }
-    const supported = history.pathSearchSupported === true
-    const refused = Boolean(f.pathSearch?.trim()) && !supported
-    setCapability({ scope, support: supported ? 'supported' : 'unsupported', refused })
-    if (refused) {
-      // Even an append from a previously capable host must re-confirm support.
-      // Its unfiltered rows cannot join a path result or permit another append.
-      appendReady.current = false
-      setListError(true)
-      return
-    }
-    const previous = historyRef.current
-    const commits = skip === 0 ? history.commits : [...previous.commits, ...history.commits]
-    const next: HistoryData = {
-      commits,
-      topology: mergeTopology(skip === 0 ? undefined : previous.topology, history.topology, commits),
-      total: history.total,
-      appliedFilter: f,
-    }
+  const readPage = useCallback(async (skip: number, f: HistoryFilter) => queryAs(await remote.query({
+    sessionId,
+    query: {
+      kind: 'history', limit: PAGE, skip,
+      ...(f.ref ? { ref: f.ref } : {}),
+      ...(f.search ? { search: f.search } : {}),
+      ...(f.pathSearch?.trim() ? { pathSearch: f.pathSearch.trim() } : {}),
+      ...(f.exactPath !== undefined && f.exactPath !== '' ? { exactPath: f.exactPath } : {}),
+      ...(f.author ? { author: f.author } : {}),
+      ...(f.since ? { since: f.since } : {}),
+    },
+  }), 'history'), [remote, sessionId])
+
+  const acceptPage = (page: NonNullable<Awaited<ReturnType<typeof readPage>>>): boolean => {
+    const supported = page.pathSearchSupported === true
+    const refused = Boolean(filter.pathSearch?.trim()) && !supported
+    refusedKey.current = refused ? key : null
+    setCapability((previous) => reusePathCapability(previous, { scope, support: supported ? 'supported' : 'unsupported', refused }))
+    if (refused) setPageError(null)
+    return !refused
+  }
+  const publish = (next: HistoryData): void => {
     historyRef.current = next
-    appendReady.current = true
     setHistory(next)
-  }, [remote, sessionId, scope])
+  }
 
   const prevFilter = useRef(filter)
-  useVisibleRequest([scope, sessionId, ...queryKey, filter.ref, filter.search, filter.pathSearch?.trim() ?? '', filter.exactPath ?? '', filter.author, filter.since], visible, async (isCurrent) => {
-    seqRef.current += 1
-    loadingRef.current = false
-    currentPage.current = isCurrent
-    // A refusal outlives the request that produced it: the host stays unable to
-    // answer the same path query, so clearing it here would flash the notice on
-    // every poll and drop the explanation for good if this retry fails.
-    setCapability((previous) => ({
-      scope,
-      support: previous.scope === scope ? previous.support : 'unknown',
-      refused: previous.scope === scope && previous.refused && (filter.pathSearch?.trim() ?? '') !== '',
-    }))
-    // A failed replacement may leave old rows visible, but cannot append a page
-    // from the new filter/session to that retained result.
-    appendReady.current = false
-    // Only a changed filter clears selection/scroll; poll and visibility do not.
-    if (prevFilter.current !== filter) {
-      prevFilter.current = filter
-      onReset()
-      if (listRef.current) listRef.current.scrollTop = 0
-    }
-    await loadPage(0, filter, isCurrent)
-  }, () => { loadingRef.current = false; setLoading(false); setListError(true) })
-
-  const hasMore = !pathSearchUnsupported && (total < 0 || commits.length < total)
-  const loadMore = useCallback(() => {
-    if (!visibleRef.current || !pageVisibility.isVisible() || loadingRef.current || !appendReady.current || !hasMore || !currentPage.current()) return
-    const isCurrent = currentPage.current
-    void loadPage(commits.length, filter, isCurrent).catch(() => {
+  const refresh = useVisibleRequest([generation, ...historyKey], visible, async (isCurrent, canContinue) => {
+    // Refreshes join the current append before calculating the range to retain.
+    // A different scope starts immediately; the old completion cannot publish.
+    const active = flight.current
+    const job: Promise<void> = (async () => {
+      if (active?.key === key && active.kind === 'append') await active.promise
+      if (!canContinue()) return
+      setLoading(startedKey.current === key ? 'background' : 'foreground')
+      startedKey.current = key
+      const revisionAtRead = target.revision
+      startedRefresh.current = JSON.stringify([generation, target.activation, target.refreshSignal, revisionAtRead])
+      // Don't flash away a capability refusal during an unrelated poll or retry.
+      setCapability((previous) => reusePathCapability(previous, {
+        scope,
+        support: previous.scope === scope ? previous.support : 'unknown',
+        refused: previous.scope === scope && previous.refused && (filter.pathSearch?.trim() ?? '') !== '',
+      }))
+      if (prevFilter.current !== filter) {
+        prevFilter.current = filter
+        onReset()
+        if (listRef.current) listRef.current.scrollTop = 0
+      }
+      const previous = historyRef.current
+      const same = previous.key === key
+      const page = await readPage(0, filter)
       if (!isCurrent()) return
-      loadingRef.current = false
-      setLoading(false)
-      setListError(true)
+      if (page === null) { setPageError('refresh'); return }
+      if (!acceptPage(page)) return
+      const commits = [...page.commits]
+      let exhausted = page.commits.length === 0 && page.total <= 0
+      if (page.commits.length === 0 && page.total > 0) { setPageError('refresh'); return }
+      // Offsets beyond page one are reusable only if the first page's order and
+      // the total agree. Otherwise rebuild the loaded depth before publishing,
+      // without joining rows from two different offsets.
+      const samePrefix = same && rebuildNeeded.current !== key && revisionAtRead === previous.revision && page.total === previous.total
+        && page.commits.length === previous.firstPageLength
+        && page.commits.every((commit, i) => commit.hash === previous.commits[i]?.hash)
+      if (samePrefix) {
+        exhausted ||= previous.exhausted === true
+        for (let i = page.commits.length; i < previous.commits.length; i++) commits.push(previous.commits[i]!)
+      }
+      const rawTopology = page.topology === undefined ? undefined : new Map<string, GitGraphNode>()
+      const rememberTopology = (nodes: readonly GitGraphNode[] | undefined): void => {
+        if (rawTopology === undefined || nodes === undefined) return
+        for (const node of nodes) { rawTopology.delete(node.hash); rawTopology.set(node.hash, node) }
+        while (rawTopology.size > HIDDEN_TOPOLOGY_CAP) {
+          const oldest = rawTopology.keys().next()
+          if (oldest.done === true) break
+          rawTopology.delete(oldest.value)
+        }
+      }
+      rememberTopology(page.topology)
+      if (same && !samePrefix) {
+        const depth = page.total < 0 ? previous.commits.length : Math.min(page.total, previous.commits.length)
+        const seen = new Set(commits.map((commit) => commit.hash))
+        while (commits.length > 0 && commits.length < depth) {
+          if (!canContinue()) return
+          const older = await readPage(commits.length, filter)
+          if (!isCurrent()) return
+          if (older === null) { setPageError('refresh'); return }
+          if (!acceptPage(older)) return
+          if (older.total !== page.total) { setPageError('refresh'); return }
+          if (older.commits.length === 0) {
+            if (page.total >= 0) { setPageError('refresh'); return }
+            exhausted = true
+            break
+          }
+          if (older.commits.some((commit) => seen.has(commit.hash))) { setPageError('refresh'); return }
+          for (const commit of older.commits) seen.add(commit.hash)
+          commits.push(...older.commits)
+          rememberTopology(older.topology)
+        }
+      }
+      const topology = mergeTopology(samePrefix ? previous.topology : undefined, rawTopology === undefined ? undefined : [...rawTopology.values()], commits)
+      publish({ key, commits, firstPageLength: page.commits.length, exhausted, revision: revisionAtRead, topology, total: page.total, appliedFilter: filter })
+      rebuildNeeded.current = null
+      const more = !exhausted && (page.total < 0 || commits.length < page.total)
+      if (!more && appendFailed.current === key) appendFailed.current = null
+      setPageError(appendFailed.current === key ? 'append' : null)
+      // A scroll during refresh owns one turn before a newer tick can start
+      // another refresh. Failed or hidden replacements don't consume it.
+      if (pendingAppend.current === key && canContinue() && more) {
+        pendingAppend.current = null
+        await append(true)
+      }
+    })().catch(() => { if (isCurrent()) setPageError('refresh') }).finally(() => {
+      if (flight.current?.promise === job) {
+        flight.current = null
+        if (pendingAppend.current === key) pendingAppend.current = null
+        if (isCurrent()) setLoading(null)
+      }
     })
-  }, [loadPage, commits.length, filter, hasMore])
+    flight.current = { key, kind: 'refresh', promise: job }
+    await job
+  }, () => { setLoading(null); setPageError('refresh') })
 
-  return { commits, topology, appliedFilter, total, loading, listError, pathSearchSupport, pathSearchUnsupported, hasMore, listRef, loadMore }
+  useEffect(() => {
+    if (!visible) return
+    let current = true
+    // The visible-request hook joins work already in flight. If a newer tick
+    // arrived after its read started, follow with one coalesced catch-up read.
+    void refresh().then(() => {
+      if (current && startedRefresh.current !== desiredRefresh) void refresh()
+    })
+    return () => { current = false }
+  }, [visible, refresh, desiredRefresh])
+
+  const hasMore = !history.exhausted && !pathSearchUnsupported && (total < 0 || commits.length < total)
+  const canLoadMore = visible && hasMore && history.key === key && pageError !== 'refresh'
+  const append = (afterRefresh = false, explicit = false): Promise<void> => {
+    if ((!afterRefresh && !canLoadMore) || target.generation !== generation || !target.visible || !pageVisibility.isVisible()
+      || !target.alive || refusedKey.current === key) return Promise.resolve()
+    // A scroll effect can still hold the previous render's pageError after
+    // the request settles. Stop it before it can replace the failure with a
+    // second loading state; only an explicit retry can bypass this latch.
+    if (!afterRefresh && ((!explicit && appendFailed.current === key) || rebuildNeeded.current === key)) return Promise.resolve()
+    const active = flight.current
+    if (!afterRefresh && active?.key === key) {
+      if (active.kind === 'refresh') pendingAppend.current = key
+      return Promise.resolve()
+    }
+    const previous = historyRef.current
+    if (previous.key !== key || previous.exhausted === true || (previous.total >= 0 && previous.commits.length >= previous.total)) return Promise.resolve()
+    setLoading('foreground')
+    const lifetime = target.lifetime
+    const isCurrent = (): boolean => target.alive && target.lifetime === lifetime && target.generation === generation
+    const fail = (error: 'refresh' | 'append'): void => {
+      if (pendingAppend.current === key) pendingAppend.current = null
+      if (error === 'append') appendFailed.current = key
+      setPageError(error)
+    }
+    const job: Promise<void> = (async () => {
+      const page = await readPage(previous.commits.length, filter)
+      if (!isCurrent()) return
+      if (page === null) { fail('append'); return }
+      if (!acceptPage(page)) { if (pendingAppend.current === key) pendingAppend.current = null; return }
+      // A live history can move underneath an offset. Never stamp a new count
+      // over an old prefix, or append a duplicate row after an insertion.
+      const loaded = new Set(previous.commits.map((commit) => commit.hash))
+      if ((previous.total >= 0 && page.total >= 0 && page.total !== previous.total)
+        || page.commits.some((commit) => loaded.has(commit.hash))) {
+        rebuildNeeded.current = key
+        fail('refresh')
+        return
+      }
+      const commits = [...previous.commits, ...page.commits]
+      if (page.commits.length === 0 && page.total > commits.length) { fail('append'); return }
+      publish({ ...previous, commits, topology: mergeTopology(previous.topology, page.topology, commits),
+        exhausted: page.commits.length === 0, total: page.total })
+      if (appendFailed.current === key) appendFailed.current = null
+      setPageError(null)
+    })().catch(() => { if (isCurrent()) fail('append') }).finally(() => {
+      if (flight.current?.promise === job) { if (isCurrent()) setLoading(null); flight.current = null }
+    })
+    flight.current = { key, kind: 'append', promise: job }
+    return job
+  }
+  const loadMore = (): void => { if (pageError === null) void append() }
+  const retry = (): Promise<void> => {
+    if (pathSearchUnsupported || refusedKey.current === key || target.generation !== generation || !target.visible
+      || !pageVisibility.isVisible() || !target.alive) return Promise.resolve()
+    if (pageError === 'append' && canLoadMore) {
+      const pending = append(false, true)
+      if (pendingAppend.current === key) setLoading('foreground')
+      return pending
+    }
+    const pending = refresh()
+    if (flight.current?.key === key && flight.current.kind === 'refresh') setLoading('foreground')
+    return pending
+  }
+
+  const visibleError = pathSearchUnsupported ? null : pageError
+  return { commits, topology, appliedFilter, total, loading: loading !== null, showLoading: loading === 'foreground',
+    listError: visibleError !== null, pageError: visibleError,
+    pathSearchSupport, pathSearchUnsupported, hasMore, hasOlderPages: commits.length > history.firstPageLength,
+    canLoadMore, listRef, loadMore, retry }
 }
 
 export interface CommitHover {
