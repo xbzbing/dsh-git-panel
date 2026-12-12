@@ -85,6 +85,7 @@ jobs:
         run: |
           npm ci --prefix test/compat/dsh-baseline --ignore-scripts
           npm ci --prefix test/compat/dsh-alpha4 --ignore-scripts --include=optional
+          npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -134,6 +135,11 @@ jobs:
 
       - name: DSH alpha.4 compatibility gates
         run: npm run test:compat:dsh
+
+      - name: DSH 0.3.0-rc.1 compatibility gates
+        run: npm run test:compat:dsh
+        env:
+          DSH_COMPAT_LANE: rc030
 
   # Unit tests only: the e2e runners and the lint / typecheck gates do not
   # depend on the host OS. The runner's token may create symlinks, so the

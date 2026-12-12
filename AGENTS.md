@@ -90,14 +90,14 @@ npm run typecheck     # 类型检查
 npm run test:unit     # 构建 + 单测
 npm run test:e2e      # 构建 + 隔离 file:// e2e
 npm run check         # lint + typecheck + 单测 + e2e
-npm run test:compat:dsh # alpha.4 真实平台类型/宿主服务/发布 UI 模块（需先装 test/compat 三个隔离依赖）
+npm run test:compat:dsh # 默认验证 0.2.3-alpha.4；设 DSH_COMPAT_LANE=rc030 验证 0.3.0-rc.1
 ```
 
 ## 验证与测试
 
 - host 改动至少跑 typecheck 和相关端点单测；client 改动构建后用隔离浏览器或隔离 DSH 验证，不直接把运行中的 GUI 当 e2e。
 - React 18/19 兼容门禁使用独立 `test/compat/react19` 依赖，与根 React 18 并行；`npm run check` 已包含双版本类型、hook、e2e 与开发模式关键场景。不要用跳断言、加 sleep 或放宽阈值换绿；load/effect 顺序只作诊断，不作为业务契约。
-- alpha.4 目标门禁在 `test/compat/dsh-alpha4` 安装精确平台包（禁用安装脚本、保留预编译 optional 包），`test/compat/dsh-baseline` 固定旧宿主；`npm run test:compat:dsh` 覆盖真实平台类型、真实 subprocess 收集器、插件加载/端点与发布 UI 模块夹具。浏览器服务/RPC 业务数据是夹具，不代表完整 Profile 或 tarball 已验收；未实际验收的版本不新增兼容声明。
+- DSH 版本门禁的隔离安装与运行命令见 [`test/compat/README.md`](test/compat/README.md)。浏览器服务/RPC 业务数据是夹具，不代表完整 Profile 或 tarball 已验收；未实际验收的版本不新增兼容声明。
 - `test:e2e` 必须经 `test/e2e/all.mjs` 汇总所有 runner，禁止改回 `&&` 串联；runner 由并发池执行（`E2E_CONCURRENCY`，默认 3，按 CPU 上限收口；`E2E_TIMEOUT_MS` 默认 240 秒），日志按 runner 成块输出，新 runner 必须自带隔离（file:// 夹具、不共享固定端口或输出路径）。合并进其他 runner 的场景模块命名为 `*-scenario.mjs`：不是 runner，不进 `RUNNERS`，直跑会显式失败。零断言截图 / 度量脚本不加入门禁。
 - `test:unit` 不加 `--test-force-exit`；该参数会静默丢失并行测试。
 - 建 git 临时夹具时导入 `test/unit/_tmp-ceiling.mjs`；符号链接用 `linkOrSkip`；跨平台路径比较使用 `realpathSync.native`。

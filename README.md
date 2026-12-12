@@ -111,6 +111,7 @@ Git Flow 使用帮助包含基本概念、Mermaid 分支流程图、插件界面
 npm ci --prefix test/compat/react19 --ignore-scripts # 独立 React 19 测试依赖
 npm ci --prefix test/compat/dsh-baseline --ignore-scripts
 npm ci --prefix test/compat/dsh-alpha4 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 node build.mjs      # tsc（host d.ts）+ esbuild（host 逐模块 js + client bundle + testkit）
 npm run typecheck   # 类型检查
 npm run test:unit   # 纯算法与 host 端点单测（node --test）
@@ -118,9 +119,10 @@ npm run test:e2e    # 隔离的 file:// 无头浏览器 e2e（不碰任何运行
 npm test            # 单测 + e2e
 npm run check       # lint + 双版本类型/hook/e2e + 开发模式关键回归
 npm run test:compat:dsh # alpha.4 真实平台类型、宿主服务与发布 UI 模块
+DSH_COMPAT_LANE=rc030 npm run test:compat:dsh # 0.3.0-rc.1 同一套门禁
 ```
 
-测试保留 React 18，并用独立 React 19 依赖执行同一套断言。alpha.4 另有真实宿主与发布 UI 模块门禁（`npm run test:compat:dsh`），其服务与 RPC 数据使用隔离夹具，不等同于完整 Profile 验收；只有实际验收过的版本才进入兼容声明。
+测试保留 React 18，并用独立 React 19 依赖执行同一套断言。DSH 0.2.3-alpha.4 和 0.3.0-rc.1 另有真实宿主与发布 UI 模块门禁；浏览器使用隔离的服务与 RPC 夹具，不等同于完整 Profile 验收；只有实际验收过的版本才进入兼容声明。
 
 host 产物按 `src/host/` 逐模块输出（一个源文件一个 js，堆栈直接落在出问题的模块），且不做压缩：typert 网关靠方法参数名做参数校验，压缩会改名并破坏 wire 契约。client 改动有热重载：重新构建 `lib/client.js` 后，运行中的 dsh 秒级检测到文件变化并推给浏览器原地热替换，无需刷新页面；host 半改动仍需重启（已加载的旧代码跑到重启为止）。`lib/` 是本地构建产物、不入库；本地联调：把插件加入 dsh web profile 的 `dsh.profile.bundles`，用 `file:` 依赖指向本目录，`node build.mjs` 后即生效。
 
