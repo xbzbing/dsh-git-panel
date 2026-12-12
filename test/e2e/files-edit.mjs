@@ -50,7 +50,7 @@ async function boot(page, opts = {}) {
   await page.goto(harness)
   await page.addStyleTag({ content: THEME })
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
-  await page.evaluate(async ({ snap, width, height, chunkFailures }) => {
+  await page.evaluate(async ({ snap, width, height, chunkFailures, withRoots }) => {
     if (chunkFailures > 0) window.__chunkFailures = { 'client.editor.js': chunkFailures }
     const sha = (n) => String(n).repeat(64).slice(0, 64)
     const ctl = {
@@ -69,7 +69,8 @@ async function boot(page, opts = {}) {
         'inner.txt': 'nested body\n',
       },
       version: {},
-      writes: [], snapshots: 0,
+      writes: [], snapshots: 0, reads: [],
+      sampleRoot: snap.root, fileRoot: snap.root, wrongReadRoot: null,
       dropNested: false,
       // 'ok' | 'conflict' | 'mixed-eol' | 'denied' (each refusal once)
       writeMode: 'ok',
@@ -86,6 +87,7 @@ async function boot(page, opts = {}) {
       const body = ctl.nested[path]
       return {
         kind: 'file-content', path, variant: 'text', content: body, lines: body.split('\n').length - 1, size: body.length,
+        ...(withRoots ? { root: '/w/nested' } : {}),
         ...(editable(path) ? { sha256: sha(ctl.version[path]), edit: { ok: true, eol: 'lf', bom: false } } : {}),
       }
     }
@@ -94,6 +96,7 @@ async function boot(page, opts = {}) {
       if (body === null) return { kind: 'file-content', path, variant: 'text', tooLarge: true, size: 3 * 1024 * 1024, edit: { ok: false, reason: 'too-large' } }
       return {
         kind: 'file-content', path, variant: 'text', content: body, lines: body.split('\n').length - 1, size: body.length,
+        ...(withRoots ? { root: ctl.wrongReadRoot ?? ctl.fileRoot } : {}),
         ...(editable(path) ? { sha256: sha(ctl.version[path]), edit: { ok: true, eol: 'lf', bom: false } } : {}),
       }
     }
@@ -106,7 +109,7 @@ async function boot(page, opts = {}) {
         // git-pill state is never asserted in this runner, but the snapshot
         // must resolve (and carry the selector's root) for the browser's
         // address line to follow the picked root.
-        const base = inNested ? { ...fastSnap, root: '/w/nested' } : fastSnap
+        const base = { ...fastSnap, root: inNested ? '/w/nested' : ctl.sampleRoot }
         return { ok: true, value: { ok: true, value: { ...base, detectCheckouts: !ctl.dropNested } } }
       }
       if (endpoint === 'dbGitPanel/writeFile') {
@@ -116,6 +119,9 @@ async function boot(page, opts = {}) {
         // out when that root still resolves. This mock answers both roots, so
         // the assertion is on which `repo` tag the write carried.
         if (ctl.writeDelay > 0) await new Promise((r) => setTimeout(r, ctl.writeDelay))
+        if (withRoots && request.expectedRoot !== undefined && request.expectedRoot !== ctl.fileRoot) {
+          return { ok: true, value: { ok: false, error: { code: 'invalid-repo' } } }
+        }
         const store = inNested ? ctl.nested : ctl.files
         if (ctl.writeMode === 'mixed-eol' || ctl.writeMode === 'denied') {
           const mode = ctl.writeMode
@@ -148,7 +154,13 @@ async function boot(page, opts = {}) {
             : []
           return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
         }
-        if (q.kind === 'file-content') return { ok: true, value: { ok: true, value: inNested ? nestedContent(q.path) : content(q.path) } }
+        if (q.kind === 'file-content') {
+          ctl.reads.push(q)
+          if (withRoots && q.expectedRoot !== undefined && q.expectedRoot !== ctl.fileRoot) {
+            return { ok: true, value: { ok: false, error: { code: 'invalid-repo' } } }
+          }
+          return { ok: true, value: { ok: true, value: inNested ? nestedContent(q.path) : content(q.path) } }
+        }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
         if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [] } } }
         if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
@@ -190,7 +202,7 @@ async function boot(page, opts = {}) {
     await new Promise((r) => setTimeout(r, 500))
     ;[...document.querySelectorAll('.gp-tabbar [role="tab"]')].find((t) => (t.textContent || '').includes('文件'))?.click()
     await new Promise((r) => setTimeout(r, 400))
-  }, { snap: { ...SNAP, ...(opts.snap ?? {}) }, width: opts.width ?? 960, height: opts.height ?? 640, chunkFailures: opts.chunkFailures ?? 0 })
+  }, { snap: { ...SNAP, ...(opts.snap ?? {}) }, width: opts.width ?? 960, height: opts.height ?? 640, chunkFailures: opts.chunkFailures ?? 0, withRoots: opts.withRoots ?? false })
 }
 
 const errors = []
@@ -680,6 +692,78 @@ await phone.close()
   assert.ok(lastWrite.content.startsWith('detached '), 'the edited text is what was written')
   assert.equal(await dpage.evaluate(() => document.querySelector('.gp-files__editor')), null, 'a landed save leaves edit mode')
   await dpage.close()
+}
+
+// ── Same-selector rebinding: equal base bytes do not identify the root ──
+{
+  const roots = { a: '/w/root-a', b: '/w/root-b' }
+  const button = (probe, text) => probe.locator('.gp-files__edit-notice').getByRole('button', { name: text })
+  const confirmReload = (probe) => probe.locator('.gp-modal').getByRole('button', { name: '载入最新版本' })
+  const rootWarning = (probe) => probe.locator('.gp-files__edit-notice').filter({ hasText: '所选仓库无法解析' })
+  for (const withRoots of [true, false]) {
+    const rebound = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+    watch(rebound)
+    await boot(rebound, { snap: { root: roots.a }, withRoots })
+    await pick(rebound, 'other.txt')
+    await startEdit(rebound)
+    await rebound.keyboard.type('draft-a ')
+    const original = await editorText(rebound)
+
+    if (withRoots) {
+      // Host resolution can move earlier than the snapshot. A's draft and B's
+      // disk file have equal bytes/fingerprint: the wire precondition is what
+      // keeps this request from writing outside the draft's original root.
+      await rebound.evaluate((root) => { window.__ctl.fileRoot = root }, roots.b)
+      await rebound.click('.gp-files__edit-save')
+      await rootWarning(rebound).waitFor()
+      const rejected = await rebound.evaluate(() => ({ write: window.__ctl.writes.at(-1), disk: window.__ctl.files['other.txt'] }))
+      assert.equal(rejected.write.expectedRoot, roots.a, 'a save tells the host which root supplied its baseline')
+      assert.equal(rejected.write.baseSha256, '1'.repeat(64), 'the other root would pass the same SHA check')
+      assert.equal(rejected.disk, 'other\n', 'the host precondition prevents a write before the client sees the rebind')
+      assert.equal(await editorText(rebound), original, 'a host refusal keeps the original draft')
+    }
+
+    // Show a reload dialog before the root changes to exercise its final
+    // guard, independently of the disabled toolbar and absent notice action.
+    await rebound.evaluate((root) => { window.__ctl.fileRoot = root; window.__ctl.writeMode = 'conflict' }, roots.a)
+    await rebound.click('.gp-files__edit-save')
+    await button(rebound, '载入最新版本').click()
+    await confirmReload(rebound).waitFor()
+    if (withRoots) {
+      // Even a success receipt must not replace A's draft with B's content.
+      await rebound.evaluate((root) => { window.__ctl.wrongReadRoot = root }, roots.b)
+      await confirmReload(rebound).click()
+      await rootWarning(rebound).waitFor()
+      assert.equal(await rebound.evaluate(() => window.__ctl.reads.at(-1).expectedRoot), roots.a, 'reload sends the same root precondition')
+      assert.equal(await editorText(rebound), original, 'reload discards a response carrying the wrong root')
+      await rebound.evaluate(() => { window.__ctl.wrongReadRoot = null; window.__ctl.writeMode = 'conflict' })
+      await rebound.click('.gp-files__edit-save')
+      await button(rebound, '载入最新版本').click()
+      await confirmReload(rebound).waitFor()
+    }
+
+    const rpcCounts = () => rebound.evaluate(() => [window.__ctl.writes.length, window.__ctl.reads.length])
+    const before = await rpcCounts()
+    await rebound.evaluate((root) => { window.__ctl.fileRoot = root; window.__ctl.sampleRoot = root }, roots.b)
+    await rebound.locator('.gp-files__status-body').filter({ hasText: roots.b }).waitFor()
+    await confirmReload(rebound).click()
+    await rebound.locator('.gp-modal').waitFor({ state: 'detached' })
+    assert.ok(await rebound.locator('.gp-files__edit-save').isDisabled(), 'an observed rebind disables disk saves even against a legacy host')
+    await rebound.locator('.gp-files__editor .cm-content').focus()
+    await rebound.keyboard.press(saveKey)
+    assert.deepEqual(await rpcCounts(), before, 'neither a prepared reload nor the save shortcut sends an RPC after a rebind')
+    assert.equal(await editorText(rebound), original, 'the draft remains intact and selectable')
+    await rootWarning(rebound).waitFor()
+    await rebound.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async (text) => { window.__copiedDraft = text } },
+      })
+    })
+    await button(rebound, '复制我的内容').click()
+    await rebound.waitForFunction(() => window.__copiedDraft !== undefined)
+    assert.equal(await rebound.evaluate(() => window.__copiedDraft), 'draft-a other\n', 'the blocked draft can still be copied verbatim')
+    await rebound.close()
+  }
 }
 
 await browser.close()

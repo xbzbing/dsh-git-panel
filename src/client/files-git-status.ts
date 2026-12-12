@@ -15,12 +15,13 @@ export interface FilesGitStatus {
   readonly partial: boolean
 }
 
-/** What a root listing was read under: the root selector, the work-tree
- * generation, and the browse root that selector resolved to at request time. */
+/** The host-reported root and the matching HEAD known when the read started.
+ * `undefined` HEAD means no matching sample, unlike a known unborn HEAD. */
 export interface FilesListedRoot {
   readonly key: string
   readonly gen: number
   readonly root: string | null
+  readonly head: string | null | undefined
 }
 
 /**
@@ -37,23 +38,23 @@ export function filesStatusSnapshot(
   browseRoot: string | null,
 ): GitSnapshot | null {
   return listed !== null && listed.key === root.key && listed.gen === root.gen
-    && listed.root === browseRoot
-    && snapshot !== null && snapshot.root === browseRoot ? snapshot : null
+    && browseRoot !== null && listed.root === browseRoot
+    && snapshot !== null && snapshot.root === browseRoot && listed.head === snapshot.head ? snapshot : null
 }
 
 /** Whether a parked tree still describes the current work tree. A browse root
  * or commit that moved while the tree was parked makes its rows another
  * tree's, so they are read again instead of restored. */
 export function parkedTreeMatches(
-  parked: { readonly root: string | null; readonly head: string | null },
-  current: { readonly root: string | null; readonly head: string | null },
+  parked: Pick<FilesListedRoot, 'root' | 'head'>,
+  current: Pick<FilesListedRoot, 'root' | 'head'>,
 ): boolean {
-  return parked.root === current.root && parked.head === current.head
+  return current.root !== null && current.head !== undefined && parked.root === current.root && parked.head === current.head
 }
 
 /** Index only paths actually reported by Git. A collapsed untracked directory
  * proves a directory change, not that every file under it is untracked. */
-export function indexFilesGitStatus(changes: readonly GitChange[]): FilesGitStatus {
+export function indexFilesGitStatus(changes: readonly GitChange[], aliases?: GitSnapshot['worktreePathAliases']): FilesGitStatus {
   const files = new Map<string, GitChangeStatus>()
   const directories = new Set<string>()
   let partial = false
@@ -75,5 +76,20 @@ export function indexFilesGitStatus(changes: readonly GitChange[]): FilesGitStat
     // with an oldPath) did not, and neither creates a row for the old file.
     if (status === 'renamed' && oldPath !== undefined) addParents(oldPath)
   }
+  if (aliases === undefined) return { files, directories, partial }
+
+  // Exact keys take priority. When two Git spellings resolve to the same row
+  // and neither is exact, don't guess which status to announce for that row.
+  const alternateFiles = new Map<string, { readonly source: string; readonly status: GitChangeStatus } | null>()
+  const alternateDirs = new Set<string>()
+  for (const { gitPath, worktreePath } of aliases) {
+    if (directories.has(gitPath)) alternateDirs.add(worktreePath)
+    const status = files.get(gitPath)
+    if (status === undefined || files.has(worktreePath)) continue
+    const previous = alternateFiles.get(worktreePath)
+    alternateFiles.set(worktreePath, previous === undefined || previous?.source === gitPath ? { source: gitPath, status } : null)
+  }
+  for (const [path, alias] of alternateFiles) if (alias !== null) files.set(path, alias.status)
+  for (const path of alternateDirs) directories.add(path)
   return { files, directories, partial }
 }

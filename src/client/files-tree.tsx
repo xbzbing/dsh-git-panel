@@ -25,6 +25,8 @@ export interface TreeCbs {
   toggleDir: (path: string) => void
   selectFile: (path: string) => void
   gitStatus: FilesGitStatus | null
+  statusRoot: string | undefined
+  statusHead: string | null | undefined
   t: (key: GitKey, params?: Record<string, string | number>) => string
   /** Right-click binding for a row; absent when the host has no menu package. */
   bindMenu?: RowMenuBinder
@@ -49,6 +51,9 @@ export function renderTree(dirPath: string, depth: number, cb: TreeCbs): JSX.Ele
     return [h('div', { key: `empty${dirPath}`, className: 'gp-tree-row gp-tree-row--muted', style: { paddingLeft: 8 + depth * 16 } }, cb.t('files.emptyDir'))]
   }
   const rows: JSX.Element[] = []
+  // Each directory reply is resolved independently by the host; the root
+  // listing's provenance cannot vouch for an open child's listing.
+  const listedStatus = loaded.origin.root === cb.statusRoot && loaded.origin.head === cb.statusHead ? cb.gitStatus : null
   for (const entry of loaded.entries) {
     const fullPath = dirPath === '' ? entry.name : `${dirPath}/${entry.name}`
     // A folded package chain is addressed by its deepest directory (the row
@@ -57,13 +62,14 @@ export function renderTree(dirPath: string, depth: number, cb: TreeCbs): JSX.Ele
     const path = entry.chain?.path ?? fullPath
     const label = entry.chain?.label ?? entry.name
     const ignoredNote = entry.ignored ? cb.t('files.ignored') : undefined
+    // An ignored working-tree entry can occupy the path of a staged deletion.
+    const gitStatus = entry.ignored ? null : listedStatus
     if (entry.dir) {
       const isOpen = cb.open.has(path)
-      // A folded chain row stands for its deepest directory, so the mark is
-      // read off that path — the same one expanding and the menu address. A
-      // change can name the folder itself (a dirty submodule, a path that
-      // turned from file into folder).
-      const changed = cb.gitStatus?.directories.has(path) === true || cb.gitStatus?.files.has(path) === true
+      // A folded row covers the subtree starting at its first segment, even
+      // though it expands the deepest one. A change can also name the folder
+      // itself (a dirty submodule or a path that turned from file into folder).
+      const changed = gitStatus?.directories.has(fullPath) === true || gitStatus?.files.has(fullPath) === true
       rows.push(h('button', {
         key: path, type: 'button', className: `gp-tree-row gp-files__entry gp-files__entry--dir${entry.ignored ? ' gp-tree-row--ignored' : ''}`,
         style: { paddingLeft: 8 + depth * 16 }, 'aria-expanded': isOpen,
@@ -85,7 +91,7 @@ export function renderTree(dirPath: string, depth: number, cb: TreeCbs): JSX.Ele
       if (isOpen) rows.push(...renderTree(path, depth + 1, cb))
     } else {
       const active = cb.selected === path
-      const status = cb.gitStatus?.files.get(path)
+      const status = gitStatus?.files.get(path)
       const description = status === undefined ? undefined : cb.t(`files.gitStatus.${status}`)
       rows.push(h('button', {
         key: path, type: 'button', className: `gp-tree-row gp-files__entry${active ? ' gp-tree-row--active' : ''}${entry.ignored ? ' gp-tree-row--ignored' : ''}`,

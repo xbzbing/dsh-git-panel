@@ -45,7 +45,7 @@ export type FileState =
   | { readonly kind: 'loading'; readonly path: string }
   // `sha256` / `edit` come from the host only for allow-listed files while
   // editing is enabled (file-content.edit); absent = no edit feature.
-  | { readonly kind: 'text'; readonly path: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo }
+  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo }
   | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number }
   | { readonly kind: 'binary'; readonly path: string; readonly size?: number; readonly mtimeMs?: number }
   | { readonly kind: 'tooLarge'; readonly path: string; readonly size?: number; readonly mtimeMs?: number; readonly edit?: FileEditInfo }
@@ -67,7 +67,11 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
     }
   }
   if (fc.variant === 'text') {
-    return { kind: 'text', path, content: fc.content ?? '', lines: fc.lines ?? 0, ...stat, ...(fc.absolutePath !== undefined ? { absolutePath: fc.absolutePath } : {}), ...edit }
+    return {
+      kind: 'text', path, content: fc.content ?? '', lines: fc.lines ?? 0, ...stat, ...edit,
+      ...(fc.root !== undefined ? { root: fc.root } : {}),
+      ...(fc.absolutePath !== undefined ? { absolutePath: fc.absolutePath } : {}),
+    }
   }
   return { kind: 'binary', path, ...stat }
 }

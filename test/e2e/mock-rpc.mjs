@@ -172,25 +172,26 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
           if (q.kind === 'image-diff') return { ok: true, value: { ok: true, value: { kind: 'image-diff', path: q.path, mime: q.path.endsWith('.svg') ? 'image/svg+xml' : 'image/png', old: `data:image/png;base64,${MOCK_PNG}`, new: `data:image/png;base64,${MOCK_PNG}` } } }
           if (q.kind === 'dir-list') {
             fixture.fileQueries.push(q.path)
-            if (q.path === '') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: '', truncated: false, entries: [
+            const root = fixture.repos.find((entry) => entry.path === (request.repo ?? ''))?.root ?? fixture.snapshot.root
+            if (q.path === '') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: '', root, truncated: false, entries: [
               { name: 'src', dir: true }, { name: 'cache', dir: true, ignored: true }, { name: 'newdir', dir: true }, { name: 'vendored', dir: true }, { name: 'a.txt', dir: false, size: 12 }, { name: 'd.txt', dir: false, size: 10 }, { name: 'logo.png', dir: false, size: 64 }, { name: 'logo.svg', dir: false, size: 120 }, { name: 'icon.png', dir: false, size: 64 }, { name: 'big.png', dir: false, size: 3172 }, { name: 'wide.png', dir: false, size: 1600 }, { name: 'README.md', dir: false, size: 18 }, { name: 'diagram.md', dir: false, size: 48 }, { name: 'broken.md', dir: false, size: 24 }, { name: 'page.html', dir: false, size: 60 }, { name: 'csp.html', dir: false, size: 120 }, { name: 'heavy.html', dir: false, size: 614400 }, { name: 'styled.html', dir: false, size: 90 }, { name: 'styled.css', dir: false, size: 22 }, { name: 'unpacked.html', dir: false, size: 88 }, { name: 'big.js', dir: false, size: 60000 }, { name: 'blob.bin', dir: false, size: 5 }, { name: 'huge.txt', dir: false, size: 11534336 }, { name: 'ignored.log', dir: false, ignored: true },
               ...fixture.rootExtraEntries,
             ] } } }
-            if (q.path === 'src') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'src', truncated: false, entries: [
+            if (q.path === 'src') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'src', root, truncated: false, entries: [
               { name: 'index.ts', dir: false, size: 40 },
             ] } } }
-            if (q.path === 'newdir') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'newdir', truncated: false, entries: [
+            if (q.path === 'newdir') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'newdir', root, truncated: false, entries: [
               { name: 'note.txt', dir: false, size: 10 },
             ] } } }
-            if (q.path === 'vendored') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'vendored', truncated: false, entries: [
+            if (q.path === 'vendored') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'vendored', root, truncated: false, entries: [
               { name: 'note.txt', dir: false, size: 10 },
             ] } } }
             // `cache` is the fixture's empty directory: the empty-listing hint
             // is asserted on it, so its emptiness is declared here instead of
             // riding the fallback (a future entry would silently change what
             // that assertion means).
-            if (q.path === 'cache') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'cache', truncated: false, entries: [] } } }
-            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries: [] } } }
+            if (q.path === 'cache') return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: 'cache', root, truncated: false, entries: [] } } }
+            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, root, truncated: false, entries: [] } } }
           }
           if (q.kind === 'file-content') {
             fixture.contentQueries.push(q.path)

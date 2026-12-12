@@ -45,10 +45,31 @@ test('a list that names a directory is partial; a list of files is not', () => {
   assert.equal(indexFilesGitStatus([change('a.txt', 'modified'), change('nested', 'untracked', { isDirectory: true })]).partial, true)
 })
 
+test('only host-proven spellings match; exact rows win and ambiguous aliases do not mark files', () => {
+  const changes = [change('Src/Café.ts', 'modified'), change('Src/Old.ts', 'deleted'), change('CASE.txt', 'added'),
+    change('case.txt', 'untracked'), change('OTHER.txt', 'modified'), change('Other.txt', 'deleted')]
+  const dirPath = 'src/cafe\u0301.ts'
+  const exact = indexFilesGitStatus(changes)
+  assert.equal(exact.files.has(dirPath), false)
+  assert.equal(exact.directories.has('src'), false)
+  const merged = indexFilesGitStatus(changes, [
+    { gitPath: 'Src', worktreePath: 'src' },
+    { gitPath: 'Src/Café.ts', worktreePath: dirPath },
+    { gitPath: 'CASE.txt', worktreePath: 'case.txt' },
+    { gitPath: 'OTHER.txt', worktreePath: 'other.txt' },
+    { gitPath: 'Other.txt', worktreePath: 'other.txt' },
+  ])
+  assert.equal(merged.files.get(dirPath), 'modified')
+  assert.equal(merged.directories.has('src'), true)
+  assert.equal(merged.files.get('case.txt'), 'untracked')
+  assert.equal(merged.files.get('CASE.txt'), 'added')
+  assert.equal(merged.files.has('other.txt'), false)
+})
+
 test('statuses decorate rows only for a sample of the root they were listed from', () => {
-  const listed = { key: '', gen: 2, root: '/repo' }
+  const listed = { key: '', gen: 2, root: '/repo', head: 'abc123' }
   const root = { key: '', gen: 2 }
-  const snapshot = { root: '/repo' }
+  const snapshot = { root: '/repo', head: 'abc123' }
   assert.equal(filesStatusSnapshot(listed, root, snapshot, '/repo'), snapshot)
   assert.equal(filesStatusSnapshot(null, root, snapshot, '/repo'), null, 'no root listing has landed yet')
   assert.equal(filesStatusSnapshot(listed, { key: 'sub', gen: 2 }, snapshot, '/repo'), null, 'the rows belong to another selector')
@@ -57,6 +78,9 @@ test('statuses decorate rows only for a sample of the root they were listed from
   assert.equal(filesStatusSnapshot(listed, root, snapshot, '/other'), null, 'the sample describes another root')
   assert.equal(filesStatusSnapshot(listed, root, snapshot, null), null, 'the browser root is unknown')
   assert.equal(filesStatusSnapshot({ ...listed, root: '/elsewhere' }, root, snapshot, '/repo'), null, 'the same selector resolved to another root when the rows were read')
+  assert.equal(filesStatusSnapshot({ ...listed, root: null }, root, snapshot, '/repo'), null, 'an older host did not prove the root')
+  assert.equal(filesStatusSnapshot({ ...listed, head: undefined }, root, snapshot, '/repo'), null, 'no sample established the HEAD when listing started')
+  assert.equal(filesStatusSnapshot(listed, root, { ...snapshot, head: 'def456' }, '/repo'), null, 'the old listing cannot be painted with the newer HEAD')
 })
 
 test('a parked tree is restored only for the root and commit it was read from', () => {
@@ -65,5 +89,7 @@ test('a parked tree is restored only for the root and commit it was read from', 
   assert.equal(parkedTreeMatches(parked, { root: '/other', head: 'abc123' }), false, 'the browse root moved while the tree was parked')
   assert.equal(parkedTreeMatches(parked, { root: '/repo', head: 'def456' }), false, 'a commit landed while the tree was parked')
   assert.equal(parkedTreeMatches(parked, { root: null, head: 'abc123' }), false, 'the browse root is not known yet')
-  assert.equal(parkedTreeMatches({ root: null, head: null }, { root: null, head: null }), true, 'a directory that is not a checkout has neither')
+  assert.equal(parkedTreeMatches({ root: '/repo', head: null }, { root: '/repo', head: null }), true, 'an unborn HEAD is known')
+  assert.equal(parkedTreeMatches({ root: '/repo', head: undefined }, { root: '/repo', head: undefined }), false, 'two unknown HEADs do not prove cache validity')
+  assert.equal(parkedTreeMatches({ root: null, head: null }, { root: null, head: null }), false, 'two unknown roots do not prove cache validity')
 })

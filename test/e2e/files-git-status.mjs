@@ -63,15 +63,19 @@ const FIRST = snap([
   change('README.md', 'modified'),
   change('src/new.ts', 'added', { staged: true }),
   change('src/new.ts', 'modified'),
+  change('src/intent.ts', 'added'), // `git add -N` reports an unstaged addition.
   change('src/moved.ts', 'renamed', { staged: true, oldPath: 'src/old.ts' }),
   change('docs/guide.md', 'untracked'),
   change('conflict.txt', 'conflicted'),
   change('type.txt', 'typechange'),
   change('gone.txt', 'deleted'),
+  change('ignored.log', 'deleted', { staged: true }),
+  change('ignored-dir/tracked.txt', 'deleted', { staged: true }),
   change('bulk', 'untracked', { isDirectory: true }),
   change('plain/keep.txt', 'modified'),
   change('pkg/main/java/App.java', 'modified'),
   change('pkg/main/java/util/Helper.java', 'untracked'),
+  change('project/src/main/java/org/example/Gone.java', 'deleted'),
   change('sub', 'modified'),
 ])
 const SECOND = snap([
@@ -87,22 +91,34 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
   await page.evaluate(async ({ sample, snapshotError }) => {
     const ctl = {
-      snap: sample, snapshotError, snapCalls: 0, dirCalls: [],
+      snap: sample, snapshotError, snapCalls: 0, dirCalls: [], readRoot: sample.root,
       tree: {
-        '': [['src', true], ['docs', true], ['bulk', true], ['plain', true], ['sub', true],
+        '': [['src', true], ['docs', true], ['bulk', true], ['plain', true], ['sub', true], ['CaseDir', true],
+          ['ignored-dir', true, { ignored: true }], ['project', true],
           ['pkg', true, { chain: { path: 'pkg/main/java', label: 'pkg.main.java' } }],
           ['README.md', false], ['conflict.txt', false], ['type.txt', false], ['gone.txt', false],
           ['clean.txt', false], ['ignored.log', false, { ignored: true }]],
-        src: [['new.ts', false], ['moved.ts', false], ['old.ts', false]],
+        src: [['new.ts', false], ['intent.ts', false], ['moved.ts', false], ['old.ts', false]],
         docs: [['guide.md', false], ['intro.md', false]],
+        CaseDir: [['cafe\u0301.txt', false], ['other.txt', false]],
         bulk: [['a.txt', false], ['b.txt', false]],
         plain: [['keep.txt', false]],
         sub: [['inner.txt', false]],
         'pkg/main/java': [['App.java', false], ['util', true]],
         'pkg/main/java/util': [['Helper.java', false]],
+        project: [['src/main/java', true, { sourceRoot: true }]],
+        'project/src/main/java': [['org', true, { chain: { path: 'project/src/main/java/org/example/app', label: 'org.example.app' } }]],
+        'project/src/main/java/org/example/app': [['Only.java', false]],
       },
     }
     window.__ctl = ctl
+    ctl.resumePage = () => {
+      for (const hidden of [true, false]) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      delete document.hidden
+    }
     const listing = (path) => (ctl.tree[path] ?? []).map(([name, dir, extra]) => ({
       name, dir, ...(dir ? {} : { size: 12 }), ...(extra ?? {}),
     }))
@@ -110,6 +126,7 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
       const request = payload && payload.args && payload.args.request
       if (endpoint === 'dbGitPanel/snapshot') {
         ctl.snapCalls += 1
+        if (ctl.snapshotGate !== undefined) await ctl.snapshotGate
         if (ctl.snapshotError !== null) return { ok: true, value: { ok: false, error: ctl.snapshotError } }
         return { ok: true, value: { ok: true, value: ctl.snap } }
       }
@@ -117,7 +134,10 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
         const q = request.query
         if (q.kind === 'dir-list') {
           ctl.dirCalls.push(q.path)
-          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries: listing(q.path) } } }
+          const root = ctl.dirRoots?.[q.path] ?? ctl.readRoot
+          const entries = listing(q.path)
+          if (ctl.dirGate !== undefined) await ctl.dirGate
+          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, root, truncated: false, entries } } }
         }
         if (q.kind === 'file-content') return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content: '', lines: 0, size: 0 } } }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
@@ -151,7 +171,11 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
     const host = document.getElementById('panel')
     host.style.width = '960px'
     host.style.height = '640px'
-    window.ReactDOM.createRoot(host).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    ctl.mount = () => {
+      ctl.panel = window.ReactDOM.createRoot(host)
+      ctl.panel.render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    }
+    ctl.mount()
     await new Promise((r) => setTimeout(r, 500))
   }, { sample, snapshotError })
 }
@@ -238,11 +262,15 @@ await openFiles(page)
 for (const dir of ['src', 'docs', 'bulk', 'plain', 'sub']) await expand(page, dir)
 await expand(page, 'pkg.main.java')
 await expand(page, 'util')
+await expand(page, 'project')
+await expand(page, 'src/main/java')
+await expand(page, 'org.example.app')
 const rows = await readRows(page)
 
 const files = {
   'README.md': ['modified', 'M', '已修改'],
-  'new.ts': ['added', 'A', '已暂存的新增文件'],
+  'intent.ts': ['added', 'A', '新增文件'],
+  'new.ts': ['added', 'A', '新增文件'],
   'moved.ts': ['renamed', 'R', '已重命名'],
   'guide.md': ['untracked', 'U', '未跟踪'],
   'conflict.txt': ['conflicted', '!', '有冲突'],
@@ -260,15 +288,23 @@ for (const [name, [status, letter, label]] of Object.entries(files)) {
   assert.equal(row.badgeColor, row.nameColor, `${name}'s letter and name share one hue`)
 }
 
-for (const name of ['clean.txt', 'intro.md', 'a.txt', 'b.txt', 'inner.txt', 'old.ts']) {
+for (const name of ['clean.txt', 'intro.md', 'a.txt', 'b.txt', 'inner.txt', 'old.ts', 'Only.java']) {
   assert.equal(rows[name].status, null, `${name} has no change of its own and stays unmarked`)
   assert.equal(rows[name].letter, null, `${name} shows no letter`)
 }
 // A collapsed untracked directory proves the directory changed, not its files.
 assert.equal(rows['keep.txt'].status, 'modified', 'a tracked change under a listed folder is marked')
 
-assert.equal(rows['ignored.log'].ignored, true, 'the ignored row keeps its class')
-assert.ok(Number(rows['ignored.log'].opacity) < 1, 'the ignored row stays dimmed')
+// A staged deletion can describe a path now occupied by an ignored file, or
+// by an ignored directory that used to contain the deleted tracked file.
+for (const name of ['ignored.log', 'ignored-dir']) {
+  const row = rows[name]
+  assert.equal(row.ignored, true, `${name} keeps its ignored class`)
+  assert.ok(Number(row.opacity) < 1, `${name} stays dimmed`)
+  assert.equal(row.status, null, `${name} has no Git status attribute`)
+  assert.equal(row.letter, null, `${name} receives no status letter or dot`)
+  assert.equal(row.aria, `${name} (已被 Git 忽略)`, `${name} announces only the ignored state`)
+}
 
 for (const dir of ['src', 'docs', 'bulk', 'plain']) {
   assert.equal(rows[dir].dirDot, true, `${dir} reports that it contains changes`)
@@ -278,9 +314,11 @@ for (const dir of ['src', 'docs', 'bulk', 'plain']) {
 // A change can name the folder row itself: a dirty submodule, or a path that
 // turned from a file into a folder.
 assert.equal(rows['sub'].dirDot, true, 'a change whose path is the folder itself marks that folder')
-// A folded package chain row stands for its deepest directory: the dot is read
-// off that path, not off the first segment its dotted label hides.
-assert.equal(rows['pkg.main.java'].dirDot, true, 'a folded chain row reports changes under its deepest directory')
+// A folded row covers the whole chain, including deletions in hidden parents.
+assert.equal(rows['org.example.app'].dirDot, true, 'a deletion above the deepest directory marks the folded chain')
+assert.equal(rows['org.example.app'].aria, 'org.example.app (目录内有 Git 变更)', 'the folded chain announces the change')
+assert.ok(await page.evaluate(() => window.__ctl.dirCalls.includes('project/src/main/java/org/example/app')), 'expanding the folded chain requests its deepest directory')
+assert.equal(rows['pkg.main.java'].dirDot, true, 'a folded chain row also reports changes under its deepest directory')
 assert.equal(rows['pkg.main.java'].title, 'pkg/main/java', 'the folded row still spells out the directory it expands')
 assert.equal(rows['App.java'].status, 'modified', 'a file under the folded chain is marked by its real path')
 assert.equal(rows['util'].dirDot, true, 'a folder under the folded chain reports its own changes')
@@ -382,6 +420,129 @@ const degraded = await plain.evaluate(async () => {
 assert.equal(degraded.marked, 0, 'a directory that is not a checkout gets no decorations')
 assert.equal(degraded.snaps, 0, 'the refresh button asks for no sample when there is none to align with')
 await plain.close()
+
+const spellings = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(spellings)
+await boot(spellings, { sample: snap([change('casedir/café.txt', 'modified'), change('casedir/OTHER.txt', 'added')], { worktreePathAliases: [
+  { gitPath: 'casedir', worktreePath: 'CaseDir' },
+  { gitPath: 'casedir/café.txt', worktreePath: 'CaseDir/cafe\u0301.txt' },
+] }) })
+await openFiles(spellings)
+assert.equal((await readRows(spellings)).CaseDir.dirDot, true)
+await expand(spellings, 'CaseDir')
+const spelledRows = await readRows(spellings)
+assert.equal(spelledRows['cafe\u0301.txt'].status, 'modified', 'the host alias decorates the filesystem spelling')
+assert.equal(spelledRows['other.txt'].status, null, 'similar spellings without host evidence are not matched')
+assert.ok(await spellings.evaluate(() => window.__ctl.dirCalls.includes('CaseDir')), 'the request uses the original directory spelling')
+await spellings.close()
+
+// A same-selector move can resolve independently in the directory and snapshot
+// RPCs. Hold one side at a time: neither order may color a row from the old root.
+const roots = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(roots)
+await boot(roots)
+await openFiles(roots)
+assert.equal((await readRows(roots))['README.md'].status, 'modified')
+const rootB = '/fixture/b'
+const rootC = '/fixture/c'
+await roots.evaluate((sample) => {
+  const ctl = window.__ctl
+  ctl.snap = sample
+  ctl.readRoot = sample.root
+  ctl.tree[''] = [['README.md', false], ['only-b.txt', false]]
+  ctl.snapshotGate = new Promise((resolve) => { ctl.releaseSnapshot = resolve })
+  document.querySelector('.gp-files__refresh').click()
+}, snap([change('README.md', 'untracked')], { root: rootB }))
+await roots.getByRole('button', { name: 'only-b.txt' }).waitFor()
+assert.equal((await readRows(roots))['README.md'].status, null, 'B listing must not use the still-visible A sample')
+await roots.evaluate(() => { window.__ctl.releaseSnapshot(); delete window.__ctl.snapshotGate })
+await roots.locator('.gp-files__entry[data-git-status="untracked"]').waitFor()
+assert.equal((await readRows(roots))['README.md'].status, 'untracked', 'B re-lists and decorates under its own sample')
+
+await roots.evaluate((sample) => {
+  const ctl = window.__ctl
+  ctl.snap = sample
+  ctl.readRoot = sample.root
+  ctl.tree[''] = [['README.md', false], ['only-c.txt', false], ['docs', true]]
+  ctl.dirGate = new Promise((resolve) => { ctl.releaseDir = resolve })
+  // The visibility signal asks the existing controller for a sample without
+  // invoking Files refresh. The new root must itself trigger a root list.
+  ctl.resumePage()
+}, snap([change('README.md', 'added'), change('docs/guide.md', 'modified')], { root: rootC }))
+await roots.waitForFunction((root) => document.querySelector('.gp-files__status-path')?.textContent.endsWith(root), rootC)
+assert.equal(Object.values(await readRows(roots)).some((row) => row.status !== null), false, 'C sample must not decorate the old listing')
+await roots.evaluate(() => { window.__ctl.releaseDir(); delete window.__ctl.dirGate })
+await roots.getByRole('button', { name: 'only-c.txt' }).waitFor()
+assert.equal((await readRows(roots))['README.md'].status, 'added')
+
+await roots.evaluate((root) => { window.__ctl.dirRoots = { docs: root } }, rootB)
+await expand(roots, 'docs')
+assert.equal((await readRows(roots))['guide.md'].status, null, 'the root listing cannot vouch for a child on another root')
+await roots.close()
+
+// Same root and a different commit, learned after an immediate remount.
+// The controller replays A initially, so checking the sticky cache only at
+// mount would keep the obsolete child listing when the later sample says B.
+const parked = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(parked)
+await boot(parked, { sample: snap([change('src/old.ts', 'modified')]) })
+await openFiles(parked)
+await expand(parked, 'src')
+assert.equal((await readRows(parked))['old.ts'].status, 'modified')
+await parked.evaluate((sample) => {
+  const ctl = window.__ctl
+  ctl.panel.unmount()
+  ctl.snap = sample
+  ctl.tree.src = [['replacement.ts', false]]
+  ctl.mount()
+}, snap([change('src/old.ts', 'deleted'), change('src/replacement.ts', 'untracked')], { head: 'next-head' }))
+await openFiles(parked)
+await parked.getByRole('button', { name: /old\.ts/ }).waitFor()
+await parked.evaluate(() => {
+  const ctl = window.__ctl
+  ctl.dirGate = new Promise((resolve) => { ctl.releaseDir = resolve })
+  ctl.resumePage()
+})
+await parked.waitForFunction(() => window.__ctl.dirCalls.filter((path) => path === '').length >= 3)
+assert.equal((await readRows(parked))['old.ts'], undefined, 'late HEAD B discards cached A children instead of decorating them')
+await parked.evaluate(() => { window.__ctl.releaseDir(); delete window.__ctl.dirGate })
+await parked.getByRole('button', { name: /\bsrc\b/ }).waitFor()
+await expand(parked, 'src')
+assert.equal((await readRows(parked))['replacement.ts'].status, 'untracked', 'expanding shows and decorates the new child')
+await parked.close()
+
+const hidden = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(hidden)
+await boot(hidden)
+await openFiles(hidden)
+await hidden.evaluate(() => {
+  document.querySelector('.gp-tabbar [aria-selected="false"]').click()
+})
+await hidden.locator('.gp-overview').waitFor()
+const dirsBeforeHidden = await hidden.evaluate(() => window.__ctl.dirCalls.length)
+await hidden.evaluate((sample) => {
+  window.__ctl.snap = sample
+  window.__ctl.tree[''] = [['after-hidden.txt', false]]
+  window.__ctl.resumePage()
+}, snap([change('after-hidden.txt', 'added')], { head: 'third-head' }))
+// Observe the committed snapshot-driven invalidation in the mounted but hidden
+// tree, not simply the fact that the snapshot request started.
+await hidden.waitForFunction(() => document.querySelector('.gp-files__tree .gp-files__entry') === null)
+assert.equal(await hidden.evaluate(() => window.__ctl.dirCalls.length), dirsBeforeHidden, 'a hidden Files tab does not re-list on an observed HEAD change')
+await openFiles(hidden)
+assert.equal((await readRows(hidden))['after-hidden.txt'].status, 'added')
+assert.equal(await hidden.evaluate(() => window.__ctl.dirCalls.length), dirsBeforeHidden + 1)
+await hidden.close()
+
+// The response root is additive: an older host still lists files, but cannot
+// establish that its rows came from the root described by the sample.
+const oldHost = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(oldHost)
+await boot(oldHost)
+await oldHost.evaluate(() => { window.__ctl.readRoot = undefined })
+await openFiles(oldHost)
+assert.equal((await readRows(oldHost))['README.md'].status, null)
+await oldHost.close()
 
 assert.deepEqual(errors, [], 'no console or page errors')
 await browser.close()

@@ -429,7 +429,7 @@ export const ja: Record<GitKey, string> = {
   'files.contentCopied': '内容をコピーしました',
   'files.contentCopyFailed': 'コピーに失敗しました',
   'files.ignored': 'Git で無視されています',
-  'files.gitStatus.added': '新規ファイルとしてステージ済み',
+  'files.gitStatus.added': '新規ファイル',
   'files.gitStatus.modified': '変更あり',
   'files.gitStatus.deleted': '削除済み',
   'files.gitStatus.renamed': '名前変更済み',

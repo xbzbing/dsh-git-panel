@@ -447,7 +447,7 @@ export const zh = {
   'files.contentCopied': '内容已复制',
   'files.contentCopyFailed': '复制失败',
   'files.ignored': '已被 Git 忽略',
-  'files.gitStatus.added': '已暂存的新增文件',
+  'files.gitStatus.added': '新增文件',
   'files.gitStatus.modified': '已修改',
   'files.gitStatus.deleted': '已删除',
   'files.gitStatus.renamed': '已重命名',

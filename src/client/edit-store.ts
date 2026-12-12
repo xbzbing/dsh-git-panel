@@ -30,8 +30,8 @@ export interface EditDraft {
   /** The file browser's root selector when the edit started; the draft keeps
    * writing there after the browser has moved to another root. */
   readonly rootKey: string
-  /** That root's absolute path when known, for the "draft belongs elsewhere"
-   * notice. */
+  /** Absolute browse root of the baseline bytes when known, a precondition
+   * for saving or reloading this draft. */
   readonly rootPath: string | null
   readonly baseSha256: string
   /** LF buffer of the disk version the edit started from. */

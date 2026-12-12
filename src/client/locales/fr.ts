@@ -429,7 +429,7 @@ export const fr: Record<GitKey, string> = {
   'files.contentCopied': 'Contenu copié',
   'files.contentCopyFailed': 'Échec de la copie',
   'files.ignored': 'Ignoré par Git',
-  'files.gitStatus.added': 'Nouveau fichier indexé',
+  'files.gitStatus.added': 'Nouveau fichier',
   'files.gitStatus.modified': 'Modifié',
   'files.gitStatus.deleted': 'Supprimé',
   'files.gitStatus.renamed': 'Renommé',

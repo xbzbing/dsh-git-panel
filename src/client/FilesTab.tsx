@@ -62,6 +62,8 @@ interface FilesTabProps {
   readonly sessionId: string
   /** Compact (single-column drill-in) layout for a narrow panel. */
   readonly compact: boolean
+  /** Whether this Files surface is the visible tab; observed invalidation can wait. */
+  readonly visible: boolean
   /** Stacked layout: a tall narrow right sidebar — tree above, preview below,
    * selection updates the preview in place (no drilling). */
   readonly stacked: boolean
@@ -119,10 +121,6 @@ interface FilesState {
   /** The package-folding setting the listings were fetched under; restoring a
    * cache across a change would show labels the host no longer computes. */
   readonly compactPackages: boolean
-  /** The browse root and HEAD the listings describe. A parked tree that comes
-   * back under another root or commit is a different tree. */
-  readonly root: string | null
-  readonly head: string | null
 }
 const FILES_STICKY_MS = 60_000
 const filesCache = new Map<string, { state: FilesState; leftAt: number }>()
@@ -131,14 +129,11 @@ const filesEvict = new Map<string, ReturnType<typeof setTimeout>>()
 
 function stashFilesState(sessionId: string, state: FilesState): void {
   // A mid-flight load can't resume after remount; persist it as idle so the
-  // restore path re-selects and refetches the file. The same holds per
-  // directory: a `loading` entry has no request behind it after the remount,
-  // and the restore path only re-fetches the root, so the directory would show
-  // "loading" forever (folding and unfolding it would not help either — those
-  // only fetch a path that has no entry at all).
+  // restore path re-selects and refetches the file. Only completed directories
+  // can be restored; an open child without a reply must be opened again.
   const file: FileState = state.file.kind === 'loading' ? { kind: 'idle' } : state.file
   const dirs = new Map<string, Loaded>()
-  for (const [path, loaded] of state.dirs) if (loaded.status !== 'loading') dirs.set(path, loaded)
+  for (const [path, loaded] of state.dirs) if (loaded.status === 'ready') dirs.set(path, loaded)
   filesCache.set(sessionId, { state: { ...state, file, dirs }, leftAt: Date.now() })
   // A parked entry holds the loaded document text (up to the read cap), so it
   // is dropped when the restore window closes — not whenever some tab happens
@@ -154,7 +149,7 @@ function stashFilesState(sessionId: string, state: FilesState): void {
   }, FILES_STICKY_MS + 1_000))
 }
 
-function restoreFilesState(sessionId: string, compactPackages: boolean, root: string | null, head: string | null): FilesState | null {
+function restoreFilesState(sessionId: string, compactPackages: boolean, root: string | null, head: FilesListedRoot['head']): FilesState | null {
   const entry = filesCache.get(sessionId)
   if (entry === undefined) return null
   if (!hasStashedUnsavedEdit(sessionId) && Date.now() - entry.leftAt > FILES_STICKY_MS) { filesCache.delete(sessionId); return null }
@@ -163,29 +158,34 @@ function restoreFilesState(sessionId: string, compactPackages: boolean, root: st
   // a commit made while the tab was parked invalidates the tree. The selection
   // and the preview stay: a parked unsaved draft is only handed back to a mount
   // whose selection is its path, and dropping that would strand the draft.
-  if (entry.state.compactPackages !== compactPackages || !parkedTreeMatches(entry.state, { root, head })) {
-    return { ...entry.state, dirs: new Map(), open: new Set(['']), compactPackages }
+  const rootListing = entry.state.dirs.get('')
+  if (entry.state.compactPackages !== compactPackages || rootListing?.status !== 'ready' || !parkedTreeMatches(rootListing.origin, { root, head })) {
+    const previousRoot = rootListing?.status === 'ready' ? rootListing.origin.root : null
+    const clearPreview = previousRoot !== null && previousRoot !== root && !hasStashedUnsavedEdit(sessionId)
+    return { ...entry.state, dirs: new Map(), open: new Set(['']), compactPackages,
+      ...(clearPreview ? { selected: null, file: { kind: 'idle' }, pane: 'tree' } : {}),
+    }
   }
-  return entry.state
+  const dirs = new Map([...entry.state.dirs].filter(([, listing]) => listing.status === 'ready' && parkedTreeMatches(listing.origin, { root, head })))
+  return { ...entry.state, dirs, open: new Set(['', ...[...entry.state.open].filter((path) => dirs.has(path))]) }
 }
 
-export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, worktreeGen, snapshot, browseRoot, rootKey, allowEdit, compactPackages, rootMenu, onPickRoot, t }: FilesTabProps): JSX.Element {
+export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, stacked, worktreeGen, snapshot, browseRoot, rootKey, allowEdit, compactPackages, rootMenu, onPickRoot, t }: FilesTabProps): JSX.Element {
   // The panel publishes its menu face through context; the tree renderer is a
   // plain function, so the binder is read here and passed down as a value.
   const menu = usePanelMenu()
   const bindMenu = menu?.row
   // Restore a recently-left state once (per mount); null when none/expired.
+  const sampledHead = snapshot !== null && snapshot.root === browseRoot ? snapshot.head : undefined
   const restored = useRef<FilesState | null | undefined>(undefined)
-  if (restored.current === undefined) restored.current = restoreFilesState(sessionId, compactPackages, browseRoot, snapshot?.head ?? null)
+  if (restored.current === undefined) restored.current = restoreFilesState(sessionId, compactPackages, browseRoot, sampledHead)
   const init = restored.current
   // Per-directory listing cache + expansion set, both keyed by relative path
   // ('' = root). The tree renders from these; expanding a dir fetches it once.
   const [dirs, setDirs] = useState<ReadonlyMap<string, Loaded>>(() => init?.dirs ?? new Map())
-  // What the displayed root listing was read under. Decoration waits for it:
-  // rows left over from the checkout being switched away from, or read under
-  // a selector that has since resolved to another root, must never be painted
-  // with the current snapshot's statuses.
-  const [listed, setListed] = useState<FilesListedRoot | null>(null)
+  const rootListing = dirs.get('')
+  const listedRoot = rootListing?.status === 'ready' ? rootListing.origin : null
+  const listedHead = listedRoot?.head
   const [open, setOpen] = useState<ReadonlySet<string>>(() => init?.open ?? new Set(['']))
   const [selected, setSelected] = useState<string | null>(() => init?.selected ?? null)
   const [file, setFile] = useState<FileState>(() => init?.file ?? { kind: 'idle' })
@@ -250,13 +250,11 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   const refreshFlight = useRef(false)
   const dirGen = useRef(0)
   const dirSeq = useRef(new Map<string, number>())
-  // What a listing is read under, captured when its request starts so `loadDir`
-  // keeps its identity across changes (the mount-time root load would otherwise
-  // fire again beside the one the generation effect starts).
-  const rootGenRef = useRef(worktreeGen)
-  rootGenRef.current = worktreeGen
-  const browseRootRef = useRef(browseRoot)
-  browseRootRef.current = browseRoot
+  // A matching sample known before the request can date a listing, but can
+  // never prove where the host actually read it from.
+  const filesSample = useRef(snapshot)
+  filesSample.current = snapshot
+  const treeScope = useRef<{ readonly key: string; readonly gen: number; readonly root: string | null; readonly head: FilesListedRoot['head']; readonly sampled: boolean; readonly packages: boolean; readonly load: (path: string, force?: boolean) => Promise<void> } | null>(null)
   // Instance-scoped ids for the official source/render SegmentedControl: its
   // tabs name `<id>-<value>-panel`, so compact keeps one panel per mode.
   const modeId = useId()
@@ -395,7 +393,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // `dirSeq`, whichever order they arrive in.
   const loadDir = useCallback((path: string, force = false): Promise<void> => {
     const gen = dirGen.current
-    const origin = { key: rootKey, gen: rootGenRef.current, root: browseRootRef.current }
+    const sample = filesSample.current
+    const scope = treeScope.current
     const seq = (dirSeq.current.get(path) ?? 0) + 1
     dirSeq.current.set(path, seq)
     const current = (): boolean => gen === dirGen.current && dirSeq.current.get(path) === seq
@@ -409,64 +408,64 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
     return remote.query({ sessionId, query: { kind: 'dir-list', path, ...(compactPackages ? { packages: true as const } : {}) } }).then((res) => {
       if (!current()) return
       const dl = queryAs(res, 'dir-list')
-      if (path === '') {
-        const next = dl === null ? null : origin
-        setListed((prev) => (prev?.key === next?.key && prev?.gen === next?.gen && prev?.root === next?.root ? prev : next))
-      }
+      const root = dl?.root ?? null
+      // An independent browse root may temporarily lose its sample while the
+      // panel looks elsewhere. Keep its last known HEAD; if a later sample
+      // contradicts it, the scope effect invalidates all of these listings.
+      const head = sample !== null && sample.root === root ? sample.head
+        : root !== null && scope?.key === rootKey && scope.gen === worktreeGen && scope.root === root ? scope.head : undefined
       setDirs((prev) => {
         const next = new Map(prev)
-        next.set(path, dl === null ? { status: 'error' } : { status: 'ready', entries: dl.entries, truncated: dl.truncated })
+        next.set(path, dl === null ? { status: 'error' } : {
+          status: 'ready', entries: dl.entries, truncated: dl.truncated,
+          origin: { key: rootKey, gen: worktreeGen, root, head },
+        })
         return next
       })
     }).catch(() => {
       if (!current()) return
       setDirs((prev) => { const next = new Map(prev); next.set(path, { status: 'error' }); return next })
     })
-  }, [remote, sessionId, compactPackages, rootKey])
+  }, [remote, sessionId, compactPackages, rootKey, worktreeGen])
 
-  // A settings flip invalidates every listing's labels: restart the tree from
-  // its root and drop the in-flight responses (the generation bump), so an old
-  // shape cannot land in the new map and a collapsed-away path is not asked
-  // for again. The open file and its preview are independent of the tree and
-  // stay untouched. This effect runs before the root load below, whose
-  // dependency (`loadDir`) changes with the setting, so exactly one request
-  // goes out.
-  const packagesRef = useRef(compactPackages)
+  // Re-list on one scope transition, regardless of whether it was a selector
+  // pick, the host resolving the same selector elsewhere, a changed HEAD, or
+  // a change in the host's package projection. Don't forget a known HEAD
+  // just because the panel temporarily stops sampling this browser root.
+  const pendingRootList = useRef(false)
   useEffect(() => {
-    if (packagesRef.current === compactPackages) return
-    packagesRef.current = compactPackages
-    dirGen.current += 1
-    dirSeq.current.clear()
-    setDirs(new Map())
-    setOpen(new Set(['']))
-  }, [compactPackages])
-
-  // Load the root once on mount / when the session changes.
-  useEffect(() => { void loadDir('') }, [loadDir])
-
-  // A branch switch replaces every file under the root: drop the preserved
-  // state (and the sticky cache a remount would restore from) and start over
-  // from the new root listing. The first run only records the initial value —
-  // on mount the props are already current.
-  const genRef = useRef(worktreeGen)
-  useEffect(() => {
-    if (genRef.current === worktreeGen) return
-    genRef.current = worktreeGen
-    dirGen.current += 1
-    dirSeq.current.clear()
-    filesCache.delete(sessionId)
-    setDirs(new Map())
-    setOpen(new Set(['']))
-    void loadDir('')
-    // An unsaved draft outlives the tree: it stays on screen bound to the root
-    // it was read from, and its save still compares against that version.
-    if (editDirtyRef.current) return
+    const previous = treeScope.current
+    const switched = previous !== null && (previous.key !== rootKey || previous.gen !== worktreeGen)
+    const knownRoot = browseRoot ?? (switched ? null : previous?.root ?? null)
+    const rootChanged = previous !== null && previous.root !== knownRoot
+    const sampled = sampledHead !== undefined
+    const head = !sampled && !switched && !rootChanged ? previous?.head : sampledHead
+    const needsStamp = sampled && previous?.sampled === false && listedHead !== sampledHead
+    const reset = previous !== null && (switched || rootChanged || previous.head !== head || needsStamp || previous.packages !== compactPackages)
+    treeScope.current = { key: rootKey, gen: worktreeGen, root: knownRoot, head, sampled, packages: compactPackages, load: loadDir }
+    if (reset) {
+      dirGen.current += 1
+      dirSeq.current.clear()
+      filesCache.delete(sessionId)
+      setDirs(new Map())
+      setOpen(new Set(['']))
+    }
+    if (previous === null || previous.load !== loadDir || reset) pendingRootList.current = true
+    // Explicit switches already re-list on the hidden Files tab. New
+    // snapshot-driven reads can wait for the tab to become visible again.
+    if (pendingRootList.current && (visible || switched)) {
+      pendingRootList.current = false
+      void loadDir('')
+    }
+    // Preserve the same-root preview across an observed HEAD or package change.
+    // A draft remains attached to its original version even across root changes.
+    if (!(switched || (rootChanged && previous?.root != null)) || editDirtyRef.current) return
     dropEdit()
     fileSeq.current += 1
     setSelected(null)
     setFile({ kind: 'idle' })
     setPane('tree')
-  }, [worktreeGen, sessionId, loadDir, dropEdit])
+  }, [rootKey, worktreeGen, browseRoot, sampledHead, listedHead, compactPackages, sessionId, loadDir, dropEdit, visible])
 
   const toggleDir = useCallback((path: string) => {
     const willOpen = !open.has(path)
@@ -488,15 +487,16 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   const loadFile = useCallback((path: string, clear: boolean): Promise<void> => {
     const seq = ++fileSeq.current
     if (clear) setFile({ kind: 'loading', path })
-    return remote.query({ sessionId, query: { kind: 'file-content', path } }).then((res) => {
+    return remote.query({ sessionId, query: { kind: 'file-content', path, ...(browseRoot === null ? {} : { expectedRoot: browseRoot }) } }).then((res) => {
       if (seq !== fileSeq.current) return
       const fc = queryAs(res, 'file-content')
       // Carry the wire code into the error state so the preview can name the
       // real cause (a file deleted after the listing is `file-not-found`).
       if (fc === null) { setFile({ kind: 'error', path, ...(res.ok ? {} : { code: res.error.code }) }); return }
+      if (browseRoot !== null && fc.root !== undefined && fc.root !== browseRoot) { setFile({ kind: 'error', path, code: 'invalid-repo' }); return }
       setFile(fileStateOf(path, fc))
     }).catch(() => { if (seq === fileSeq.current) setFile({ kind: 'error', path }) })
-  }, [remote, sessionId])
+  }, [remote, sessionId, browseRoot])
 
   // Bumped on every open — including a second click on the same path — so the
   // preview can tell "this document was opened again" from "same document, one
@@ -557,8 +557,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // Persist the browsing state when the panel unmounts (view-tab switch or
   // session change) so a quick return restores it; a ref carries the latest
   // values into the unmount-only cleanup.
-  const liveRef = useRef<FilesState>({ dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages, root: browseRoot, head: snapshot?.head ?? null })
-  liveRef.current = { dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages, root: browseRoot, head: snapshot?.head ?? null }
+  const liveRef = useRef<FilesState>({ dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages })
+  liveRef.current = { dirs, open, selected, file, renderMarkdown, wrap, pane, compactPackages }
   const editSnapshot = fileEdit.snapshot
   useEffect(() => () => {
     stashDraft(sessionId, editSnapshot())
@@ -569,22 +569,25 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, stacked, 
   // as idle; refetch it once on mount so the preview isn't left blank.
   const rehydrated = useRef(false)
   useEffect(() => {
-    if (rehydrated.current) return
+    if (rehydrated.current || !visible || editDetached) return
     rehydrated.current = true
-    if (init !== null && init.selected !== null && file.kind === 'idle') openFile(init.selected)
-  }, [init, file.kind, openFile])
+    if (init !== null && selected === init.selected && init.selected !== null && file.kind === 'idle') openFile(init.selected)
+  }, [init, selected, file.kind, openFile, visible, editDetached])
 
-  const alignedSnapshot = filesStatusSnapshot(listed, { key: rootKey, gen: worktreeGen }, snapshot, browseRoot)
+  const alignedSnapshot = filesStatusSnapshot(listedRoot, { key: rootKey, gen: worktreeGen }, snapshot, browseRoot)
   // A capped list, or one that names a directory instead of the files under
   // it, leaves rows unmarked without proving them unchanged, so the tree says
   // so while the sample is incomplete.
   const dismissedNotices = useDismissedNotices()
   const partialStatusNotice = t('files.gitStatusPartial')
   const changes = alignedSnapshot?.changes
-  const gitStatus = useMemo(() => changes === undefined ? null : indexFilesGitStatus(changes), [changes])
+  const aliases = alignedSnapshot?.worktreePathAliases
+  const gitStatus = useMemo(() => changes === undefined ? null : indexFilesGitStatus(changes, aliases), [changes, aliases])
+  const statusRoot = alignedSnapshot?.root
+  const statusHead = alignedSnapshot?.head
   const treeRows = useMemo(
-    () => renderTree('', 0, { dirs, open, selected, toggleDir, selectFile, gitStatus, t, ...(bindMenu === undefined ? {} : { bindMenu }) }),
-    [dirs, open, selected, toggleDir, selectFile, gitStatus, t, bindMenu],
+    () => renderTree('', 0, { dirs, open, selected, toggleDir, selectFile, gitStatus, statusRoot, statusHead, t, ...(bindMenu === undefined ? {} : { bindMenu }) }),
+    [dirs, open, selected, toggleDir, selectFile, gitStatus, statusRoot, statusHead, t, bindMenu],
   )
 
   // Both copy actions go through the platform helper (inside useCopyFeedback):
