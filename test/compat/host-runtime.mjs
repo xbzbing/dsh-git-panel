@@ -79,7 +79,8 @@ try {
     git('config', 'user.name', 'Compatibility Test')
     git('config', 'user.email', 'compat@example.invalid')
     writeFileSync(join(repo, 'notes.md'), 'original\n')
-    git('add', '--', 'notes.md')
+    writeFileSync(join(repo, 'source.txt'), 'first\noriginal\nlast\n')
+    git('add', '--', 'notes.md', 'source.txt')
     git('commit', '-qm', 'fixture')
     const sessionId = `compat-${name}`
     ctx.provide('sessions')
@@ -126,6 +127,11 @@ try {
       const overflow = await command('process.stdout.write("x".repeat(80))')
       assert.equal(overflow.stdout, 'xxxx')
       assert.equal(overflow.stdoutLossy, true, 'over-spill output is explicitly incomplete')
+      const beforeBounded = readdirSync(spillDirectory)
+      const bounded = await command('process.stdout.write("x".repeat(8))', { spill: false })
+      assert.equal(bounded.stdoutLossy, true)
+      assert.equal(spawns.at(-1).handle.collected.stdout.readFrom(0).spillPath, undefined)
+      assert.deepEqual(readdirSync(spillDirectory).sort(), beforeBounded.sort(), 'bounded optional reads never spill file bytes')
       const widened = await command('process.stdout.write("a".repeat(32))', { collectMaxBytes: 32 })
       assert.equal(widened.stdout.length, 32)
       assert.equal(widened.stdoutLossy, false)
@@ -185,10 +191,23 @@ try {
       const query = await ctx.get('dbGitPanel').query({ sessionId, query: { kind: 'last-commit-message' } }, new AbortController().signal)
       assert.equal(query.ok, true)
       assert.equal(query.value.message.trim(), 'fixture')
+      writeFileSync(join(repo, 'source.txt'), 'first\nstaged\nlast\n')
+      git('add', '--', 'source.txt')
+      writeFileSync(join(repo, 'source.txt'), 'inserted\nfirst\nstaged\nlast\n')
+      const source = await ctx.get('dbGitPanel').query({ sessionId, query: {
+        kind: 'file-content', path: 'source.txt', expectedRoot: repo, includeLineChanges: true,
+      } }, new AbortController().signal)
+      assert.equal(source.ok, true)
+      assert.equal(source.value.root, repo)
+      assert.equal(source.value.content, 'inserted\nfirst\nstaged\nlast\n')
+      assert.equal(source.value.lineChangesHead, git('rev-parse', 'HEAD').trim())
+      assert.deepEqual(source.value.lineChanges, [
+        { kind: 'added', start: 1, count: 1 }, { kind: 'modified', start: 3, count: 1 },
+      ])
       const invalid = await ctx.get('dbGitPanel').writeFile({ sessionId, path: '../outside.md', content: 'bad', baseSha256: '0'.repeat(64) })
       assert.equal(invalid.ok, false)
       assert.equal(invalid.error.code, 'invalid-path')
-      console.log(`DSH ${version}: real output/16x spill/no stderr artifacts/pre-abort/cancel/timeout, managed exit, plugin activation, snapshot/query and path rejection PASS`)
+      console.log(`DSH ${version}: real output/16x spill/no stderr artifacts/pre-abort/cancel/timeout, managed exit, plugin activation, snapshot/query, source markers and path rejection PASS`)
     } finally {
       await service?.dispose()
       await provider.dispose()

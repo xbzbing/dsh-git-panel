@@ -91,7 +91,7 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
   await page.evaluate(async ({ sample, snapshotError }) => {
     const ctl = {
-      snap: sample, snapshotError, snapCalls: 0, dirCalls: [], readRoot: sample.root,
+      snap: sample, snapshotError, snapCalls: 0, dirCalls: [], fileCalls: [], readRoot: sample.root,
       tree: {
         '': [['src', true], ['docs', true], ['bulk', true], ['plain', true], ['sub', true], ['CaseDir', true],
           ['ignored-dir', true, { ignored: true }], ['project', true],
@@ -139,7 +139,16 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
           if (ctl.dirGate !== undefined) await ctl.dirGate
           return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, root, truncated: false, entries } } }
         }
-        if (q.kind === 'file-content') return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content: '', lines: 0, size: 0 } } }
+        if (q.kind === 'file-content') {
+          ctl.fileCalls.push(q)
+          const body = ctl.files?.[q.path] ?? { content: '' }
+          if (ctl.holdFile) {
+            ctl.holdFile = false
+            await new Promise((resolve) => { ctl.releaseFile = resolve })
+            ctl.releasedFile = true
+          }
+          return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', ...body } } }
+        }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
         if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [] } } }
         if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
@@ -548,6 +557,200 @@ await oldHost.waitForFunction((before) => window.__ctl.snapCalls > before && !do
 assert.equal(await oldHost.evaluate(() => window.__ctl.snapCalls), oldHostSnaps + 1, 'a same-root refresh does not require a decoratable listing')
 assert.equal((await readRows(oldHost))['README.md'].status, null, 'refresh does not infer a root the old host omitted')
 await oldHost.close()
+
+// Saved source gutter: no eager file reads, no extra width or copy text, and
+// one logical row even when it wraps. Root/HEAD transitions never transplant
+// old marks to similarly named source in a different checkout.
+const source = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(source)
+const sourceRoot = FIRST.root
+const initialHead = FIRST.head + 'a'.repeat(33)
+const nextHead = '66378e2' + 'b'.repeat(33)
+const longLine = 'wide text '.repeat(90) + 'end of line'
+const content = `alpha\n${longLine}\nomega`
+const changeFixture = [
+  { kind: 'deleted', after: 0, count: 2 }, { kind: 'added', start: 1, count: 1 },
+  { kind: 'modified', start: 2, count: 1 }, { kind: 'deleted', after: 2, count: 1 },
+  { kind: 'deleted', after: 3, count: 3 },
+]
+await boot(source)
+await source.evaluate(({ content, initialHead, changeFixture }) => {
+  const ctl = window.__ctl
+  const root = ctl.snap.root
+  ctl.files = {
+    'clean.txt': { root, content, lineChangesHead: initialHead, lineChanges: changeFixture },
+    'README.md': { root, content: '# Rendered title\n', lineChangesHead: initialHead, lineChanges: [{ kind: 'added', start: 1, count: 1 }] },
+    'empty.txt': { root, content: '', lineChangesHead: initialHead, lineChanges: [{ kind: 'deleted', after: 0, count: 4 }] },
+    'virtual.txt': { root, content: Array.from({ length: 2200 }, (_, n) => `virtual row ${n + 1}`).join('\n'), lineChangesHead: initialHead,
+      lineChanges: [{ kind: 'modified', start: 2200, count: 1 }, { kind: 'deleted', after: 2200, count: 1 }] },
+    'legacy.txt': { content: 'legacy body' },
+  }
+  ctl.tree[''].push(...['empty.txt', 'virtual.txt', 'legacy.txt'].map((path) => [path, false]))
+}, { content, initialHead, changeFixture })
+await openFiles(source)
+assert.equal(await source.evaluate(() => window.__ctl.fileCalls.length), 0, 'directory listing does not read file bodies or gutters')
+const openBody = (path) => source.locator('.gp-files__tree').getByText(path, { exact: true }).click()
+const code = source.locator('.gp-files__code')
+const marks = code.getByRole('img')
+const row = (n) => code.locator(`.gp-files__row[data-line="${n - 1}"]`)
+await openBody('clean.txt')
+await marks.last().waitFor()
+const geometry = await code.evaluate((el) => {
+  const rows = [...el.querySelectorAll('.gp-files__row')]
+  const numbers = rows.map((row) => row.querySelector('.gp-diff-no'))
+  const first = rows[0].getBoundingClientRect()
+  const wrapped = rows[1].getBoundingClientRect()
+  const start = el.querySelector('.gp-files__line-change--start').getBoundingClientRect()
+  const between = el.querySelector('.gp-files__line-change--between').getBoundingClientRect()
+  const end = el.querySelector('.gp-files__line-change--end').getBoundingClientRect()
+  return { wrappedHeight: wrapped.height, rowHeight: first.height, wrappedBottom: wrapped.bottom, gapCenter: (between.top + between.bottom) / 2,
+    startTop: start.top, firstTop: first.top, endBottom: end.bottom, lastBottom: rows[2].getBoundingClientRect().bottom,
+    numbers: numbers.map((cell) => cell.textContent), widths: numbers.map((cell) => cell.getBoundingClientRect().width) }
+})
+assert.deepEqual(geometry.numbers, ['1', '2', '3'], 'line numbers stay visible without copied marker text')
+assert.ok(geometry.wrappedHeight > geometry.rowHeight, 'the modified logical row genuinely wraps')
+assert.equal(geometry.gapCenter, geometry.wrappedBottom, 'the deletion denotes the gap after all wrap fragments')
+assert.equal(geometry.startTop, geometry.firstTop)
+assert.equal(geometry.endBottom, geometry.lastBottom)
+assert.equal(await marks.count(), 5)
+assert.equal(await code.locator('button').count(), 0, 'decorations add no buttons')
+assert.ok(await row(1).getByRole('img', { name: '新增第 1 行' }).count())
+assert.ok(await row(2).getByRole('img', { name: '修改第 2 行' }).count())
+assert.ok(await row(3).getByRole('img', { name: '第 3 行之后删除 3 行' }).count())
+for (const [theme, tokens] of [['light', LIGHT], ['dark', DARK]]) {
+  const styles = await code.evaluate((el, tokens) => {
+    for (const [name, value] of Object.entries(tokens)) document.body.style.setProperty(name, value)
+    const rows = [...el.querySelectorAll('.gp-files__row')].map((row) => {
+      const cell = row.querySelector('.gp-diff-cell')
+      const marker = row.querySelector('.gp-files__line-change--added,.gp-files__line-change--modified')
+      const bounds = row.getBoundingClientRect()
+      const codeBounds = cell.getBoundingClientRect()
+      return { state: row.getAttribute('data-line-change'), fill: getComputedStyle(row).backgroundColor,
+        shape: marker === null ? null : getComputedStyle(marker).clipPath,
+        fullRow: codeBounds.right === bounds.right && codeBounds.bottom === bounds.bottom,
+        overlay: getComputedStyle(cell).backgroundColor }
+    })
+    for (const name of Object.keys(tokens)) document.body.style.removeProperty(name)
+    return rows
+  }, tokens)
+  assert.deepEqual(styles.map(({ state }) => state), ['added', 'modified', null])
+  for (const info of styles.slice(0, 2)) {
+    assert.notEqual(info.fill, 'rgba(0, 0, 0, 0)', `${theme}: changed row has a fill`)
+    assert.equal(info.overlay, 'rgba(0, 0, 0, 0)', `${theme}: code doesn't cover the fill`)
+    assert.ok(info.fullRow, `${theme}: fill reaches the source area's right edge and last wrap fragment`)
+    assert.match(info.shape, /^polygon\(/)
+  }
+  assert.notEqual(styles[0].shape, styles[1].shape, `${theme}: addition and edit have different shapes, not just different colors`)
+  assert.notEqual(styles[0].fill, styles[1].fill, `${theme}: addition and edit have different fills`)
+  assert.equal(styles[2].fill, 'rgba(0, 0, 0, 0)', `${theme}: deletions only mark the gap, not its neighbor`)
+}
+assert.deepEqual(await source.evaluate(() => window.__ctl.fileCalls), [{ kind: 'file-content', path: 'clean.txt', includeLineChanges: true, expectedRoot: sourceRoot }])
+await code.focus()
+await source.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
+assert.equal(await source.evaluate(() => document.getSelection().toString()), content, 'select all contains only the exact source, including line breaks')
+const previousBody = await code.elementHandle()
+await source.getByRole('button', { name: '全屏查看文件' }).click()
+await source.locator('.gp-files__preview--full').waitFor()
+assert.equal(await previousBody.evaluate((el) => el === document.querySelector('.gp-files__preview--full .gp-files__code')), true, 'fullscreen restyles the same source body')
+assert.equal(await marks.count(), 5, 'reader keeps the gutter marks')
+await source.keyboard.press('Escape')
+await source.locator('.gp-files__preview--full').waitFor({ state: 'detached' })
+
+await openBody('README.md')
+await source.getByRole('heading', { name: 'Rendered title' }).waitFor()
+assert.equal(await source.locator('.gp-files__line-change').count(), 0)
+await source.getByRole('tab', { name: '源码' }).click()
+await marks.first().waitFor()
+await openBody('empty.txt')
+await marks.first().waitFor()
+assert.equal(await row(1).count(), 0, 'an empty body has no fabricated line numbers')
+assert.ok(await marks.getAttribute('aria-label').then((label) => label.includes('4')))
+
+await openBody('virtual.txt')
+await code.locator('.gp-files__row').first().waitFor()
+assert.ok(await code.locator('.gp-files__row').count() < 100, 'large source remains virtualized')
+await code.evaluate((el) => { el.scrollTop = el.scrollHeight })
+await row(2200).getByRole('img', { name: '修改第 2200 行' }).waitFor()
+assert.equal(await row(2200).getAttribute('data-line-change'), 'modified', 'virtual rows retain the full-row tint')
+assert.equal(await marks.count(), 2, 'the last virtual row has its own change and deletion marker')
+
+await openBody('legacy.txt')
+await code.getByText('legacy body').waitFor()
+assert.equal(await marks.count(), 0, 'a reply without root and line metadata still opens as plain source')
+const plainGutterWidth = await row(1).locator('.gp-diff-no').evaluate((el) => el.getBoundingClientRect().width)
+await openBody('clean.txt')
+await marks.last().waitFor()
+assert.ok(geometry.widths.every((width) => width === plainGutterWidth), 'decorations never widen the existing gutter')
+
+const switchHead = async (head) => source.evaluate((head) => {
+  const ctl = window.__ctl
+  ctl.snap = { ...ctl.snap, head: head.slice(0, 7) }
+  ctl.files['clean.txt'] = { ...ctl.files['clean.txt'], lineChangesHead: head, lineChanges: [{ kind: 'modified', start: 3, count: 1 }] }
+  ctl.resumePage()
+}, head)
+await source.locator('.gp-tabbar [aria-selected="false"]').first().click()
+await source.locator('.gp-overview').waitFor()
+const callsBeforeHead = await source.evaluate(() => window.__ctl.fileCalls.length)
+await switchHead(nextHead)
+await source.waitForFunction(() => document.querySelector('.gp-files__tree .gp-files__entry') === null)
+assert.equal(await source.evaluate(() => window.__ctl.fileCalls.length), callsBeforeHead, 'hidden Files does not start a same-root HEAD refresh')
+await openFiles(source)
+await row(3).getByRole('img', { name: '修改第 3 行' }).waitFor()
+assert.equal(await marks.count(), 1, 'a confirmed new HEAD invalidates the old set')
+assert.equal(await source.evaluate(() => window.__ctl.fileCalls.length), callsBeforeHead + 1)
+
+await source.evaluate(() => {
+  window.__ctl.holdFile = true
+  document.querySelector('.gp-files__refresh').click()
+})
+await source.waitForFunction(() => typeof window.__ctl.releaseFile === 'function')
+await source.evaluate(({ rootB, nextHead }) => {
+  const ctl = window.__ctl
+  ctl.snap = { ...ctl.snap, root: rootB }
+  ctl.readRoot = rootB
+  ctl.tree[''].push(['only-b.txt', false])
+  ctl.files['clean.txt'] = { root: rootB, content: 'checkout B source', lineChangesHead: nextHead, lineChanges: [{ kind: 'added', start: 1, count: 1 }] }
+  ctl.resumePage()
+}, { rootB, nextHead })
+await source.getByRole('button', { name: 'only-b.txt' }).waitFor()
+await openBody('clean.txt')
+await code.getByText('checkout B source').waitFor()
+await source.evaluate(() => window.__ctl.releaseFile())
+await source.waitForFunction(() => window.__ctl.releasedFile && !document.querySelector('.gp-files__refresh').disabled)
+assert.equal(await code.locator('.gp-diff-cell').textContent(), 'checkout B source', 'late A file reply did not replace same-named B source')
+assert.equal(await marks.getAttribute('aria-label'), '新增第 1 行', 'late A reply did not carry its markers into B')
+await source.close()
+
+// A HEAD change while reading the rendered document must not replace its
+// content or tear down an interactive HTML frame just to update hidden marks.
+const rendered = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(rendered)
+await boot(rendered)
+await rendered.evaluate(({ initialHead }) => {
+  const ctl = window.__ctl
+  ctl.tree[''].push(['preview.html', false])
+  ctl.files = { 'preview.html': { root: ctl.snap.root, content: '<h1>Working preview</h1>', lineChangesHead: initialHead, lineChanges: [] } }
+}, { initialHead })
+await openFiles(rendered)
+await rendered.locator('.gp-files__tree').getByText('preview.html', { exact: true }).click()
+await rendered.getByRole('tab', { name: '渲染' }).click()
+const renderedFrame = rendered.locator('.gp-files__preview iframe')
+await renderedFrame.waitFor()
+const savedFrame = await renderedFrame.elementHandle()
+await rendered.evaluate(({ nextHead }) => {
+  const ctl = window.__ctl
+  ctl.snap = { ...ctl.snap, head: nextHead.slice(0, 7) }
+  ctl.files['preview.html'] = { ...ctl.files['preview.html'], lineChangesHead: nextHead, lineChanges: [{ kind: 'modified', start: 1, count: 1 }] }
+  ctl.tree[''].push(['head-arrived.txt', false])
+  ctl.resumePage()
+}, { nextHead })
+await rendered.getByRole('button', { name: 'head-arrived.txt' }).waitFor()
+assert.equal(await rendered.evaluate(() => window.__ctl.fileCalls.filter((q) => q.path === 'preview.html').length), 1)
+assert.equal(await savedFrame.evaluate((el) => el === document.querySelector('.gp-files__preview iframe')), true)
+await rendered.getByRole('tab', { name: '源码' }).click()
+await rendered.getByRole('img', { name: '修改第 1 行' }).waitFor()
+assert.equal(await rendered.evaluate(() => window.__ctl.fileCalls.filter((q) => q.path === 'preview.html').length), 2)
+await rendered.close()
 
 assert.deepEqual(errors, [], 'no console or page errors')
 await browser.close()

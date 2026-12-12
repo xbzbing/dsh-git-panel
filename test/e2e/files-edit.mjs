@@ -159,7 +159,15 @@ async function boot(page, opts = {}) {
           if (withRoots && q.expectedRoot !== undefined && q.expectedRoot !== ctl.fileRoot) {
             return { ok: true, value: { ok: false, error: { code: 'invalid-repo' } } }
           }
-          return { ok: true, value: { ok: true, value: inNested ? nestedContent(q.path) : content(q.path) } }
+          const value = inNested ? nestedContent(q.path) : content(q.path)
+          // The receipt above has only saved bytes; the regular file read can
+          // attach HEAD marks. Deliberately move the marked row after a write.
+          if (!inNested && q.path === 'notes.yaml' && q.includeLineChanges) {
+            value.root = ctl.wrongReadRoot ?? ctl.fileRoot
+            value.lineChangesHead = snap.head + 'a'.repeat(33)
+            value.lineChanges = [{ kind: 'modified', start: ctl.version[q.path] === 1 ? 1 : 2, count: 1 }]
+          }
+          return { ok: true, value: { ok: true, value } }
         }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
         if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [] } } }
@@ -263,7 +271,9 @@ await pick(page, 'notes.yaml')
 await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
 assert.equal(await page.evaluate(() => window.__editAnchor === document.querySelector('.gp-files__edit') && document.activeElement === window.__editAnchor), true, 'file switching clears the disabled explanation without replacing its focused button')
 await editTip(page, '.gp-files__edit', 'files.edit')
+await page.locator('.gp-files__code').getByRole('img', { name: '修改第 1 行' }).waitFor()
 await startEdit(page)
+assert.equal(await page.locator('.gp-files__line-change').count(), 0, 'saved-source markers are absent in the editor')
 const editing = await page.evaluate(() => ({
   save: document.querySelector('.gp-files__edit-save')?.textContent,
   saveDisabled: document.querySelector('.gp-files__edit-save')?.disabled,
@@ -347,8 +357,9 @@ const yamlNotice = await page.evaluate(() => ({
 }))
 assert.match(yamlNotice.text, /YAML 第 2 行第 1 列有语法错误/, 'the YAML check names the duplicate key position')
 assert.equal(yamlNotice.writes, 0, 'nothing is written while the syntax notice stands')
+const readsBeforeSave = await page.evaluate(() => window.__ctl.reads.length)
 await page.evaluate(() => [...document.querySelectorAll('.gp-files__edit-notice-btn')].find((b) => b.textContent === '仍然保存')?.click())
-await page.waitForTimeout(300)
+await page.locator('.gp-files__code').getByRole('img', { name: '修改第 2 行' }).waitFor()
 const saved = await page.evaluate(() => ({
   write: window.__ctl.writes.at(-1),
   editor: document.querySelector('.gp-files__editor') !== null,
@@ -360,6 +371,8 @@ assert.equal(saved.write.content, 'a: 1\na: 2\nlist:\n  - x\n', 'the request car
 assert.equal(saved.write.baseSha256, '1'.repeat(64), 'the request carries the fingerprint the edit started from')
 assert.equal(saved.editor, false, 'a successful save leaves edit mode')
 assert.ok(saved.preview.includes('a: 2'), 'the preview shows the saved bytes')
+assert.deepEqual(await page.evaluate((before) => window.__ctl.reads.slice(before).map((q) => [q.path, q.includeLineChanges]), readsBeforeSave),
+  [['notes.yaml', true]], 'after saving, read the selected saved file once for its fresh line changes')
 
 // A save refreshes the shared snapshot (single source for the change list).
 const beforeSnaps = saved.snapshots
