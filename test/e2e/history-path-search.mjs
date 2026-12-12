@@ -384,6 +384,7 @@ async function interactions() {
     assert.equal(await scope(page).getAttribute('data-search-scope'), 'path', 'unsupported reply does not silently switch scopes')
     assert.equal(await input(page).inputValue(), 'host-lost-capability')
     assert.equal(await page.locator('.gp-history .gp-notice[role="status"]').innerText(), UNSUPPORTED, 'unsupported path response displays the Chinese notice')
+    assert.equal(await page.locator('.gp-history__footer').count(), 0, 'capability loss has no misleading failure or retry footer')
     await trigger(page).click()
     assert.equal(await pathItem(page).isDisabled(), true, 'capability loss disables path selection')
     assert.match(await pathItem(page).innerText(), /请更新并重新加载宿主/)

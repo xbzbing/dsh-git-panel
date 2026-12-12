@@ -119,8 +119,14 @@ try {
   // Without a remote, the toolbar re-samples local state. A matching snapshot
   // fingerprint is not allowed to suppress a retry of the history request.
   const refresh = page.locator('.gp-history .gp-toolbar').getByRole('button', { name: 'changes.refresh', exact: true })
+  const completeHeight = await list.evaluate((el) => el.scrollHeight)
   await refresh.click()
   await request(3, 0)
+  // Leave the read unresolved for two paints so the assertion samples the
+  // pending UI, not just the frame before React commits the update.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(await footer.count(), 0, 'resampling a complete history does not mount or announce a loading footer')
+  assert.equal(await list.evaluate((el) => el.scrollHeight), completeHeight, 'a same-scope resample leaves the scroll extent stable')
   await release(3, true)
   await activity('overview.loadFailed').waitFor()
   await commit(200).waitFor()

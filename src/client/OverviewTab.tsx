@@ -470,7 +470,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [panelMenu, detail.onHoverLeave],
   )
-  const { commits, topology, appliedFilter, loading, pageError, hasMore, hasOlderPages, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
+  const { commits, topology, appliedFilter, showLoading, pageError, hasMore, hasOlderPages, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
     remote, sessionId, filter, overviewQueryKey, detail.clearSelection, queryVisible, snapshot.root, JSON.stringify([snapshot.head, opBump]),
   )
   // The panel root lets the Git Flow dialogs render inside the panel instead of
@@ -1416,12 +1416,12 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     deps: [selected?.hash ?? null, commits, compact, stacked, historyWindow.first, historyWindow.last],
     host: listRef,
   })
-  const historyPageState = loading || pageError !== null || hasMore
+  const historyPageState = !pathSearchUnsupported && (showLoading || pageError !== null || hasMore)
     ? h('div', { key: 'page-state', className: commits.length === 0 ? 'gp-empty' : 'gp-history__footer' }, [
-      h('span', { key: 'message', role: 'status', className: 'gp-history__page-status' }, loading
+      h('span', { key: 'message', role: 'status', className: 'gp-history__page-status' }, showLoading
         ? [h('span', { key: 'dot', 'aria-hidden': 'true' }, h(StateDot, { state: 'ongoing', size: 12 })), t('common.loading')]
         : pageError !== null ? t('overview.loadFailed') : null),
-      loading ? null : h('button', {
+      showLoading ? null : h('button', {
         key: 'action', type: 'button', className: 'gp-btn',
         disabled: pageError === null ? !canLoadMore : !queryVisible,
         onClick: pageError === null ? loadMore : () => void retry(),
@@ -1441,7 +1441,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     exactPathEl,
     h('div', { key: 'list', className: 'gp-history__list', ref: attachList }, [
       commits.length === 0
-        ? historyPageState === null ? h('div', { key: 'empty', className: 'gp-empty' }, t('overview.noResults')) : null
+        ? historyPageState === null && !pathSearchUnsupported ? h('div', { key: 'empty', className: 'gp-empty' }, t('overview.noResults')) : null
         : h('div', { key: 'vlist', className: 'gp-history__vlist', style: { height: totalH } }, [
           commitSlider.slider,
           ...rows.slice(historyWindow.first, historyWindow.last).map((row, k) => h('div', {
