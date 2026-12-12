@@ -392,16 +392,10 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   }, [readyFollow, readyAt])
   // The browser runs under its own selector — an explicit root pick → the
   // follow opt-in → the config default (off: the project root, on: the
-  // repository the panel follows). The generation bumps only when that
-  // selector changes, so switching repositories while the browser is parked at
-  // the project root keeps the tree the user is browsing.
+  // repository the panel follows). FilesTab uses the selector directly, so
+  // switching Git repositories while Files stays at the project root keeps
+  // its tree intact.
   const filesSelector = sessionId === undefined ? '' : filesRootSelector(sessionId, filesFollow)
-  const filesSelRef = useRef(filesSelector)
-  useEffect(() => {
-    if (filesSelRef.current === filesSelector) return
-    filesSelRef.current = filesSelector
-    setWorktreeGen((n) => n + 1)
-  }, [filesSelector])
   const filesRemote = useMemo(() => withRepo(remote, filesSelector), [remote, filesSelector])
   // The edit switch is host-wide config riding the sample, sticky at the last
   // ready answer like the follow switch; an older host omits it → on (the
@@ -1015,7 +1009,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // A non-git directory still browses files (host resolves the cwd as root).
     if (filesOnly) {
       return filesVisited
-        ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, stacked, worktreeGen, snapshot: null, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t })
+        ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: null, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t })
         : null
     }
     if (view.state !== 'ready') return null
@@ -1030,7 +1024,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // The sample describes the browser's files only when both sides sit on the
     // same checkout and it is not the previous one's mid-switch.
     const filesSnapshot = filesSelector === repo && !repoSwitching ? snapshot : null
-    return filesVisited ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, stacked, worktreeGen, snapshot: filesSnapshot, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t }) : null
+    return filesVisited ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: filesSnapshot, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t }) : null
   }
 
   // One panel per tab, so every tab's aria-controls resolves.

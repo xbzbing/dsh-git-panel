@@ -18,11 +18,12 @@ export type EditNotice =
   | { readonly kind: 'conflict'; readonly currentSha256: string }
   | { readonly kind: 'gone' }
   | { readonly kind: 'disabled' }
+  | { readonly kind: 'root-unavailable' }
   | { readonly kind: 'error'; readonly text: string }
 
 export interface EditNoticeActions {
   readonly t: T
-  readonly close: () => void
+  readonly close?: () => void
   readonly retryChunk: () => void
   readonly saveAnyway: () => void
   readonly copy: () => void
@@ -71,6 +72,10 @@ export function renderEditNotice(notice: EditNotice | null, cb: EditNoticeAction
       text = t('files.editDisabled')
       actions = [copyAction]
       break
+    case 'root-unavailable':
+      text = t('error.invalidRepo')
+      actions = [copyAction]
+      break
     case 'error':
       text = t('files.editSaveFailed', { reason: notice.text })
       actions = [copyAction]
@@ -82,7 +87,7 @@ export function renderEditNotice(notice: EditNotice | null, cb: EditNoticeAction
     // The copy outcome is otherwise only on the button face.
     h('span', { key: 'live', className: 'gp-copy-live', 'aria-live': 'polite' },
       cb.copyFeedback === 'idle' ? '' : copyLabel),
-    h('button', {
+    cb.close === undefined ? null : h('button', {
       key: 'close', type: 'button', className: 'gp-notice__close',
       title: t('common.close'), 'aria-label': t('common.close'), onClick: cb.close,
     }, h(CloseIcon, { size: 12 })),

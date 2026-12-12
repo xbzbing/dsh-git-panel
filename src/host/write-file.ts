@@ -16,7 +16,7 @@ import { basename, dirname, join } from 'node:path'
 import type { GitPanelConfig, SnapshotDeps } from './core.js'
 import { editInfo, encodeEdit, sha256Hex } from './edit-info.js'
 import { countLines, hasGitSegment, resolveInsideRoot } from './queries.js'
-import { EDIT_MAX_BYTES, isEditablePath, type FileEditBlock, type GitErrorCode, type GitWriteFileResult } from './types.js'
+import { EDIT_MAX_BYTES, isEditablePath, type FileEditBlock, type GitErrorCode, type GitWriteFileRequest, type GitWriteFileResult } from './types.js'
 import { isSafePath } from './validate.js'
 
 /** Per-realpath queue: two saves of one file in this process run one after the
@@ -75,10 +75,13 @@ export async function writeWorkspaceFile(
   deps: SnapshotDeps,
   config: GitPanelConfig,
   root: string,
-  request: { readonly path: string; readonly content: string; readonly baseSha256: string },
+  request: Pick<GitWriteFileRequest, 'path' | 'content' | 'baseSha256' | 'expectedRoot'>,
 ): Promise<GitWriteFileResult> {
   if (!config.allowFileEdit) return fail('edit-disabled')
-  const { path, content, baseSha256 } = request
+  const { path, content, baseSha256, expectedRoot } = request
+  // A selector can resolve elsewhere between read and save. Equal bytes do
+  // not authorize writing the same relative path in that other checkout.
+  if (expectedRoot !== undefined && expectedRoot !== root) return fail('invalid-repo')
   if (typeof path !== 'string' || !isSafePath(path) || hasGitSegment(path)) return fail('invalid-path')
   if (typeof content !== 'string' || typeof baseSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(baseSha256)) {
     return fail('not-editable')
@@ -92,7 +95,7 @@ export async function writeWorkspaceFile(
   const file = join(root, path)
   // One realpath resolution: the path that passed containment is the one the
   // write replaces.
-  const inside = await resolveInsideRoot(deps, root, file, true)
+  const inside = await resolveInsideRoot(deps, root, file, true, expectedRoot !== undefined)
   if (inside.state !== 'inside') return fail(inside.state === 'missing' ? 'file-not-found' : 'invalid-path')
   const real = inside.real
   // A link inside the root still may not lead an allow-listed name to a
@@ -152,7 +155,7 @@ export async function writeWorkspaceFile(
     }
     const text = bytes.toString('utf8')
     return { ok: true, value: {
-      kind: 'file-content', path, variant: 'text',
+      kind: 'file-content', path, root, variant: 'text',
       content: text, lines: countLines(text), absolutePath: file,
       size: bytes.length, mtimeMs,
       sha256: sha256Hex(bytes), edit: editInfo(bytes),

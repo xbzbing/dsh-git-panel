@@ -92,7 +92,7 @@ export function renderEditControls(o: {
       }, t('files.editCancel')) }),
       h(ShortTip, { key: 'save', resetKey: o.tipResetKey, label: t(fileEdit.saving ? 'files.editSaving' : 'files.editSave'), children: h('button', {
         type: 'button', className: 'gp-btn gp-btn--primary gp-files__edit-save',
-        disabled: !fileEdit.dirty || fileEdit.saving, 'aria-busy': fileEdit.saving,
+        disabled: !fileEdit.dirty || fileEdit.saving || fileEdit.rootMoved, 'aria-busy': fileEdit.saving,
         'aria-label': t(fileEdit.saving ? 'files.editSaving' : 'files.editSave'),
         onClick: () => fileEdit.save(),
       }, t(fileEdit.saving ? 'files.editSaving' : 'files.editSave')) }),

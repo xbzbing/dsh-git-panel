@@ -834,6 +834,7 @@ test('dir-list lists the root, dirs-first, skipping .git', async () => {
   const res = await runQuery(deps(), DEFAULT_CONFIG, { sessionId: SID, query: { kind: 'dir-list', path: '' } })
   assert.equal(res.ok, true)
   assert.equal(res.value.kind, 'dir-list')
+  assert.equal(res.value.root, realpathSync.native(repo))
   const names = res.value.entries.map((e) => e.name)
   assert.ok(!names.includes('.git'), '.git is filtered from the root listing')
   assert.ok(names.includes('a.txt') && names.includes('d.txt'))
@@ -853,6 +854,7 @@ test('file browser lists a non-git cwd and previews a file without exposing .git
     const d = depsAt(dir)
     const listed = await runQuery(d, DEFAULT_CONFIG, { sessionId: SID, query: { kind: 'dir-list', path: '' } })
     assert.equal(listed.ok, true)
+    assert.equal(listed.value.root, realpathSync.native(dir))
     assert.deepEqual(listed.value.entries.map((e) => e.name), ['git-alias', 'note.md'])
     assert.ok(listed.value.entries.every((entry) => entry.ignored !== true), 'non-git directories have no ignore status')
     const preview = await runQuery(d, DEFAULT_CONFIG, { sessionId: SID, query: { kind: 'file-content', path: 'note.md' } })
@@ -897,6 +899,7 @@ test('dir-list marks ignored files and directories using git rules only in repos
     assert.notEqual(entries['important.tmp'].ignored, true, 'negated patterns stay visible')
     const nested = await runQuery(depsAt(dir), DEFAULT_CONFIG, { sessionId: SID, query: { kind: 'dir-list', path: 'nested' } })
     assert.equal(nested.ok, true)
+    assert.equal(nested.value.root, realpathSync.native(dir), 'child listings identify the same host-resolved browse root')
     assert.equal(nested.value.entries.find((entry) => entry.name === 'secret.txt')?.ignored, true)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

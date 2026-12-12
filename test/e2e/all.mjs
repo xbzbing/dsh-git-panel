@@ -48,6 +48,10 @@ const RUNNERS = [
   // re-break either.
   'history-time-column',
   'branch-status-review', 'files-tree-review', 'files-refresh',
+  // File rows and folders decorated from the shared snapshot: status letters in
+  // the theme's hues, folder dots, ignored rows left alone, the partial-list
+  // notice, and the refresh button as the only thing that re-samples here.
+  'files-git-status',
   // The status bar's compact sync state (issue #131): steady states are glyphs
   // with counts, the sentence is the accessible name, and the two width-driven
   // degradations follow the bar's measured width rather than the layout tier.

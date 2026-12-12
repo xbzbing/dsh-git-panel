@@ -4,11 +4,12 @@
  * without pulling in the page component.
  */
 import type { DirEntry } from './types.js'
+import type { FilesListedRoot } from './files-git-status.js'
 
 export type Loaded =
   | { readonly status: 'loading' }
   | { readonly status: 'error' }
-  | { readonly status: 'ready'; readonly entries: readonly DirEntry[]; readonly truncated: boolean }
+  | { readonly status: 'ready'; readonly entries: readonly DirEntry[]; readonly truncated: boolean; readonly origin: FilesListedRoot }
 
 /**
  * Whether the directory listing that contains `path` marked it .gitignore'd.
