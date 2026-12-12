@@ -174,14 +174,20 @@ function reusePathCapability(previous: PathCapabilityState, next: PathCapability
   return previous.scope === next.scope && previous.support === next.support && previous.refused === next.refused ? previous : next
 }
 
+interface HistoryOptions {
+  readonly visible?: boolean
+  /** Resolved checkout, including when the same selector is repointed. */
+  readonly root?: string
+  /** Invalidate loaded older pages when HEAD moves or an explicit ref edit
+   * changes decorations; ordinary snapshot ticks are not revisions. */
+  readonly revision?: { readonly head: string | null; readonly refEpoch: number }
+}
+
 /**
  * The repository and filters own the paging generation; content ticks refresh
  * that generation without invalidating an append. Keep old rows until the
  * replacement covers the loaded range, so polling does not shrink the list
  * beneath the viewport. Only a filter change resets selection and scroll.
- * `root` is the resolved checkout, including when the same selector is repointed.
- * `revision` is an opaque invalidation token (HEAD plus explicit ref edits), not
- * a Git ref or a poll tick. A change forces the loaded older pages to be reread.
  */
 export function useHistory(
   remote: GitPanelRemote,
@@ -189,9 +195,7 @@ export function useHistory(
   filter: HistoryFilter,
   queryKey: QueryKey,
   onReset: () => void,
-  visible = true,
-  root?: string,
-  revision?: string,
+  { visible = true, root, revision: revisionInput }: HistoryOptions = {},
 ): {
   commits: readonly GraphCommit[]
   /** Raw ancestry accumulated across the pages of one generation; undefined when
@@ -200,10 +204,8 @@ export function useHistory(
   /** Filter that produced the published rows and topology, not the pending request. */
   appliedFilter: HistoryFilter
   total: number
-  loading: boolean
   /** User-facing activity; background refreshes retain the previous footer. */
   showLoading: boolean
-  listError: boolean
   pageError: 'refresh' | 'append' | null
   pathSearchSupport: PathSearchSupport
   /** The current path query was refused because the host omitted its capability. */
@@ -221,7 +223,7 @@ export function useHistory(
   // reinterpret the previous rows, even when React does not batch state updates.
   const [history, setHistory] = useState<HistoryData>({ key: '', commits: [], firstPageLength: 0, topology: undefined, total: 0, appliedFilter: filter })
   const { commits, topology, total, appliedFilter } = history
-  const [loading, setLoading] = useState<'background' | 'foreground' | null>(null)
+  const [showLoading, setShowLoading] = useState(false)
   const [pageError, setPageError] = useState<'refresh' | 'append' | null>(null)
   const scopeRef = useRef({ remote, sessionId, root, serial: 0 })
   if (scopeRef.current.remote !== remote || scopeRef.current.sessionId !== sessionId || scopeRef.current.root !== root) {
@@ -231,6 +233,7 @@ export function useHistory(
   const historyKey: QueryKey = [scope, filter.ref, filter.search, filter.pathSearch?.trim() ?? '', filter.exactPath ?? '', filter.author, filter.since]
   const filterKey = JSON.stringify(historyKey)
   const refreshSignal = JSON.stringify(queryKey)
+  const revision = revisionInput === undefined ? undefined : JSON.stringify([revisionInput.head, revisionInput.refEpoch])
   const [capability, setCapability] = useState<PathCapabilityState>({ scope, support: 'unknown', refused: false })
   const pathSearchSupport = capability.scope === scope ? capability.support : 'unknown'
   const pathSearchUnsupported = capability.scope === scope && capability.refused
@@ -299,7 +302,7 @@ export function useHistory(
     const job: Promise<void> = (async () => {
       if (active?.key === key && active.kind === 'append') await active.promise
       if (!canContinue()) return
-      setLoading(startedKey.current === key ? 'background' : 'foreground')
+      setShowLoading(startedKey.current !== key)
       startedKey.current = key
       const revisionAtRead = target.revision
       startedRefresh.current = JSON.stringify([generation, target.activation, target.refreshSignal, revisionAtRead])
@@ -381,12 +384,12 @@ export function useHistory(
       if (flight.current?.promise === job) {
         flight.current = null
         if (pendingAppend.current === key) pendingAppend.current = null
-        if (isCurrent()) setLoading(null)
+        if (isCurrent()) setShowLoading(false)
       }
     })
     flight.current = { key, kind: 'refresh', promise: job }
     await job
-  }, () => { setLoading(null); setPageError('refresh') })
+  }, () => { setShowLoading(false); setPageError('refresh') })
 
   useEffect(() => {
     if (!visible) return
@@ -415,7 +418,7 @@ export function useHistory(
     }
     const previous = historyRef.current
     if (previous.key !== key || previous.exhausted === true || (previous.total >= 0 && previous.commits.length >= previous.total)) return Promise.resolve()
-    setLoading('foreground')
+    setShowLoading(true)
     const lifetime = target.lifetime
     const isCurrent = (): boolean => target.alive && target.lifetime === lifetime && target.generation === generation
     const fail = (error: 'refresh' | 'append'): void => {
@@ -444,7 +447,7 @@ export function useHistory(
       if (appendFailed.current === key) appendFailed.current = null
       setPageError(null)
     })().catch(() => { if (isCurrent()) fail('append') }).finally(() => {
-      if (flight.current?.promise === job) { if (isCurrent()) setLoading(null); flight.current = null }
+      if (flight.current?.promise === job) { if (isCurrent()) setShowLoading(false); flight.current = null }
     })
     flight.current = { key, kind: 'append', promise: job }
     return job
@@ -455,17 +458,16 @@ export function useHistory(
       || !pageVisibility.isVisible() || !target.alive) return Promise.resolve()
     if (pageError === 'append' && canLoadMore) {
       const pending = append(false, true)
-      if (pendingAppend.current === key) setLoading('foreground')
+      if (pendingAppend.current === key) setShowLoading(true)
       return pending
     }
     const pending = refresh()
-    if (flight.current?.key === key && flight.current.kind === 'refresh') setLoading('foreground')
+    if (flight.current?.key === key && flight.current.kind === 'refresh') setShowLoading(true)
     return pending
   }
 
   const visibleError = pathSearchUnsupported ? null : pageError
-  return { commits, topology, appliedFilter, total, loading: loading !== null, showLoading: loading === 'foreground',
-    listError: visibleError !== null, pageError: visibleError,
+  return { commits, topology, appliedFilter, total, showLoading, pageError: visibleError,
     pathSearchSupport, pathSearchUnsupported, hasMore, hasOlderPages: commits.length > history.firstPageLength,
     canLoadMore, listRef, loadMore, retry }
 }

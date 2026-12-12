@@ -204,14 +204,13 @@ export class GitController {
     void this.refresh()
   }
 
-  /** Re-sample after a failed write. Only this checkout can have changed, so
-   * its remembered sample goes and the others stay replayable — a config write
-   * or reconnect is what `resync()` (drop everything) is for. */
-  refreshRepo(): void {
+  /** Re-sample the current checkout on demand or after a failed write. Only
+   * its remembered sample goes; the other checkouts stay replayable. */
+  async refreshRepo(): Promise<void> {
     if (this.disposed) return
     this.samples.delete(this.repo)
     this.requestGeneration += 1
-    void this.refresh()
+    return this.refresh()
   }
 
   /** Toggle "expand all" mode and immediately re-sample. The mode sticks for
