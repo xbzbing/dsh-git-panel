@@ -1278,6 +1278,9 @@ export type GitQueryResult =
     /** Full OID of the HEAD used for lineChanges; null on an unborn HEAD.
      * Compare on the actual browse root; snapshot.head is abbreviated. */
     readonly lineChangesHead?: string | null
+    /** This host attempted an opted-in comparison but could not verify it.
+     * Absent on older hosts and when no comparison was requested or attempted. */
+    readonly lineChangesUnavailable?: true
     /** image variant: a `data:<mime>;base64,…` URL. */
     readonly dataUrl?: string
     /** The file exceeded the byte cap, so no content is returned. */

@@ -1251,10 +1251,12 @@ async function queryFileContent(
     return { ok: false, error: { code: isMissingPath(error) ? 'file-not-found' : 'git-error', message: error instanceof Error ? error.message : 'read failed' } }
   }
   if (buf.length > cap) return tooLargeOf()
-  const changeFieldsFor = (content: string) => q.includeLineChanges === true && isGitRepo && inside.real === file && info.isFile() &&
-    q.path === relative(root, file).split(sep).join('/')
-    ? readFileLineChanges(deps, root, q.path, buf, content).catch(() => ({}))
-    : {}
+  const changeFieldsFor = async (content: string) => {
+    if (q.includeLineChanges !== true || !isGitRepo || inside.real !== file || !info.isFile()
+      || q.path !== relative(root, file).split(sep).join('/')) return {}
+    const result = await readFileLineChanges(deps, root, q.path, buf, content).catch(() => undefined)
+    return result?.lineChanges === undefined ? { lineChangesUnavailable: true as const } : result
+  }
   if (mime !== null) {
     // An SVG is a picture and also markup, so this one read answers both faces
     // of its preview; bytes that are not text leave it image-only.

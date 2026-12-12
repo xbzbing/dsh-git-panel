@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { delimiter, dirname } from 'node:path'
 import { runCommand, type SnapshotDeps } from './core.js'
 import { FILE_LINE_CHANGES_MAX_BYTES, FILE_LINE_CHANGES_MAX_LINES, type FileLineChange } from './types.js'
+import { isWorktreePathAlias } from './worktree-path-aliases.js'
 
 const MAX_DIFF_CELLS = 1_000_000
 // One deadline for the whole optional read, including process startup and
@@ -61,13 +62,14 @@ export async function readFileLineChanges(
     run(['ls-files', '--stage', '-z', '--', path]),
     run(['check-attr', '-z', '-a', '--', path]),
   ])
-  if (!headResult || index?.exitCode !== 0 || attr?.exitCode !== 0 || !comparableAttributes(attr.stdout, path)) return {}
+  if (!headResult || index?.exitCode !== 0 || attr?.exitCode !== 0) return {}
 
   // No index row is allowed when a tracked file was staged for removal and
   // then recreated on disk. Multiple stages, a symlink or a gitlink aren't
   // ordinary text, even if the path resolves to readable text in the checkout.
+  const indexed = singleEntry(index.stdout)
   if (index.stdout !== '') {
-    const row = exactEntry(index.stdout, path)?.split(' ')
+    const row = indexed?.meta.split(' ')
     if (!row || row.length !== 3 || !ORDINARY_FILE.test(row[0]) || !OBJECT_ID.test(row[1]) || row[2] !== '0') return {}
   }
 
@@ -90,17 +92,28 @@ export async function readFileLineChanges(
     if (refResult?.exitCode !== 1 || refResult.stderr !== '') return {}
   }
 
+  const committed = singleEntry(treeEntry)
+  if (treeEntry !== '' && committed === undefined) return {}
+  if (indexed !== undefined && committed !== undefined && indexed.path !== committed.path) return {}
+  const gitPath = indexed?.path ?? committed?.path ?? path
+  if (gitPath !== path && !await verifyAliasBeforeDeadline(deps.fs, signal, root, gitPath, path)) return {}
+  if (!comparableAttributes(attr.stdout, path, gitPath)) return {}
+  if (gitPath !== path) {
+    const canonicalAttr = await run(['check-attr', '-z', '-a', '--', gitPath])
+    if (canonicalAttr?.exitCode !== 0 || !comparableAttributes(canonicalAttr.stdout, gitPath)) return {}
+  }
+
   let baseline: string[] | undefined
   if (treeEntry === '') {
     if (index.stdout === '') return {} // genuinely untracked: tree badge only
     // A stage-zero entry alone includes `git add -N`. Only an actual staged
     // addition is compared with empty; Git only returns path metadata here.
     const staged = await run(['diff', '--cached', '--ita-invisible-in-index', '--name-only', '-z', '--diff-filter=A',
-      '--no-renames', '--no-ext-diff', '--no-textconv', ...(head === null ? [] : [head]), '--', path])
-    if (staged?.exitCode !== 0 || staged.stdout !== `${path}\0`) return {}
+      '--no-renames', '--no-ext-diff', '--no-textconv', ...(head === null ? [] : [head]), '--', gitPath])
+    if (staged?.exitCode !== 0 || staged.stdout !== `${gitPath}\0`) return {}
     baseline = []
   } else {
-    const row = exactEntry(treeEntry, path)?.match(/^(100(?:644|755)) blob ([0-9a-f]+) +([0-9]+)$/)
+    const row = committed?.meta.match(/^(100(?:644|755)) blob ([0-9a-f]+) +([0-9]+)$/)
     if (!row || !OBJECT_ID.test(row[2])) return {}
     const oid = row[2]
     const size = Number(row[3])
@@ -108,16 +121,18 @@ export async function readFileLineChanges(
     if (index.stdout === '') {
       // Unlike still-indexed files, a staged removal can now match an ignore
       // rule. Do not decorate it unless Git confirms it is not ignored.
-      const ignored = await run(['check-ignore', '--quiet', '--', `./${path}`])
-      if (ignored?.exitCode !== 1) return {}
+      for (const spelling of gitPath === path ? [path] : [path, gitPath]) {
+        const ignored = await run(['check-ignore', '--quiet', '--', `./${spelling}`])
+        if (ignored?.exitCode !== 1) return {}
+      }
     }
     // A staged .gitattributes edit can hide the transform of the older blob.
     // Only older Git's explicit lack of --source permits current-attrs-only.
     const [blob, headAttr] = await Promise.all([
       run(['cat-file', 'blob', '--end-of-options', oid], size + 1),
-      run(['check-attr', `--source=${head}`, '-z', '-a', '--', path]),
+      run(['check-attr', `--source=${head}`, '-z', '-a', '--', gitPath]),
     ])
-    if (!headAttr || !(headAttr.exitCode === 0 ? comparableAttributes(headAttr.stdout, path)
+    if (!headAttr || !(headAttr.exitCode === 0 ? comparableAttributes(headAttr.stdout, gitPath)
       : headAttr.exitCode === 129 && UNKNOWN_ATTR_SOURCE.test(headAttr.stderr))) return {}
     if (blob?.exitCode !== 0 || blob.stdout.includes('\0') || Buffer.byteLength(blob.stdout) !== size) return {}
     // The subprocess delivers decoded text. A hash check proves it came through
@@ -131,23 +146,38 @@ export async function readFileLineChanges(
   return lineChanges === undefined ? {} : { lineChanges, lineChangesHead: head }
 }
 
+/** A filesystem probe cannot be cancelled mid-operation. Stop waiting for it
+ * at the optional deadline; the proof itself won't schedule another probe. */
+async function verifyAliasBeforeDeadline(fs: SnapshotDeps['fs'], signal: AbortSignal, root: string, gitPath: string, path: string): Promise<boolean> {
+  if (signal.aborted) return false
+  let stop: () => void = () => {}
+  const aborted = new Promise<false>((resolve) => {
+    stop = () => resolve(false)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([aborted, isWorktreePathAlias({ fs, signal }, root, gitPath, path)])
+  } finally { signal.removeEventListener('abort', stop) }
+}
+
 /** Do not resolve custom drivers or apply transformations on either side. */
-function comparableAttributes(output: string, path: string): boolean {
+function comparableAttributes(output: string, path: string, alternate = path): boolean {
   const fields = output.split('\0')
   if (fields.pop() !== '' || fields.length % 3 !== 0) return false
   for (let i = 0; i < fields.length; i += 3) {
     const [attrPath, name, value] = fields.slice(i, i + 3)
     // --all omits truly unspecified attributes but keeps any configured
     // string value, including a custom driver literally named "unspecified".
-    if (attrPath !== path || INCOMPARABLE_ATTRIBUTES.has(name) || (name === 'text' && value === 'unset')) return false
+    if ((attrPath !== path && attrPath !== alternate) || INCOMPARABLE_ATTRIBUTES.has(name) || (name === 'text' && value === 'unset')) return false
   }
   return true
 }
 
-/** Accept exactly one full NUL-terminated row for the requested path. */
-function exactEntry(output: string, path: string): string | undefined {
+/** Accept one full NUL-terminated row; callers prove its pathname identity. */
+function singleEntry(output: string): { meta: string; path: string } | undefined {
   const split = output.indexOf('\t')
-  return split >= 0 && output.slice(split + 1) === `${path}\0` ? output.slice(0, split) : undefined
+  return split > 0 && output.length > split + 2 && output.indexOf('\0') === output.length - 1
+    ? { meta: output.slice(0, split), path: output.slice(split + 1, -1) } : undefined
 }
 
 /** Match the preview's LF line coordinates. Ignore CRLF conversion, but keep
