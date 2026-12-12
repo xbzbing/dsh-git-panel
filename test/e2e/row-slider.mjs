@@ -145,7 +145,7 @@ async function run(fontDelta) {
     }
     // Geometry of the fill against the row it follows, read from the pane that
     // is actually on screen (a hidden pane keeps its own copy in the DOM).
-    const measure = (hostSelector, activeSelector) => {
+    const measure = (hostSelector, activeSelector, anchorSelector) => {
       const host = [...document.querySelectorAll('.gp-panel ' + hostSelector)]
         .find((node) => inVisiblePane(node) && node.getBoundingClientRect().width > 0)
       if (host === undefined) return { error: 'no visible ' + hostSelector }
@@ -161,7 +161,7 @@ async function run(fontDelta) {
         height: Math.round(fill.height - row.height),
         width: Math.round(fill.width - row.width),
         on: !slider.classList.contains('gp-rowslider--off'),
-        anchored: slider.offsetParent === host,
+        anchored: slider.offsetParent === (anchorSelector === undefined ? host : host.querySelector(anchorSelector)),
         leftRadius: getComputedStyle(slider).borderTopLeftRadius + ' ' + getComputedStyle(slider).borderBottomLeftRadius,
       }
     }
@@ -224,7 +224,8 @@ async function run(fontDelta) {
     visible[Math.min(visible.length - 1, Math.floor(visible.length / 2))].click()
     await waitFor(() => document.querySelector('.gp-panel .gp-history__list .gp-commit-row--active'), 'the active commit')
     await wait(250)
-    const history = measure('.gp-history__list', '.gp-commit-row--active')
+    // The virtual rows clip the fill's old transform when the history shrinks.
+    const history = measure('.gp-history__list', '.gp-commit-row--active', '.gp-history__vlist')
 
     // 3. The detail pane's file tree: one row of the commit's stats.
     const detailRows = () => [...document.querySelectorAll('.gp-panel .gp-detail__files .gp-tree-row')]
@@ -296,7 +297,7 @@ async function run(fontDelta) {
     const label = step + name
     assert.equal(box.error, undefined, label + ': ' + (box.error ?? ''))
     assert.equal(box.on, true, label + ': the fill is drawn (not hidden)')
-    assert.equal(box.anchored, true, label + ': the fill is positioned by its own scroller, not an ancestor')
+    assert.equal(box.anchored, true, label + ': the fill is positioned within its own scroll box')
     assert.ok(Math.abs(box.top) <= 1, label + ': the fill sits on the active row (top ' + box.top + 'px)')
     assert.ok(Math.abs(box.height) <= 1, label + ': the fill matches the row height (delta ' + box.height + 'px)')
     assert.ok(Math.abs(box.width) <= 1, label + ': the fill is as wide as the row (delta ' + box.width + 'px)')

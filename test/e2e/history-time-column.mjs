@@ -265,7 +265,7 @@ async function squeezed() {
       const m = await page.evaluate(() => {
         const list = document.querySelector('.gp-history__list')
         const row = document.querySelector('.gp-history__list .gp-commit-row')
-        const band = document.querySelector('.gp-history__list > .gp-rowslider')
+        const band = list.querySelector('.gp-rowslider')
         const date = row.querySelector('.gp-commit-date')
         const right = (el) => el.getBoundingClientRect().right
         return {
