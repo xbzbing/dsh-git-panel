@@ -14,26 +14,32 @@ interface SessionsLookup {
   get(id: string): unknown
 }
 
-/** Structural slice of sessionProjections: read the modelSelection wire view. */
-interface SessionProjectionsLike {
-  snapshot(session: unknown, keys?: readonly string[]): {
-    readonly values?: {
-      readonly modelSelection?: {
-        readonly next?: {
-          readonly provider?: unknown
-          readonly model?: unknown
-          readonly reasoningEffort?: unknown
-        } | null
+interface ModelProjectionRead {
+  readonly meta?: { readonly modelSelection?: { readonly error?: boolean } }
+  readonly values?: {
+    readonly modelSelection?: {
+      readonly next?: {
+        readonly provider?: unknown
+        readonly model?: unknown
+        readonly reasoningEffort?: unknown
       } | null
-    }
+    } | null
   }
+}
+
+type ReadProjection = (session: unknown, keys: readonly string[]) => ModelProjectionRead
+
+/** Structural slice of sessionProjections, including the pre-0.3 read face. */
+interface SessionProjectionsLike {
+  readonly getProjections?: ReadProjection
+  readonly snapshot?: ReadProjection
 }
 
 /**
  * @param get - the context's service lookup, called per request.
  * @returns a reader of a session's next model route; undefined when either
- *   service is missing, the session is unknown, the projection throws, or it
- *   names no complete provider/model pair.
+ *   service is missing, the session is unknown, the read throws, the model
+ *   projection is stopped, or it names no complete provider/model pair.
  */
 export function sessionModelReader(get: (key: string) => unknown): (sessionId: string) => SessionModelSelection | undefined {
   return (sessionId) => {
@@ -42,7 +48,11 @@ export function sessionModelReader(get: (key: string) => unknown): (sessionId: s
     const session = sessions?.get(sessionId)
     if (session === undefined || projections === undefined) return undefined
     try {
-      const next = projections.snapshot(session, ['modelSelection']).values?.modelSelection?.next
+      // Older hosts only expose snapshot. Never consult it after a new-API read.
+      const read = projections.getProjections ?? projections.snapshot
+      const view = read?.call(projections, session, ['modelSelection'])
+      if (view?.meta?.modelSelection?.error === true) return undefined
+      const next = view?.values?.modelSelection?.next
       if (next == null || typeof next.provider !== 'string' || typeof next.model !== 'string') return undefined
       if (next.provider === '' || next.model === '') return undefined
       return {

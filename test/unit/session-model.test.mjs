@@ -7,7 +7,11 @@ import assert from 'node:assert/strict'
 import { sessionModelReader } from '../../lib/host/session-model.js'
 
 const session = { id: 's1' }
-const projectionsWith = (next) => ({ snapshot: (s, keys) => (s === session && keys?.[0] === 'modelSelection' ? { values: { modelSelection: { next } } } : { values: {} }) })
+const projectionsWith = (next) => ({ getProjections(s, keys) {
+  assert.equal(s, session)
+  assert.deepEqual(keys, ['modelSelection'])
+  return { values: { modelSelection: { next } } }
+} })
 
 test('projections registered after the reader was built are read', () => {
   const services = new Map([['sessions', { get: (id) => (id === 's1' ? session : undefined) }]])
@@ -24,7 +28,7 @@ test('an unknown session, a throwing projection or an incomplete pair yields no 
   const read = sessionModelReader((key) => services.get(key))
   services.set('sessionProjections', projectionsWith({ provider: 'p', model: 'm' }))
   assert.equal(read('nope'), undefined)
-  services.set('sessionProjections', { snapshot: () => { throw new Error('disposed') } })
+  services.set('sessionProjections', { getProjections: () => { throw new Error('disposed') } })
   assert.equal(read('s1'), undefined)
   services.set('sessionProjections', projectionsWith({ provider: 'p', model: '' }))
   assert.equal(read('s1'), undefined)
@@ -32,4 +36,27 @@ test('an unknown session, a throwing projection or an incomplete pair yields no 
   assert.equal(read('s1'), undefined)
   services.set('sessionProjections', projectionsWith({ provider: 'p', model: 'm', reasoningEffort: '' }))
   assert.deepEqual(read('s1'), { provider: 'p', model: 'm' }, 'a blank effort is left out')
+})
+
+test('legacy hosts keep their session model route', () => {
+  const services = new Map([
+    ['sessions', { get: () => session }],
+    ['sessionProjections', { snapshot: projectionsWith({ provider: 'legacy', model: 'm' }).getProjections }],
+  ])
+  assert.deepEqual(sessionModelReader((key) => services.get(key))('s1'), { provider: 'legacy', model: 'm' })
+})
+
+test('a stopped model projection never returns its stale route or retries the legacy method', () => {
+  const services = new Map([['sessions', { get: () => session }]])
+  const read = sessionModelReader((key) => services.get(key))
+  const projection = projectionsWith({ provider: 'p', model: 'stale' })
+  let legacyReads = 0
+  services.set('sessionProjections', {
+    getProjections(s, keys) {
+      return { ...projection.getProjections(s, keys), meta: { modelSelection: { error: true } } }
+    },
+    snapshot() { legacyReads++; return projection.getProjections(session, ['modelSelection']) },
+  })
+  assert.equal(read('s1'), undefined)
+  assert.equal(legacyReads, 0)
 })
