@@ -7,7 +7,7 @@
 import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { GitKey } from './locales.js'
-import type { FileEditInfo, GitQueryResult } from './types.js'
+import type { FileEditInfo, FileLineChange, GitQueryResult } from './types.js'
 import { languageForPath, useCodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
 import { FindBar, markContent, matchRangesRaw, useDebounced, FIND_DEBOUNCE_MS, MAX_MATCHES } from './find.js'
 import { isCodeWorkspacePath } from './edit-buffer.js'
@@ -17,6 +17,7 @@ import { buildTops, findWindowRange, windowRange } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
 import { wrapCapOk } from './wrap-cap.js'
 import { gutterWidth } from './diff.js'
+import { fileLineChanges, indexLineChanges, type FileLineChanges } from './files-line-changes.js'
 
 // Source-view performance guards. Syntax highlighting is synchronous and DOM
 // cost scales with line count, so above these limits the code preview degrades
@@ -45,8 +46,8 @@ export type FileState =
   | { readonly kind: 'loading'; readonly path: string }
   // `sha256` / `edit` come from the host only for allow-listed files while
   // editing is enabled (file-content.edit); absent = no edit feature.
-  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo }
-  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number }
+  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo; readonly lineChanges?: FileLineChanges }
+  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number; readonly lineChanges?: FileLineChanges }
   | { readonly kind: 'binary'; readonly path: string; readonly size?: number; readonly mtimeMs?: number }
   | { readonly kind: 'tooLarge'; readonly path: string; readonly size?: number; readonly mtimeMs?: number; readonly edit?: FileEditInfo }
   | { readonly kind: 'error'; readonly path: string; readonly code?: string }
@@ -56,6 +57,8 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
   const stat = { ...(fc.size !== undefined ? { size: fc.size } : {}), ...(fc.mtimeMs !== undefined ? { mtimeMs: fc.mtimeMs } : {}) }
   const edit = { ...(fc.sha256 !== undefined ? { sha256: fc.sha256 } : {}), ...(fc.edit !== undefined ? { edit: fc.edit } : {}) }
   if (fc.tooLarge === true) return { kind: 'tooLarge', path, ...stat, ...(fc.edit !== undefined ? { edit: fc.edit } : {}) }
+  const changes = fileLineChanges(path, fc)
+  const source = changes === undefined ? {} : { lineChanges: changes }
   if (fc.variant === 'image' && fc.dataUrl !== undefined) {
     // An SVG arrives with its markup beside the picture: one read feeds both
     // faces of the preview.
@@ -63,12 +66,12 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
       kind: 'image', path, dataUrl: fc.dataUrl,
       ...(fc.content !== undefined ? { content: fc.content } : {}),
       ...(fc.lines !== undefined ? { lines: fc.lines } : {}),
-      ...stat,
+      ...stat, ...source,
     }
   }
   if (fc.variant === 'text') {
     return {
-      kind: 'text', path, content: fc.content ?? '', lines: fc.lines ?? 0, ...stat, ...edit,
+      kind: 'text', path, content: fc.content ?? '', lines: fc.lines ?? 0, ...stat, ...edit, ...source,
       ...(fc.root !== undefined ? { root: fc.root } : {}),
       ...(fc.absolutePath !== undefined ? { absolutePath: fc.absolutePath } : {}),
     }
@@ -78,7 +81,7 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
 
 export function renderPreview(
   file: FileState, wrap: boolean, t: (key: GitKey, params?: Record<string, string | number>) => string,
-  menuProps?: MenuTriggerHandlers,
+  menuProps?: MenuTriggerHandlers, lineChanges?: readonly FileLineChange[],
 ): JSX.Element {
   switch (file.kind) {
     case 'idle': return h('div', { className: 'gp-empty' }, t('files.selectFile'))
@@ -91,7 +94,7 @@ export function renderPreview(
       // menu (absolute path included) rather than the diff panes' image target.
       return h(ZoomableImage, { src: file.dataUrl, alt: file.path, t, viewportClass: 'gp-files__image', menuProps })
     case 'text':
-      return h(CodePreview, { content: file.content, path: file.path, wrap, t })
+      return h(CodePreview, { content: file.content, path: file.path, wrap, t, lineChanges })
   }
 }
 
@@ -124,7 +127,7 @@ function findMatches(hays: readonly string[], needle: string): Match[] {
  * This is the body behind both faces: a text file's preview, and the source face
  * of an SVG (markup that also renders as a picture), so the two behave alike.
  */
-export function CodePreview({ content, path, wrap, t }: { content: string; path: string; wrap: boolean; t: (key: GitKey, params?: Record<string, string | number>) => string }): JSX.Element {
+export function CodePreview({ content, path, wrap, t, lineChanges }: { content: string; path: string; wrap: boolean; t: (key: GitKey, params?: Record<string, string | number>) => string; lineChanges?: readonly FileLineChange[] | undefined }): JSX.Element {
   const lines = useMemo(() => {
     const arr = content.split('\n')
     if (arr.length > 0 && arr[arr.length - 1] === '') arr.pop()
@@ -204,6 +207,7 @@ export function CodePreview({ content, path, wrap, t }: { content: string; path:
   // math no longer applies and every line mounts instead — gated by wrapCapOk
   // so a huge file keeps the virtualized nowrap grid.
   const total = lines.length
+  const gutter = useMemo(() => lineChanges === undefined || lineChanges.length === 0 ? null : indexLineChanges(lineChanges, total), [lineChanges, total])
   const wrapActive = wrap && wrapCapOk(content, total)
   const tops = useMemo(() => buildTops(new Array<number>(total).fill(ROW_HEIGHT)), [total])
   const effHeight = viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK
@@ -292,13 +296,36 @@ export function CodePreview({ content, path, wrap, t }: { content: string; path:
     }
   }
   const windowRows: JSX.Element[] = []
+  const gapLabel = (after: number, count: number): string => after === 0
+    ? t('files.lineDeletedAtStart', { count }) : t('files.lineDeletedAfter', { line: after, count })
+  const gapMarker = (position: 'start' | 'end' | 'between', label: string): JSX.Element => h('span', {
+    key: position, className: `gp-files__line-change gp-files__line-change--deleted gp-files__line-change--${position}`,
+    role: 'img', 'aria-label': label,
+  })
+  const firstGap = gutter?.gaps.get(0)
+  const emptyGapLabel = total === 0 && firstGap !== undefined ? gapLabel(0, firstGap) : undefined
   for (const [from, to] of spans) {
     for (let i = from; i < to; i++) {
+      const line = i + 1
+      const change = gutter?.rows.get(line)
+      const deleted = gutter?.gaps.get(line)
+      const changeLabel = change === undefined ? undefined : t(change === 'added' ? 'files.lineAdded' : 'files.lineModified', { line })
+      const before = i === 0 && firstGap !== undefined ? gapLabel(0, firstGap) : undefined
+      const after = deleted === undefined ? undefined : gapLabel(line, deleted)
+      const title = [before, changeLabel, after].filter((label) => label !== undefined).join('\n') || undefined
       windowRows.push(h('div', {
-        key: i, className: 'gp-files__row', 'data-line': i,
+        key: i, className: 'gp-files__row', 'data-line': i, 'data-line-change': change,
         style: wrapActive ? undefined : { top: i * ROW_HEIGHT },
       }, [
-        h('div', { key: 'n', className: 'gp-diff-no' }, i + 1),
+        h('div', { key: 'n', className: 'gp-diff-no', title }, [
+          before === undefined ? null : gapMarker('start', before),
+          change === undefined ? null : h('span', {
+            key: 'change', className: `gp-files__line-change gp-files__line-change--${change}`,
+            role: 'img', 'aria-label': changeLabel,
+          }),
+          line,
+          after === undefined ? null : gapMarker(line === total ? 'end' : 'between', after),
+        ]),
         renderCodeLine(lines[i], i, highlighted?.[i], perLine.get(i), active, activeRef),
       ]))
     }
@@ -357,9 +384,10 @@ export function CodePreview({ content, path, wrap, t }: { content: string; path:
     h('div', {
       key: 'grid',
       ref: bodyRef,
-      className: 'gp-files__single gp-files__single--virt',
+      className: `gp-files__single gp-files__single--virt${emptyGapLabel === undefined ? '' : ' gp-files__single--empty-change'}`,
       ...(wrapActive ? {} : { style: { height: total * ROW_HEIGHT } }),
-    }, windowRows),
+      title: emptyGapLabel,
+    }, emptyGapLabel === undefined ? windowRows : gapMarker('start', emptyGapLabel)),
   ])
 }
 

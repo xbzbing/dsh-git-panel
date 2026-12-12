@@ -9,7 +9,7 @@ import { createElement as h, useCallback, useEffect, useId, useMemo, useRef, use
 import type { JSX, RefObject } from 'react'
 import type { GitPanelRemote } from './rpc.js'
 import { queryAs } from './rpc.js'
-import type { DirEntry, GitSnapshot } from './types.js'
+import type { DirEntry, FileLineChange, GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
 import { ArrowLeftIcon, CheckIcon, ChevronIcon, CloseIcon, CopyIcon, FolderIcon, FullscreenIcon, InfoIcon, RefreshIcon, RepoIcon, ScreenIcon, SyncIcon, WrapIcon } from './icons.js'
 import { useResizableColumn, useStackedSplit } from './resizable.js'
@@ -52,6 +52,7 @@ import { hasStashedUnsavedEdit, stashDraft } from './edit-store.js'
 import { renderEditControls, useEditPreview } from './files-edit-ui.js'
 import { editAvailability } from './edit-buffer.js'
 import { controllerFor } from './registry.js'
+import { matchesLineChangesHead } from './files-line-changes.js'
 
 interface FilesTabProps {
   /** The tagged remote face for the browser's requests (`withRepo` wrapper). */
@@ -278,12 +279,55 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       : { kind: 'markdown' as const, text: markdownKbdToCode(segment.text) })
   }, [file])
   const fileSeq = useRef(0)
+  const fileScope = useRef({ rootKey, worktreeGen, browseRoot, remote })
+  fileScope.current = { rootKey, worktreeGen, browseRoot, remote }
+  const lastFileRead = useRef<{ path: string; head: typeof sampledHead } | null>(null)
+  const pendingSavedRead = useRef<string | null>(null)
+  const canRefreshLineMarks = useRef(false)
 
-  // Edit mode for allow-listed files. A save hands back the bytes now on disk,
-  // which replace the preview without another read, and the shared snapshot is
-  // refreshed so the change list and the input marker pick the edit up.
-  const onSaved = useCallback((fc: Extract<GitQueryResult, { kind: 'file-content' }>) => {
+  // Read bytes and their decorations together. Preserve the preview while a
+  // refresh runs; a background decoration refresh must not blank valid text.
+  const loadFile = useCallback((path: string, clear: boolean, background = false): Promise<void> => {
+    const scope = fileScope.current
+    const seq = ++fileSeq.current
+    const sample = filesSample.current
+    const known = treeScope.current
+    const head = sample !== null && sample.root === scope.browseRoot ? sample.head
+      : known?.key === scope.rootKey && known.gen === scope.worktreeGen && known.root === scope.browseRoot ? known.head : undefined
+    lastFileRead.current = { path, head }
+    const pendingSaved = pendingSavedRead.current === path
+    pendingSavedRead.current = null
+    const current = (): boolean => seq === fileSeq.current && fileScope.current.rootKey === scope.rootKey
+      && fileScope.current.worktreeGen === scope.worktreeGen && (scope.browseRoot === null || fileScope.current.browseRoot === scope.browseRoot)
+    const fail = (code?: string): void => {
+      if (!background || clear) setFile({ kind: 'error', path, ...(code === undefined ? {} : { code }) })
+    }
+    if (clear) setFile({ kind: 'loading', path })
+    return scope.remote.query({ sessionId, query: { kind: 'file-content', path, includeLineChanges: true, ...(scope.browseRoot === null ? {} : { expectedRoot: scope.browseRoot }) } }).then((res) => {
+      if (!current()) return
+      if (background && !canRefreshLineMarks.current) {
+        // Returning to source can try again. Do not replace the file object
+        // underneath a rendered, possibly stateful HTML preview.
+        lastFileRead.current = null
+        if (pendingSaved) pendingSavedRead.current = path
+        return
+      }
+      const fc = queryAs(res, 'file-content')
+      if (fc === null) { fail(res.ok ? undefined : res.error.code); return }
+      const root = fileScope.current.browseRoot
+      if (fc.path !== path || (root !== null && fc.root !== undefined && fc.root !== root)) { fail('invalid-repo'); return }
+      setFile(fileStateOf(path, fc))
+    }).catch(() => {
+      if (!current()) return
+      fail()
+    })
+  }, [sessionId])
+
+  // A write returns the new bytes immediately but omits comparison metadata.
+  // Reuse the ordinary visible-file read if the saved file remains selected.
+  const onSaved = useCallback((fc: Extract<GitQueryResult, { kind: 'file-content' }>, written: boolean) => {
     fileSeq.current += 1
+    pendingSavedRead.current = written && fc.lineChanges === undefined ? fc.path : null
     setFile(fileStateOf(fc.path, fc))
   }, [])
   const onWritten = useCallback(() => { void controllerFor(sessionId).refresh() }, [sessionId])
@@ -291,6 +335,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // left: once the draft ends (saved or discarded), it goes too.
   const onDetachedEnd = useCallback(() => {
     fileSeq.current += 1
+    lastFileRead.current = null
+    pendingSavedRead.current = null
     setSelected(null)
     setFile({ kind: 'idle' })
     setPane('tree')
@@ -459,9 +505,12 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     }
     // Preserve the same-root preview across an observed HEAD or package change.
     // A draft remains attached to its original version even across root changes.
-    if (!(switched || (rootChanged && previous?.root != null)) || editDirtyRef.current) return
-    dropEdit()
+    if (!(switched || (rootChanged && previous?.root != null))) return
     fileSeq.current += 1
+    lastFileRead.current = null
+    pendingSavedRead.current = null
+    if (editDirtyRef.current) return
+    dropEdit()
     setSelected(null)
     setFile({ kind: 'idle' })
     setPane('tree')
@@ -480,23 +529,6 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     // restored in its error state — needs a read either way.
     if (willOpen && dirs.get(path)?.status !== 'ready') void loadDir(path)
   }, [open, dirs, loadDir])
-
-  // Read one file into the preview. A fresh selection blanks the pane to its
-  // loading state; a refresh keeps the current content on screen until the
-  // re-read lands (a failed read still replaces it with the error state).
-  const loadFile = useCallback((path: string, clear: boolean): Promise<void> => {
-    const seq = ++fileSeq.current
-    if (clear) setFile({ kind: 'loading', path })
-    return remote.query({ sessionId, query: { kind: 'file-content', path, ...(browseRoot === null ? {} : { expectedRoot: browseRoot }) } }).then((res) => {
-      if (seq !== fileSeq.current) return
-      const fc = queryAs(res, 'file-content')
-      // Carry the wire code into the error state so the preview can name the
-      // real cause (a file deleted after the listing is `file-not-found`).
-      if (fc === null) { setFile({ kind: 'error', path, ...(res.ok ? {} : { code: res.error.code }) }); return }
-      if (browseRoot !== null && fc.root !== undefined && fc.root !== browseRoot) { setFile({ kind: 'error', path, code: 'invalid-repo' }); return }
-      setFile(fileStateOf(path, fc))
-    }).catch(() => { if (seq === fileSeq.current) setFile({ kind: 'error', path }) })
-  }, [remote, sessionId, browseRoot])
 
   // Bumped on every open — including a second click on the same path — so the
   // preview can tell "this document was opened again" from "same document, one
@@ -573,6 +605,29 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     rehydrated.current = true
     if (init !== null && selected === init.selected && init.selected !== null && file.kind === 'idle') openFile(init.selected)
   }, [init, selected, file.kind, openFile, visible, editDetached])
+
+  const lineChanges = file.kind === 'text' || file.kind === 'image' ? file.lineChanges : undefined
+  const knownFileScope = treeScope.current
+  const sameFileScope = knownFileScope === null || (knownFileScope.key === rootKey && knownFileScope.gen === worktreeGen)
+  const lineChangesForRoot = sameFileScope && lineChanges?.root === browseRoot ? lineChanges : undefined
+  const knownHead = sampledHead !== undefined ? sampledHead : sameFileScope && knownFileScope?.root === browseRoot ? knownFileScope.head : undefined
+  const oldLineChanges = lineChangesForRoot !== undefined && knownHead !== undefined
+    && !matchesLineChangesHead(lineChangesForRoot.head, knownHead)
+  const canRefresh = visible && (!compact || stacked || pane === 'preview') && !editing && !editDetached && selected !== null
+    && (file.kind === 'text' ? file.path === selected && (!renderMarkdown || !isRichPath(file.path))
+      : file.kind === 'image' && file.path === selected && file.content !== undefined && !renderMarkdown)
+  canRefreshLineMarks.current = canRefresh
+  // Opening and manual refresh already read the marks. Only retake a known
+  // comparison after a confirmed same-root HEAD change, and never retry the
+  // same HEAD automatically if the host still can't return a comparison.
+  useEffect(() => {
+    if (!canRefresh || selected === null) return
+    const last = lastFileRead.current
+    if (pendingSavedRead.current === selected || (oldLineChanges && (last?.path !== selected || last.head !== knownHead))) {
+      void loadFile(selected, false, true)
+    }
+  }, [canRefresh, selected, file, oldLineChanges, knownHead, loadFile])
+  const shownLineChanges = !editing && !oldLineChanges ? lineChangesForRoot?.changes : undefined
 
   const alignedSnapshot = filesStatusSnapshot(listedRoot, { key: rootKey, gen: worktreeGen }, snapshot, browseRoot)
   // A capped list, or one that names a directory instead of the files under
@@ -961,13 +1016,13 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       h('div', {
         key: 'src', ...tabPanel('source'),
         style: renderMarkdown ? { display: 'none' } : { display: 'contents' },
-      }, renderMarkdown ? null : renderContent(file, false, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu)),
+      }, renderMarkdown ? null : renderContent(file, false, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)),
       h('div', {
         key: 'rnd', ...tabPanel('render'),
         style: renderMarkdown ? { display: 'contents' } : { display: 'none' },
       }, renderMarkdown ? renderContent(file, true, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu) : null),
     ]
-    : renderContent(file, renderMarkdown, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu)
+    : renderContent(file, renderMarkdown, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)
 
   // A heavy document asks in a modal before its frame is mounted: the choice
   // is about a page that can freeze the whole app while it paints, so it must
@@ -1103,10 +1158,11 @@ function renderContent(
   toc: { readonly hidden: boolean; readonly onDismiss: () => void },
   t: (key: GitKey, params?: Record<string, string | number>) => string,
   imageMenu?: MenuTriggerHandlers,
+  lineChanges?: readonly FileLineChange[],
 ): JSX.Element {
   // An SVG has both faces in hand: the picture, or its markup as source.
   if (file.kind === 'image' && file.content !== undefined) {
-    return renderMarkdown ? renderPreview(file, wrap, t, imageMenu) : h(CodePreview, { content: file.content, path: file.path, wrap, t })
+    return renderMarkdown ? renderPreview(file, wrap, t, imageMenu) : h(CodePreview, { content: file.content, path: file.path, wrap, t, lineChanges })
   }
   if (file.kind === 'text' && renderMarkdown && isMarkdownPath(file.path) && markdownSegments !== undefined) {
     const markdownProps = { labels: markdownLabels, variant: 'body' as const, ...(pathImages !== undefined ? { pathImages } : {}) }
@@ -1147,7 +1203,7 @@ function renderContent(
       h(HtmlFrame, { key: `frame:${htmlFrame.kind}:${htmlFrame.kind === 'interactive' ? htmlFrame.src : ''}`, frame: htmlFrame, title: file.path, t, ...(htmlStop !== undefined ? { onStop: htmlStop } : {}) }),
     ])
   }
-  return renderPreview(file, wrap, t, imageMenu)
+  return renderPreview(file, wrap, t, imageMenu, lineChanges)
 }
 
 

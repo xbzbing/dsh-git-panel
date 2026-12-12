@@ -99,9 +99,8 @@ export function useFileEdit(options: {
    * mismatch was expired browser state and is dropped; a dirty one stays
    * parked for the mount that lands on its file. */
   readonly restoreSelected: string | null
-  /** A save landed for the draft on screen: the file-content view of the
-   * bytes now on disk. */
-  readonly onSaved: (value: Extract<GitQueryResult, { kind: 'file-content' }>) => void
+  /** The bytes now on disk after a write or conflict reload. */
+  readonly onSaved: (value: Extract<GitQueryResult, { kind: 'file-content' }>, written: boolean) => void
   /** Any save landed, including one whose draft was left meanwhile. */
   readonly onWritten: () => void
   /** A detached draft ended (saved or discarded): the selection under it
@@ -282,7 +281,7 @@ export function useFileEdit(options: {
     if (draftRef.current?.id !== current.id) { after?.(); return }
     if (saved !== null) {
       leave()
-      if (current.rootKey === location.rootKey && !draftRootMoved(current, location)) location.onSaved(saved)
+      if (current.rootKey === location.rootKey && !draftRootMoved(current, location)) location.onSaved(saved, true)
       after?.()
       return
     }
@@ -311,7 +310,7 @@ export function useFileEdit(options: {
     if (current === null || savingRef.current || draftRootMoved(current, live.current)) return
     const res = await editRemote(current).query({
       sessionId, query: {
-        kind: 'file-content', path: current.path,
+        kind: 'file-content', path: current.path, includeLineChanges: true,
         ...(current.rootPath !== null ? { expectedRoot: current.rootPath } : {}),
       },
     })
@@ -331,7 +330,7 @@ export function useFileEdit(options: {
     setNotice(null)
     // A detached draft's file is not on screen: the preview keeps the root
     // the browser shows.
-    if (current.rootKey === live.current.rootKey) live.current.onSaved(fc)
+    if (current.rootKey === live.current.rootKey) live.current.onSaved(fc, false)
   }, [sessionId, t])
 
   const copyText = copy.copy

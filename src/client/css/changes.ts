@@ -266,6 +266,24 @@ export const CSS = `
 .gp-files__code--wrap .gp-files__single--virt{position:static;width:auto;height:auto!important}
 .gp-files__code--wrap .gp-files__row{position:static;height:auto;min-height:20px}
 .gp-files__code--wrap .gp-files__row .gp-diff-cell{white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}
+/* Fill the logical row, including all wrap fragments. Use distinct shapes in
+ * the existing gutter so the meaning is not carried by hue alone. */
+.gp-files__row[data-line-change="added"]{--gp-line-tone:var(--dsw-alias-state-success-primary)}
+.gp-files__row[data-line-change="modified"]{--gp-line-tone:var(--dsw-alias-state-business-primary)}
+.gp-files__row[data-line-change]{background-color:color-mix(in srgb,var(--gp-line-tone) 18%,transparent)}
+/* The gutter stretches with a wrapped row, keeping its bottom at the deletion
+ * gap while the added/modified symbols stay next to the line number. */
+.gp-files__row .gp-diff-no:has(>.gp-files__line-change),.gp-files__code .gp-files__single--empty-change{position:relative}
+.gp-files__single--empty-change{min-height:6px}
+.gp-files__line-change{position:absolute;left:0;pointer-events:none;user-select:none}
+.gp-files__line-change--added,.gp-files__line-change--modified{width:6px;height:8px;top:6px}
+.gp-files__line-change--added{clip-path:polygon(33% 0,67% 0,67% 37.5%,100% 37.5%,100% 62.5%,67% 62.5%,67% 100%,33% 100%,33% 62.5%,0 62.5%,0 37.5%,33% 37.5%)}
+.gp-files__line-change--modified{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.gp-files__line-change--deleted{--gp-line-tone:var(--dsw-alias-state-error-primary);z-index:1;width:5px;height:6px;clip-path:polygon(0 0,100% 50%,0 100%)}
+.gp-files__line-change{background:color-mix(in srgb,var(--gp-line-tone) 70%,var(--dsw-alias-label-primary))}
+.gp-files__line-change--start{top:0}
+.gp-files__line-change--between{bottom:-3px}
+.gp-files__line-change--end{bottom:0}
 .gp-files__image{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;align-items:flex-start;justify-content:flex-start;padding:16px;background-color:var(--dsw-alias-bg-layer-1);background-image:linear-gradient(45deg,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 25%,transparent 25%,transparent 50%,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 50%,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 75%,transparent 75%);background-size:16px 16px}
 .gp-files__image img{max-width:100%;max-height:100%;object-fit:contain}
 .gp-changes__list{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0}
