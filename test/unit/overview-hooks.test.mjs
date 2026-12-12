@@ -165,7 +165,7 @@ test('useHistory cannot append the pending filter to retained rows after a faile
   props.filter = { ...F, author: '疯狂的 dabing' }
   h.rerender()
   await h.settle()
-  assert.equal(h.value.listError, true)
+  assert.equal(h.value.pageError, 'refresh')
   assert.equal(h.value.appliedFilter, F)
   const count = calls.length
   h.value.loadMore()
@@ -207,7 +207,7 @@ test('history polling joins an in-flight append and keeps every loaded row on th
   assert.deepEqual(requests.map(({ query }) => query.skip), [0, 1])
   requests[1].resolve(historyResult([b], 3)); await h.settle()
   assert.deepEqual(h.value.commits, [a, b])
-  assert.equal(h.value.loading, true, 'the queued refresh owns the loading state')
+  assert.equal(h.value.showLoading, false, 'a queued background refresh does not inherit the append indicator')
   const renamed = { ...a, subject: 'updated decoration' }
   requests[2].resolve(historyResult([renamed], 3)); await h.settle()
   assert.deepEqual(h.value.commits, [renamed, b])
@@ -227,6 +227,22 @@ test('a changed history prefix rebuilds the loaded depth before changing visible
   assert.equal(requests[3].query.skip, 1)
   requests[3].resolve(historyResult([a], 4)); await h.settle()
   assert.deepEqual(h.value.commits, [newer, a], 'no duplicated or stale offset')
+})
+
+test('a surviving page boundary hash cannot prove the cached tail is still contiguous', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let head = 'a'
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}, { revision: { head, refEpoch: 0 } }))
+  t.after(() => h.unmount())
+  const a = { hash: 'a' }, b = { hash: 'b' }, c = { hash: 'c' }, d = { hash: 'd' }, inserted = { hash: 'side' }
+  requests[0].resolve(historyResult([a, b], 4)); await h.settle()
+  h.value.loadMore(); requests[1].resolve(historyResult([c, d], 4)); await h.settle()
+  head = 'side'; h.rerender()
+  requests[2].resolve(historyResult([a, b], 4)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, b, c, d], 'the unchanged boundary cannot authorize early publication')
+  assert.equal(requests[3].query.skip, 2)
+  requests[3].resolve(historyResult([inserted, c], 4)); await h.settle()
+  assert.deepEqual(h.value.commits, [a, b, inserted, c])
 })
 
 test('append failure survives a good snapshot refresh and explicit retry resumes at the same offset', async (t) => {
@@ -350,22 +366,38 @@ test('a pending append gets its turn before the next coalesced refresh', async (
   assert.deepEqual(h.value.commits, [a, b])
   assert.deepEqual(requests.map(({ query }) => query.skip), [0, 0, 1, 0])
   requests[3].resolve(first); await h.settle()
-  assert.equal(h.value.loading, false)
+  assert.equal(h.value.showLoading, false)
 })
 
 test('explicit ref invalidation refreshes badges on older pages even with an unchanged prefix and count', async (t) => {
   const { remote, requests } = controlledHistory()
-  let revision = 'old'
-  const h = mount(() => useHistory(remote, 's', F, [0], () => {}, true, '/repo', revision))
+  let refEpoch = 0
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}, { root: '/repo', revision: { head: 'a', refEpoch } }))
   t.after(() => h.unmount())
   const first = historyResult([{ hash: 'a' }], 2)
   requests[0].resolve(first); await h.settle()
   h.value.loadMore(); requests[1].resolve(historyResult([{ hash: 'b', refs: [] }], 2)); await h.settle()
-  revision = 'new'; h.rerender()
+  h.rerender()
+  assert.equal(requests.length, 2, 'an equal revision object is not a new refresh signal')
+  refEpoch++; h.rerender()
   requests[2].resolve(first); await h.settle()
   assert.equal(requests[3].query.skip, 1)
   requests[3].resolve(historyResult([{ hash: 'b', refs: [{ kind: 'tag', name: 'older-tag' }] }], 2)); await h.settle()
   assert.deepEqual(h.value.commits[1].refs, [{ kind: 'tag', name: 'older-tag' }])
+})
+
+test('a resolved root change starts at page zero and discards the previous checkout append', async (t) => {
+  const { remote, requests } = controlledHistory()
+  let root = '/old'
+  const h = mount(() => useHistory(remote, 's', F, [0], () => {}, { root }))
+  t.after(() => h.unmount())
+  requests[0].resolve(historyResult([{ hash: 'old' }], 2)); await h.settle()
+  h.value.loadMore()
+  root = '/new'; h.rerender()
+  assert.deepEqual(requests.map(({ query }) => query.skip), [0, 1, 0])
+  requests[2].resolve(historyResult([{ hash: 'new' }])); await h.settle()
+  requests[1].resolve(historyResult([{ hash: 'old-tail' }], 2)); await h.settle()
+  assert.deepEqual(h.value.commits.map(({ hash }) => hash), ['new'])
 })
 
 test('a poll queued before an overlapping append rebuilds an unchanged first page and total', async (t) => {
@@ -427,7 +459,7 @@ test('useHistory reissues unchanged query on remote rebuild and drops old capabi
   await h.settle()
   assert.equal(h.value.pathSearchSupport, 'unknown', 'old success cannot identify the new remote')
   assert.equal(h.value.commits, previous)
-  assert.equal(h.value.loading, true, 'stale completion cannot release the new request guard')
+  assert.equal(h.value.showLoading, true, 'stale completion cannot clear the new first-page indicator')
   fresh.requests[0].resolve(historyResult([], 0, false))
   await h.settle()
   assert.equal(h.value.pathSearchSupport, 'unsupported')
@@ -493,7 +525,6 @@ test('useHistory rejects every path response missing capability and blocks furth
   await h.settle()
   assert.equal(h.value.pathSearchSupport, 'unsupported')
   assert.equal(h.value.pathSearchUnsupported, true)
-  assert.equal(h.value.listError, false, 'capability refusal is not a transient read failure')
   assert.equal(h.value.pageError, null)
   assert.equal(h.value.commits, previous.commits)
   assert.equal(h.value.appliedFilter, F)
@@ -556,7 +587,6 @@ test('history exposes loading for the first read and explicit retry but not for 
   const loaded = historyResult([{ hash: 'a' }])
   requests[0].resolve(loaded); await h.settle()
   tick++; h.rerender(); await h.settle()
-  assert.equal(h.value.loading, true)
   assert.equal(h.value.showLoading, false)
   requests[1].reject(new Error('transport')); await h.settle()
   assert.equal(h.value.pageError, 'refresh')
@@ -575,7 +605,6 @@ test('polling after a failed first read keeps the error and does not announce lo
   t.after(() => h.unmount())
   requests[0].reject(new Error('transport')); await h.settle()
   tick++; h.rerender(); await h.settle()
-  assert.equal(h.value.loading, true)
   assert.equal(h.value.showLoading, false)
   assert.equal(h.value.pageError, 'refresh')
   requests[1].resolve(historyResult()); await h.settle()
@@ -610,7 +639,7 @@ test('useHistory publishes path filters atomically and rejects stale path pages 
   assert.equal(h.value.appliedFilter.pathSearch, 'old')
   requests[1].resolve(historyResult([{ hash: 'stale' }], 20, false))
   await h.settle()
-  assert.equal(h.value.loading, true)
+  assert.equal(h.value.showLoading, true)
   assert.equal(h.value.pathSearchSupport, 'supported')
   assert.equal(h.value.pathSearchUnsupported, false)
   const fresh = { hash: H('b'), parents: [] }

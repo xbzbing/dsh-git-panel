@@ -50,7 +50,7 @@ for (const activeTab of ['overview', 'changes']) {
       const snapshot = view.state === 'ready' ? view.snapshot : initial
       const { queryVisible: visible, queryKey } = useControllerQueryGate(controller, pageVisible, snapshot.root)
       useBranchTree(remote, 's', queryKey, visible && activeTab === 'overview')
-      useHistory(remote, 's', F, queryKey, () => {}, visible && activeTab === 'overview')
+      useHistory(remote, 's', F, queryKey, () => {}, { visible: visible && activeTab === 'overview' })
       return useChangesData(remote, 's', snapshot, visible && activeTab === 'changes', () => assert.fail('stash failed'), queryKey)
     })
     t.after(() => { h.unmount(); controller.dispose() })
@@ -102,7 +102,7 @@ for (const tab of ['overview', 'changes']) {
       const snapshot = controller.getSnapshot().snapshot
       const { signal, queryVisible: visible, queryKey } = useControllerQueryGate(controller, active, snapshot.root)
       useBranchTree(remote, 's', queryKey, visible && tab === 'overview')
-      useHistory(remote, 's', F, queryKey, () => {}, visible && tab === 'overview')
+      useHistory(remote, 's', F, queryKey, () => {}, { visible: visible && tab === 'overview' })
       const data = useChangesData(remote, 's', snapshot, visible && tab === 'changes', () => assert.fail('stash failed'), queryKey)
       return { data, signal }
     })
@@ -158,7 +158,7 @@ for (const tab of ['overview', 'changes']) {
     const h = mount(() => {
       const { queryVisible, queryKey } = useControllerQueryGate(controller, true, snapshot.root)
       useBranchTree(remote, 's', queryKey, queryVisible && tab === 'overview')
-      useHistory(remote, 's', F, queryKey, () => {}, queryVisible && tab === 'overview')
+      useHistory(remote, 's', F, queryKey, () => {}, { visible: queryVisible && tab === 'overview' })
       return { queryVisible, data: useChangesData(remote, 's', snapshot, queryVisible && tab === 'changes',
         () => assert.fail('stash failed'), queryKey) }
     })
