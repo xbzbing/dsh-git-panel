@@ -1573,7 +1573,7 @@ export async function runCommand(
   _label: string,
   signal?: AbortSignal,
   stdin?: string | { readonly data?: string; readonly env?: Readonly<Record<string, string | undefined>> },
-  extra?: { readonly collectMaxBytes?: number },
+  extra?: { readonly collectMaxBytes?: number; readonly spill?: false },
 ): Promise<{ run: Awaited<ReturnType<GitRunner['run']>> } | { failure: unknown }> {
   const data = typeof stdin === 'string' ? stdin : stdin?.data
   const env = typeof stdin === 'string' ? undefined : stdin?.env
@@ -1584,6 +1584,7 @@ export async function runCommand(
       ...(data !== undefined ? { stdinData: data } : {}),
       ...(env !== undefined ? { env } : {}),
       ...(extra?.collectMaxBytes !== undefined ? { collectMaxBytes: extra.collectMaxBytes } : {}),
+      ...(extra?.spill === false ? { spill: false } : {}),
     })
     return { run }
   } catch (error) {

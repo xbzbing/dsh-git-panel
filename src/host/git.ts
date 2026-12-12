@@ -35,17 +35,17 @@ export interface GitRunner {
     /** Extra child env entries, merged over the runner's own git env. */
     readonly env?: Readonly<Record<string, string | undefined>>
     /**
-     * Per-run stdout collect ceiling, for the one read that promises the
-     * shared `FILE_COPY_MAX_BYTES` envelope even when the profile's
-     * `maxBytes` is lower. Clamped to that envelope; every other command
-     * keeps the configured limit.
+     * Per-run stdout collect ceiling for bounded reads of file bodies.
+     * Clamped to the shared `FILE_COPY_MAX_BYTES` envelope plus slack.
      */
     readonly collectMaxBytes?: number
+    /** A lossy answer is unusable for this bounded, optional query. */
+    readonly spill?: false
   }): Promise<GitRunResult>
 }
 
-/** The only read allowed above the profile cap: one file body bounded by the
- * copy/view envelope. +64 KiB covers the trailing-newline and decoding slack
+/** Reads above the profile cap are bounded by the copy/view envelope.
+ * +64 KiB covers the trailing-newline and decoding slack
  * without letting an arbitrary caller raise the ceiling further. */
 const MAX_COLLECT_BYTES = FILE_COPY_MAX_BYTES + 64 * 1024
 
@@ -103,7 +103,7 @@ export function createGitRunner(subprocess: SubprocessLike, timeoutMs: number, m
             },
             stdio: {
               stdin: opts.stdinData === undefined ? 'ignore' : { data: opts.stdinData },
-              stdout: { maxBytes: stdoutMaxBytes, spill: { maxBytes: spillMaxBytes } },
+              stdout: { maxBytes: stdoutMaxBytes, ...(opts.spill === false ? {} : { spill: { maxBytes: spillMaxBytes } }) },
               stderr: { maxBytes },
             },
             graceMs: 200,
