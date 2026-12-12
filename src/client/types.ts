@@ -9,7 +9,7 @@ export type {
   GitQuery, GitQueryRequest, GitQueryResponse, GitQueryResult, GitBranch, GitFileStat, WorktreeStats, StashEntry,
   GitVersionRequest, GitVersionInfo, DiffViewMode, ChangesViewMode, GraphStyle, FontDelta, DirEntry, ResetMode, GitPanelPlacement, MarkerStyle,
   GitOpenFileRequest, GitOpenFileResult, GitRepoEntry, GitRepoList, WorkspaceInvalidReason,
-  GitWriteFileRequest, GitWriteFileResult, FileEditInfo, FileEditBlock,
+  GitWriteFileRequest, GitWriteFileResult, FileEditInfo, FileEditBlock, FileLineChange,
   GitSuggestRequest, GitSuggestResult, GitSuggestPromptView, GitSuggestPromptInstructions, GitSuggestPromptPreview, GitRemote, RemoteHostKind, SuggestLanguage, ResolvedLanguage, TruncationReason,
   ModelCatalogGroup, ModelCatalogModel, ModelCatalogEffort, ModelCatalogFailure, RemoteMethod,
 } from '../host/types.js'

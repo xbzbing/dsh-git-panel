@@ -13,6 +13,7 @@ import type { DirEntry, GitBranch, GitFileStat, GitQueryRequest, GitQueryRespons
 import { imageMimeFor, isEditablePath, isHistoryHashSearch, isHistoryFiltered, DIFF_CONTEXT_DEFAULT, DIFF_CONTEXT_MAX, DIFF_COUNT_READ_MAX, EDIT_MAX_BYTES, FILE_COPY_MAX_BYTES, FILE_LINES_MAX_LINES, FILE_LINES_READ_MAX, SUGGEST_PROMPT_MAX_BYTES, SVG_MIME } from './types.js'
 import type { FileEditInfo } from './types.js'
 import { editInfo, sha256Hex } from './edit-info.js'
+import { readFileLineChanges } from './file-line-changes.js'
 import { buildSuggestPrompt } from './suggest-prompt.js'
 import { isPackageSegment, projectSourceRoots, sourceRootOf, MAX_PACKAGE_READS, MAX_PACKAGE_SEGMENTS, PACKAGE_DEADLINE_MS, SOURCE_SETS } from './package-tree.js'
 
@@ -102,7 +103,7 @@ export async function runQuery(
     try {
       return q.kind === 'dir-list'
         ? await queryDirList(deps, config, browse.root, q, browse.isGitRepo)
-        : await queryFileContent(deps, config, browse.root, q)
+        : await queryFileContent(deps, config, browse.root, q, browse.isGitRepo)
     } catch (error) {
       return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : String(error) } }
     }
@@ -1210,6 +1211,7 @@ async function queryFileContent(
   config: GitPanelConfig,
   root: string,
   q: Extract<GitQueryRequest['query'], { kind: 'file-content' }>,
+  isGitRepo: boolean,
 ): Promise<GitQueryResponse> {
   // A draft reload may only read the same resolved root. This never selects or
   // authorizes the root in the caller's precondition.
@@ -1220,7 +1222,7 @@ async function queryFileContent(
   // A gone file is a real state (the tree still lists it), not a bad path:
   // report it separately so the preview can say the file no longer exists.
   if (inside.state !== 'inside') return { ok: false, error: { code: inside.state === 'missing' ? 'file-not-found' : 'invalid-path', message: q.path } }
-  let info: { size: number; mtimeMs: number }
+  let info: Awaited<ReturnType<SnapshotDeps['fs']['stat']>>
   try {
     info = await deps.fs.stat(inside.real)
   } catch (error) {
@@ -1249,6 +1251,12 @@ async function queryFileContent(
     return { ok: false, error: { code: isMissingPath(error) ? 'file-not-found' : 'git-error', message: error instanceof Error ? error.message : 'read failed' } }
   }
   if (buf.length > cap) return tooLargeOf()
+  const changeFieldsFor = async (content: string) => {
+    if (q.includeLineChanges !== true || !isGitRepo || inside.real !== file || !info.isFile()
+      || q.path !== relative(root, file).split(sep).join('/')) return {}
+    const result = await readFileLineChanges(deps, root, q.path, buf, content).catch(() => undefined)
+    return result?.lineChanges === undefined ? { lineChangesUnavailable: true as const } : result
+  }
   if (mime !== null) {
     // An SVG is a picture and also markup, so this one read answers both faces
     // of its preview; bytes that are not text leave it image-only.
@@ -1261,13 +1269,13 @@ async function queryFileContent(
       return { ok: true, value: {
         kind: 'file-content', path: q.path, variant: 'text',
         content: source, lines: countLines(source), absolutePath: file,
-        ...statFields,
+        ...statFields, ...await changeFieldsFor(source),
       } }
     }
     return { ok: true, value: {
       kind: 'file-content', path: q.path, variant: 'image',
       dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
-      ...(source === undefined ? {} : { content: source, lines: countLines(source) }),
+      ...(source === undefined ? {} : { content: source, lines: countLines(source), ...await changeFieldsFor(source) }),
       ...statFields,
     } }
   }
@@ -1278,7 +1286,8 @@ async function queryFileContent(
   // destinations join beside the document, so the document's own absolute
   // path is the one fact the browser cannot derive from the relative tree.
   const editFields = await editFieldsFor(deps, config, inside.real, q.path, buf)
-  return { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content, lines, absolutePath: file, ...statFields, ...editFields } }
+  return { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content, lines, absolutePath: file,
+    ...statFields, ...editFields, ...await changeFieldsFor(content) } }
 }
 
 /**

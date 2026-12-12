@@ -105,6 +105,7 @@ async function boot(page, opts = {}) {
       const inNested = request !== undefined && typeof request.repo === 'string' && request.repo.startsWith('nested')
       if (endpoint === 'dbGitPanel/snapshot') {
         ctl.snapshots++
+        if (ctl.rootGate !== undefined) await ctl.rootGate
         // The nested checkout answers only its own placeholder sample: the
         // git-pill state is never asserted in this runner, but the snapshot
         // must resolve (and carry the selector's root) for the browser's
@@ -147,25 +148,34 @@ async function boot(page, opts = {}) {
         if (q.kind === 'dir-list') {
           if (inNested) {
             const entries = q.path === '' ? Object.keys(ctl.nested).map((name) => ({ name, dir: false, size: 10 })) : []
-            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
+            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries, ...(withRoots ? { root: '/w/nested' } : {}) } } }
           }
           const entries = q.path === ''
             ? [{ name: 'nested', dir: true }, ...Object.keys(ctl.files).map((name) => ({ name, dir: false, size: 10 }))]
             : []
-          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
+          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries, ...(withRoots ? { root: ctl.fileRoot } : {}) } } }
         }
         if (q.kind === 'file-content') {
           ctl.reads.push(q)
           if (withRoots && q.expectedRoot !== undefined && q.expectedRoot !== ctl.fileRoot) {
             return { ok: true, value: { ok: false, error: { code: 'invalid-repo' } } }
           }
-          return { ok: true, value: { ok: true, value: inNested ? nestedContent(q.path) : content(q.path) } }
+          const value = inNested ? nestedContent(q.path) : content(q.path)
+          // The receipt above has only saved bytes; the regular file read can
+          // attach HEAD marks. Deliberately move the marked row after a write.
+          if (!inNested && (q.path === 'notes.yaml' || q.path === 'README.md') && q.includeLineChanges) {
+            value.root = ctl.wrongReadRoot ?? ctl.fileRoot
+            value.lineChangesHead = snap.head + 'a'.repeat(33)
+            value.lineChanges = [{ kind: 'modified', start: q.path === 'README.md' || ctl.version[q.path] === 1 ? 1 : 2, count: 1 }]
+          }
+          return { ok: true, value: { ok: true, value } }
         }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
         if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [] } } }
         if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
         if (q.kind === 'history') return { ok: true, value: { ok: true, value: { kind: 'history', total: 0, commits: [] } } }
         if (q.kind === 'repo-list') {
+          if (ctl.rootGate !== undefined) await ctl.rootGate
           const repos = ctl.dropNested ? [] : [{ path: 'nested', root: '/w/nested', name: 'nested', kind: 'nested' }]
           return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/w', repos } } }
         }
@@ -198,7 +208,13 @@ async function boot(page, opts = {}) {
     const host = document.getElementById('panel')
     host.style.width = width + 'px'
     host.style.height = height + 'px'
-    window.ReactDOM.createRoot(host).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    let root
+    window.__mountFilesPanel = () => {
+      root = window.ReactDOM.createRoot(host)
+      root.render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    }
+    window.__unmountFilesPanel = () => root.unmount()
+    window.__mountFilesPanel()
     await new Promise((r) => setTimeout(r, 500))
     ;[...document.querySelectorAll('.gp-tabbar [role="tab"]')].find((t) => (t.textContent || '').includes('文件'))?.click()
     await new Promise((r) => setTimeout(r, 400))
@@ -219,6 +235,31 @@ const startEdit = async (page) => {
 }
 
 const editorText = (page) => page.evaluate(() => [...document.querySelectorAll('.gp-files__editor .cm-line')].map((l) => l.textContent).join('\n'))
+
+// Save returns bytes without comparison fields; park the rendered document
+// before Source becomes visible, then verify both the saved bytes and marks.
+const parkedSaved = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(parkedSaved)
+await boot(parkedSaved, { withRoots: true })
+await pick(parkedSaved, 'README.md')
+await parkedSaved.getByRole('tab', { name: '渲染' }).waitFor()
+await startEdit(parkedSaved)
+await parkedSaved.keyboard.type('saved ')
+await parkedSaved.locator('.gp-files__edit-save').click()
+await parkedSaved.locator('.gp-files__markdown').getByText('saved # readme', { exact: false }).waitFor()
+assert.equal(await parkedSaved.evaluate(() => window.__ctl.reads.filter((q) => q.path === 'README.md').length), 1)
+await parkedSaved.evaluate(() => {
+  window.__unmountFilesPanel()
+  window.__ctl.rootGate = new Promise((resolve) => { window.__ctl.releaseRoot = resolve })
+  window.__mountFilesPanel()
+})
+await parkedSaved.locator('.gp-tabbar [role="tab"]').filter({ hasText: '文件' }).click()
+await parkedSaved.evaluate(() => { window.__ctl.releaseRoot(); delete window.__ctl.rootGate })
+await parkedSaved.locator('.gp-files__markdown').getByText('saved # readme', { exact: false }).waitFor()
+await parkedSaved.getByRole('tab', { name: '源码' }).click()
+await parkedSaved.getByRole('img', { name: '修改第 1 行' }).waitFor()
+assert.equal(await parkedSaved.evaluate(() => window.__ctl.reads.filter((q) => q.path === 'README.md').length), 2)
+await parkedSaved.close()
 
 async function editTip(page, selector, key, keyboard = false) {
   await page.mouse.move(0, 0)
@@ -263,7 +304,9 @@ await pick(page, 'notes.yaml')
 await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null)
 assert.equal(await page.evaluate(() => window.__editAnchor === document.querySelector('.gp-files__edit') && document.activeElement === window.__editAnchor), true, 'file switching clears the disabled explanation without replacing its focused button')
 await editTip(page, '.gp-files__edit', 'files.edit')
+await page.locator('.gp-files__code').getByRole('img', { name: '修改第 1 行' }).waitFor()
 await startEdit(page)
+assert.equal(await page.locator('.gp-files__line-change').count(), 0, 'saved-source markers are absent in the editor')
 const editing = await page.evaluate(() => ({
   save: document.querySelector('.gp-files__edit-save')?.textContent,
   saveDisabled: document.querySelector('.gp-files__edit-save')?.disabled,
@@ -347,8 +390,9 @@ const yamlNotice = await page.evaluate(() => ({
 }))
 assert.match(yamlNotice.text, /YAML 第 2 行第 1 列有语法错误/, 'the YAML check names the duplicate key position')
 assert.equal(yamlNotice.writes, 0, 'nothing is written while the syntax notice stands')
+const readsBeforeSave = await page.evaluate(() => window.__ctl.reads.length)
 await page.evaluate(() => [...document.querySelectorAll('.gp-files__edit-notice-btn')].find((b) => b.textContent === '仍然保存')?.click())
-await page.waitForTimeout(300)
+await page.locator('.gp-files__code').getByRole('img', { name: '修改第 2 行' }).waitFor()
 const saved = await page.evaluate(() => ({
   write: window.__ctl.writes.at(-1),
   editor: document.querySelector('.gp-files__editor') !== null,
@@ -360,6 +404,8 @@ assert.equal(saved.write.content, 'a: 1\na: 2\nlist:\n  - x\n', 'the request car
 assert.equal(saved.write.baseSha256, '1'.repeat(64), 'the request carries the fingerprint the edit started from')
 assert.equal(saved.editor, false, 'a successful save leaves edit mode')
 assert.ok(saved.preview.includes('a: 2'), 'the preview shows the saved bytes')
+assert.deepEqual(await page.evaluate((before) => window.__ctl.reads.slice(before).map((q) => [q.path, q.includeLineChanges]), readsBeforeSave),
+  [['notes.yaml', true]], 'after saving, read the selected saved file once for its fresh line changes')
 
 // A save refreshes the shared snapshot (single source for the change list).
 const beforeSnaps = saved.snapshots

@@ -35,6 +35,50 @@ function parentOf(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')))
 }
 
+async function proveSpelling(
+  fs: PathDeps['fs'], root: string, gitPath: string, resolved: string, needsDirectory: boolean, spend: () => boolean,
+): Promise<Aliases> {
+  const browsePrefix = root.endsWith(sep) ? root : root + sep
+  const requested = join(root, gitPath)
+  if (resolved === requested || !resolved.startsWith(browsePrefix)) return []
+  const worktreePath = resolved.slice(browsePrefix.length).split(sep).join('/')
+  const actual = safeSegments(worktreePath)
+  const wanted = safeSegments(gitPath)
+  if (actual === null || wanted === null || actual.length !== wanted.length
+    || !wanted.every((p, i) => spellingKey(p) === spellingKey(actual[i]))) return []
+
+  // A folding-equivalent symlink is still a different directory entry.
+  const aliases: Array<Aliases[number]> = []
+  let gitPrefix = ''
+  let fsPrefix = ''
+  try {
+    for (let i = 0; i < wanted.length; i++) {
+      if (!spend()) return []
+      gitPrefix += (i === 0 ? '' : '/') + wanted[i]
+      fsPrefix += (i === 0 ? '' : '/') + actual[i]
+      const info = await fs.lstat(join(root, gitPrefix))
+      if (info.isSymbolicLink()) return []
+      if ((i < wanted.length - 1 || needsDirectory) && !info.isDirectory()) return []
+      if (gitPrefix !== fsPrefix) aliases.push({ gitPath: gitPrefix, worktreePath: fsPrefix })
+    }
+    if (!spend() || await fs.realpath(requested) !== resolved) return []
+  } catch { return [] }
+  return aliases
+}
+
+/** Prove that Git's spelling names the exact already-authorized native path. */
+export async function isWorktreePathAlias(deps: PathDeps, root: string, gitPath: string, worktreePath: string): Promise<boolean> {
+  if (deps.signal?.aborted || safeSegments(gitPath) === null || safeSegments(worktreePath) === null) return false
+  const nativePath = join(root, worktreePath)
+  let remaining = PROBE_LIMIT
+  const spend = () => !deps.signal?.aborted && remaining-- > 0
+  try {
+    if (!spend() || await deps.fs.realpath(join(root, gitPath)) !== nativePath) return false
+    const aliases = await proveSpelling(deps.fs, root, gitPath, nativePath, false, spend)
+    return !deps.signal?.aborted && aliases.some((alias) => alias.gitPath === gitPath && alias.worktreePath === worktreePath)
+  } catch { return false }
+}
+
 /** Read-only hints for Files. Git's spelling remains the source for Git actions. */
 export async function resolveWorktreePathAliases(deps: PathDeps, root: string, changes: readonly GitChange[]): Promise<Aliases> {
   if (changes.length === 0 || deps.signal?.aborted) return []
@@ -63,7 +107,6 @@ export async function resolveWorktreePathAliases(deps: PathDeps, root: string, c
     }
   }
   if (likely.size === 0 && usual.size === 0) return []
-  const browsePrefix = root.endsWith(sep) ? root : root + sep
   let remaining = PROBE_LIMIT
   const spend = (): boolean => {
     if (deps.signal?.aborted || remaining === 0) return false
@@ -82,34 +125,7 @@ export async function resolveWorktreePathAliases(deps: PathDeps, root: string, c
         if (code === 'ENOENT' || code === 'ENOTDIR') continue
         return []
       }
-      if (resolved === requested || !resolved.startsWith(browsePrefix)) return []
-      const worktreePath = resolved.slice(browsePrefix.length).split(sep).join('/')
-      const actual = safeSegments(worktreePath)
-      const wanted = gitPath.split('/')
-      if (actual === null || actual.length !== wanted.length
-        || !wanted.every((p, i) => spellingKey(p) === spellingKey(actual[i]))) return []
-
-      // realpath resolves links, which are different entries even when the
-      // target's name happens to fold to the same spelling. Check every hop,
-      // including the ones whose spelling didn't change.
-      const aliases: Array<Aliases[number]> = []
-      let gitPrefix = ''
-      let fsPrefix = ''
-      try {
-        for (let i = 0; i < wanted.length; i++) {
-          if (!spend()) return []
-          gitPrefix += (i === 0 ? '' : '/') + wanted[i]
-          fsPrefix += (i === 0 ? '' : '/') + actual[i]
-          const info = await deps.fs.lstat(join(root, gitPrefix))
-          if (info.isSymbolicLink()) return []
-          if ((i < wanted.length - 1 || needsDirectory) && !info.isDirectory()) return []
-          if (gitPrefix !== fsPrefix) aliases.push({ gitPath: gitPrefix, worktreePath: fsPrefix })
-        }
-        // Discard a spelling that moved while we checked its components. The
-        // hint is not a capability; actual file reads still do their own guard.
-        if (!spend() || await deps.fs.realpath(requested) !== resolved || deps.signal?.aborted) return []
-      } catch { return [] }
-      return aliases
+      return proveSpelling(deps.fs, root, gitPath, resolved, needsDirectory, spend)
     }
     return []
   }
