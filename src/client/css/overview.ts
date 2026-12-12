@@ -102,9 +102,14 @@ a.gp-statusbar__repo:hover{background:var(--dsw-alias-interactive-bg-hover);colo
  * scroll sideways, any scrollLeft slid the absolutely positioned selection fill
  * out of alignment with the rows and left the date column outside it. */
 .gp-history__list{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
-.gp-history__vlist{position:relative;width:100%}
+/* Clip the selection fill to the rows: it retains its last transform while
+ * hidden and must not lengthen the scroll range after the history shrinks. */
+.gp-history__vlist{position:relative;width:100%;overflow:clip}
 .gp-history__vrow{position:absolute;left:0;right:0;box-sizing:border-box}
 .gp-history__vrow>.gp-commit-row{height:100%;box-sizing:border-box}
+.gp-history__footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;min-height:28px;padding:8px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:12px;text-align:center}
+.gp-history__page-status{display:inline-flex;align-items:center;gap:6px}
+.gp-history__page-status:empty{display:none}
 .gp-commit-row{display:grid;align-items:center;gap:8px;height:30px;padding:0 10px;cursor:pointer;box-sizing:border-box}
 .gp-commit-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-commit-row--active,.gp-commit-row--active:hover{background:transparent}
