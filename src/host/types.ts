@@ -216,6 +216,10 @@ export interface GitSnapshot {
   readonly remote: GitRemote | null
   readonly lastCommit: GitCommit | null
   readonly changes: readonly GitChange[]
+  /** Bounded, host-verified alternate spellings for Files status decoration,
+   * including directory prefixes. Both paths are relative to `root`. Not an
+   * action path or proof of authorization; absent means exact matching only. */
+  readonly worktreePathAliases?: readonly { readonly gitPath: string; readonly worktreePath: string }[]
   /** Working-tree statistics for the changes-page header (single source). */
   readonly stats: WorktreeStats
   /** True when the change list is incomplete (capped or clipped). */
@@ -968,7 +972,7 @@ export type GitQuery =
   // source-root rows); an older host ignores the unknown flag and answers with
   // the physical tree, which is exactly the fallback the client wants.
   | { readonly kind: 'dir-list'; readonly path: string; readonly packages?: true }
-  | { readonly kind: 'file-content'; readonly path: string }
+  | { readonly kind: 'file-content'; readonly path: string; readonly expectedRoot?: string }
   | { readonly kind: 'show'; readonly ref: string }
   | { readonly kind: 'branches' }
   | { readonly kind: 'tags' }
@@ -1230,8 +1234,9 @@ export type GitQueryResult =
   // Repository discovery (see GitRepoList).
   | ({ readonly kind: 'repo-list'; readonly cwd: string; readonly repos: readonly GitRepoEntry[] } & Pick<GitRepoList, 'codeWorkspace' | 'worktrees'>)
   // File-browser directory listing (one level). `truncated` is set when the
-  // entry count was capped.
-  | { readonly kind: 'dir-list'; readonly path: string; readonly entries: readonly DirEntry[]; readonly truncated: boolean }
+  // entry count was capped. `root` is the host-resolved browse root, not the
+  // selector or a client hint; absent on older hosts.
+  | { readonly kind: 'dir-list'; readonly path: string; readonly root?: string; readonly entries: readonly DirEntry[]; readonly truncated: boolean }
   // File-browser file content. Exactly one shape applies:
   //   text  → a UTF-8 text file (`content` is the whole file, `lines` its count)
   //   image → a browser-renderable image (`dataUrl` is a data: URL); an SVG also
@@ -1243,6 +1248,8 @@ export type GitQueryResult =
   | {
     readonly kind: 'file-content'
     readonly path: string
+    /** Actual browse root; older hosts omit it. */
+    readonly root?: string
     readonly variant: 'text' | 'image' | 'binary'
     /** text variant (including an SVG above the image cap, served as source
      * rather than as a picture), and the image variant of a smaller SVG: the
@@ -1506,6 +1513,8 @@ export interface GitWriteFileRequest {
   readonly sessionId: string
   /** Repository whose browse root contains the file (same tag as file-content). */
   readonly repo?: string
+  /** The root the draft was read from. A precondition, never a selector. */
+  readonly expectedRoot?: string
   /** Browse-root-relative path (untrusted). */
   readonly path: string
   /** LF-normalized text without a BOM; the host restores the file's own

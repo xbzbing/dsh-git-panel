@@ -7,6 +7,7 @@ import type { AgentDefaultModelFace, LlmFace, SessionModelSelection } from './ll
 import { commitFromFields, parseStatus, sumNumstat } from './parser.js'
 import { parseRemote } from './remote.js'
 import { snapshotFingerprint } from './snapshot-fingerprint.js'
+import { resolveWorktreePathAliases } from './worktree-path-aliases.js'
 import { isSafeBranchName, isSafePath, isSafeRemoteName } from './validate.js'
 import { isMissingPathError, isOutwardSelector, isWithin, repoDirCertified, repoDirExternal, repoDirFor, scanRepos, samePath, type RepoFs } from './repos.js'
 import { listWorkspaceFiles, scanCodeWorkspace } from './code-workspace.js'
@@ -697,7 +698,13 @@ export async function resolveWorkspace(
   // cache. The short-lived negative cache is also only for inward selectors.
   if (!outward) {
     const cached = deps.rootCache?.get(key)
-    if (cached !== undefined) return { ok: true, root: cached }
+    if (cached !== undefined) {
+      // The cached path was canonical when authorized. If it moved or now
+      // points elsewhere, both samples and browser reads must re-enter the
+      // normal resolution gates instead of labelling the new target as old.
+      if (await deps.fs.realpath(cached).catch(() => null) === cached) return { ok: true, root: cached }
+      deps.rootCache?.delete(key)
+    }
   }
   // Outward selectors are certified by records and by a file the user edits, and
   // both change without notice: a checkout created a moment ago must not be
@@ -1846,7 +1853,10 @@ export async function snapshotForSession(
       for (const r of perFile) if ('run' in r) untrackedInsertions += sumNumstat(r.run.stdout).insertions
     }
   }
-  const lastChangeAt = statsDetailed ? await maxChangeMtime(deps, root, allChanges) : null
+  const [lastChangeAt, worktreePathAliases] = await Promise.all([
+    statsDetailed ? maxChangeMtime(deps, root, allChanges) : null,
+    resolveWorktreePathAliases(deps, root, changes),
+  ])
   const distinct = new Set(allChanges.map((c) => c.path))
   const stats: WorktreeStats = {
     fileCount: distinct.size,
@@ -1879,6 +1889,7 @@ export async function snapshotForSession(
     remote,
     lastCommit,
     changes,
+    ...(worktreePathAliases.length > 0 ? { worktreePathAliases } : {}),
     stats,
     truncated,
     ...(truncatedReason !== undefined ? { truncatedReason } : {}),

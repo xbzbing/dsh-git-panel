@@ -6,14 +6,16 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import './_tmp-ceiling.mjs'
-import { spawn as nodeSpawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, lstatSync } from 'node:fs'
+import { execFileSync, spawn as nodeSpawn } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { runQuery, createGitRunner, DEFAULT_CONFIG, normalizeConfig, snapshotForSession, writeWorkspaceFile, editInfo, encodeEdit, eolStyle } from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
+import { resolveBrowseRoot } from '../../lib/host/core.js'
 import { EDIT_MAX_BYTES, EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, isEditablePath } from '../../lib/host/types.js'
+import { linkOrSkip } from './_fs-helpers.mjs'
 
 const SID = 'edit-session'
 const dirs = []
@@ -173,6 +175,58 @@ test('a stale base is refused as file-changed with the current fingerprint; rese
   const forced = await save(dir, 'c.yaml', 'a: 3\n', stale.error.currentSha256)
   assert.equal(forced.ok, true)
   assert.equal(readFileSync(join(dir, 'c.yaml'), 'utf8'), 'a: 3\n')
+})
+
+test('an edit root precondition refuses another resolved worktree even if its file has identical bytes', async () => {
+  const a = realpathSync.native(workspace())
+  const b = realpathSync.native(workspace())
+  const path = 'notes.md'
+  for (const dir of [a, b]) writeFileSync(join(dir, path), '# same baseline\n')
+  const base = await read(a, path)
+  assert.equal(base.root, a)
+  const reloaded = await runQuery(depsAt(b), DEFAULT_CONFIG, { sessionId: SID, query: { kind: 'file-content', path, expectedRoot: a } })
+  assert.deepEqual(reloaded, { ok: false, error: { code: 'invalid-repo' } })
+  const request = { path, expectedRoot: a, content: '# draft\n', baseSha256: base.sha256 }
+  assert.deepEqual(await writeWorkspaceFile(depsAt(b), DEFAULT_CONFIG, b, request), { ok: false, error: { code: 'invalid-repo' } })
+  assert.equal(readFileSync(join(b, path), 'utf8'), '# same baseline\n')
+  const saved = await writeWorkspaceFile(depsAt(a), DEFAULT_CONFIG, a, request)
+  assert.equal(saved.ok, true)
+  assert.equal(saved.value.root, a)
+})
+
+test('a cached checkout replaced by a link does not label the new checkout as the old one', async (t) => {
+  const cwd = realpathSync.native(workspace())
+  const a = join(cwd, 'a')
+  const b = join(cwd, 'b')
+  const path = 'notes.md'
+  for (const root of [a, b]) {
+    mkdirSync(root)
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    writeFileSync(join(root, path), '# same baseline\n')
+  }
+  writeFileSync(join(b, 'only-b.txt'), 'B only')
+  const d = { ...depsAt(cwd), rootCache: new Map() }
+  const sample = () => snapshotForSession(d, DEFAULT_CONFIG, SID, { repo: 'a' })
+  const query = (query) => runQuery(d, DEFAULT_CONFIG, { sessionId: SID, repo: 'a', query })
+  assert.equal((await sample()).value.root, a)
+  const before = await query({ kind: 'file-content', path })
+  assert.equal(before.value.root, a)
+  renameSync(a, join(cwd, 'old-a'))
+  if (!linkOrSkip(t, b, a, 'dir')) return
+
+  const nextSample = await sample()
+  assert.ok(!nextSample.ok || nextSample.value.root === b, 'a sample cannot use A’s identity for B’s Git status')
+  const listing = await query({ kind: 'dir-list', path: '' })
+  assert.ok(!listing.ok || listing.value.root === b, 'a listing cannot use A’s identity for B’s dirents')
+  const reloaded = await query({ kind: 'file-content', path, expectedRoot: a })
+  assert.equal(reloaded.ok, false, 'the draft may not rebase on B')
+  const root = await resolveBrowseRoot(d, SID, 'a')
+  if (root.ok) {
+    assert.equal(root.root, b)
+    const saved = await writeWorkspaceFile(d, DEFAULT_CONFIG, root.root, { path, expectedRoot: a, baseSha256: before.value.sha256, content: '# draft\n' })
+    assert.equal(saved.ok, false)
+  }
+  assert.equal(readFileSync(join(b, path), 'utf8'), '# same baseline\n')
 })
 
 test('two concurrent saves from one base: exactly one wins, the other gets file-changed', async () => {

@@ -1003,12 +1003,11 @@ async function queryDirList(
   // every convention tail while the same directory reads back fine.
   const rel = requested.replace(/\/{2,}/g, '/').replace(/\/+$/, '')
   const dir = rel === '' ? root : join(root, rel)
-  const inside = await isInsideRoot(deps, root, dir, true)
-  if (inside === 'missing') return { ok: false, error: { code: 'file-not-found', message: rel } }
-  if (inside === 'outside') return { ok: false, error: { code: 'invalid-path', message: rel } }
+  const inside = await resolveInsideRoot(deps, root, dir, true, true)
+  if (inside.state !== 'inside') return { ok: false, error: { code: inside.state === 'missing' ? 'file-not-found' : 'invalid-path', message: rel } }
   let raw: ReadonlyArray<{ name: string; isDirectory: boolean }>
   try {
-    raw = await deps.fs.readdir(dir)
+    raw = await deps.fs.readdir(inside.real)
   } catch (error) {
     return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : 'readdir failed' } }
   }
@@ -1032,7 +1031,7 @@ async function queryDirList(
     if (projected !== null) entries = projected
   }
   if (packages) entries = await foldPackageChains(deps, root, rel, entries)
-  return { ok: true, value: { kind: 'dir-list', path: rel, entries, truncated } }
+  return { ok: true, value: { kind: 'dir-list', path: rel, root, entries, truncated } }
 }
 
 /**
@@ -1212,16 +1211,18 @@ async function queryFileContent(
   root: string,
   q: Extract<GitQueryRequest['query'], { kind: 'file-content' }>,
 ): Promise<GitQueryResponse> {
+  // A draft reload may only read the same resolved root. This never selects or
+  // authorizes the root in the caller's precondition.
+  if (q.expectedRoot !== undefined && q.expectedRoot !== root) return { ok: false, error: { code: 'invalid-repo' } }
   if (!isSafePath(q.path) || hasGitSegment(q.path)) return { ok: false, error: { code: 'invalid-path', message: q.path } }
   const file = join(root, q.path)
-  const inside = await isInsideRoot(deps, root, file, true)
+  const inside = await resolveInsideRoot(deps, root, file, true, true)
   // A gone file is a real state (the tree still lists it), not a bad path:
   // report it separately so the preview can say the file no longer exists.
-  if (inside === 'missing') return { ok: false, error: { code: 'file-not-found', message: q.path } }
-  if (inside === 'outside') return { ok: false, error: { code: 'invalid-path', message: q.path } }
+  if (inside.state !== 'inside') return { ok: false, error: { code: inside.state === 'missing' ? 'file-not-found' : 'invalid-path', message: q.path } }
   let info: { size: number; mtimeMs: number }
   try {
-    info = await deps.fs.stat(file)
+    info = await deps.fs.stat(inside.real)
   } catch (error) {
     return { ok: false, error: { code: isMissingPath(error) ? 'file-not-found' : 'git-error', message: error instanceof Error ? error.message : 'stat failed' } }
   }
@@ -1235,15 +1236,15 @@ async function queryFileContent(
   // post-read length guards a grow-during-read race). size/mtimeMs ride along
   // on every variant (incl. tooLarge) — the properties dialog needs them and
   // the stat has already run.
-  const statFields = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+  const statFields = { size: info.size, mtimeMs: Math.round(info.mtimeMs), root }
   const tooLargeOf = async (): Promise<GitQueryResponse> => ({ ok: true, value: {
     kind: 'file-content', path: q.path, variant: mime !== null ? 'image' : 'text', tooLarge: true, ...statFields,
-    ...(mime === null ? await editFieldsFor(deps, config, file, q.path, null) : {}),
+    ...(mime === null ? await editFieldsFor(deps, config, inside.real, q.path, null) : {}),
   } })
   if (info.size > cap) return tooLargeOf()
   let buf: Buffer
   try {
-    buf = await deps.fs.readFile(file)
+    buf = await deps.fs.readFile(inside.real)
   } catch (error) {
     return { ok: false, error: { code: isMissingPath(error) ? 'file-not-found' : 'git-error', message: error instanceof Error ? error.message : 'read failed' } }
   }
@@ -1276,7 +1277,7 @@ async function queryFileContent(
   // `absolutePath` feeds the client's Markdown image resolver: relative image
   // destinations join beside the document, so the document's own absolute
   // path is the one fact the browser cannot derive from the relative tree.
-  const editFields = await editFieldsFor(deps, config, file, q.path, buf)
+  const editFields = await editFieldsFor(deps, config, inside.real, q.path, buf)
   return { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content, lines, absolutePath: file, ...statFields, ...editFields } }
 }
 
@@ -1331,13 +1332,15 @@ export async function isInsideRoot(deps: SnapshotDeps, root: string, path: strin
 /** `isInsideRoot` plus the realpath it checked (set only when `inside`), so a
  * caller that goes on to touch the file uses exactly the path that passed. */
 export async function resolveInsideRoot(
-  deps: SnapshotDeps, root: string, path: string, hideGit = false,
+  deps: SnapshotDeps, root: string, path: string, hideGit = false, requireCanonicalRoot = false,
 ): Promise<{ state: 'inside'; real: string } | { state: 'outside' | 'missing' }> {
   try {
     const real = await deps.fs.realpath(path)
     const rootReal = await deps.fs.realpath(root)
-    if (real !== rootReal && !real.startsWith(rootReal + sep)) return { state: 'outside' }
-    return !hideGit || !hasGitSegment(real.slice(rootReal.length + 1)) ? { state: 'inside', real } : { state: 'outside' }
+    if (requireCanonicalRoot && root !== rootReal) return { state: 'outside' }
+    const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep
+    if (real !== rootReal && !real.startsWith(prefix)) return { state: 'outside' }
+    return !hideGit || !hasGitSegment(real.slice(prefix.length)) ? { state: 'inside', real } : { state: 'outside' }
   } catch (error) {
     return { state: isMissingPath(error) ? 'missing' : 'outside' }
   }
