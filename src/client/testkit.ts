@@ -34,6 +34,7 @@ export { changeKey, sideOf, pathOfKey, commitTargets, pickDiscardTargets, pickSt
 export { formatBytes } from './bytes.js'
 export { langLabel } from './lang-label.js'
 export { isUntrackedPath } from './status.js'
+export { filesStatusSnapshot, indexFilesGitStatus, parkedTreeMatches } from './files-git-status.js'
 export { canPush, canSync, canSetUpstream, canPublish, pushIntent, pushBlockedReason, upstreamCandidates } from './push-policy.js'
 export { COMPACT_BP, PHONE_SCREEN_BP, SHORT_BP, SIDEBAR_WIDE_BP, STACKED_TIGHT_BP, isCramped, panelMode, isPhoneScreen } from './panel-fit.js'
 export { timeColumnLabels, fitTimeColumnWidth, TIME_COLUMN_MIN, TIME_COLUMN_MAX, TIME_FONT_PX } from './time-column.js'
