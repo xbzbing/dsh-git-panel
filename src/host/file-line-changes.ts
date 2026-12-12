@@ -5,7 +5,9 @@ import { runCommand, type SnapshotDeps } from './core.js'
 import { FILE_LINE_CHANGES_MAX_BYTES, FILE_LINE_CHANGES_MAX_LINES, type FileLineChange } from './types.js'
 
 const MAX_DIFF_CELLS = 1_000_000
-const TIME_BUDGET_MS = 500
+// One deadline for the whole optional read, including process startup and
+// cancellation under contention, rather than a full timeout per Git command.
+const TIME_BUDGET_MS = 1500
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const ORDINARY_FILE = /^100(?:644|755)$/
 const INCOMPARABLE_ATTRIBUTES = new Set(['diff', 'filter', 'working-tree-encoding', 'ident'])

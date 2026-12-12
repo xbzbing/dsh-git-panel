@@ -127,7 +127,7 @@ test('an unresponsive optional Git read times out and still returns the exact co
     reachedRead = true
     return new Promise((_, reject) => {
       // Keep the fixture alive until the unref'ed optional budget fires.
-      const guard = setTimeout(() => reject(new Error('comparison did not abort')), 2000)
+      const guard = setTimeout(() => reject(new Error('comparison did not abort')), 4000)
       opts.signal.addEventListener('abort', () => {
         aborted = true
         clearTimeout(guard)
