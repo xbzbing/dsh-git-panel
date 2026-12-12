@@ -31,6 +31,11 @@ export const CSS = `
    here so small status text stays legible on the tree's light or dark rows. */
 .gp-files__entry[data-git-status] .gp-tree-name,.gp-files__git-status{color:color-mix(in srgb,var(--gp-files-git-tone,var(--dsw-alias-label-secondary)) 55%,var(--dsw-alias-label-primary))}
 .gp-files__git-status{flex:0 0 14px;text-align:center;font-size:.85em;font-weight:600}
+.gp-files__git-status--dir{display:grid;place-items:center}
+.gp-files__git-status--dir::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+@media (forced-colors:active){
+ .gp-files__git-status--dir::before{forced-color-adjust:none;background:CanvasText}
+}
 /* The tree column's header row: the absolute browse root (left, elided from
  * the left) and the refresh control (right), above the scrolling entries — it
  * belongs to the tree column (not a full-width row on top of the page) and

@@ -86,7 +86,7 @@ export function renderTree(dirPath: string, depth: number, cb: TreeCbs): JSX.Ele
           ? h(IconFolderOpenRegular, { size: 16 })
           : h(IconFolderCloseRegular, { size: 16 })),
         h('span', { key: 'n', className: 'gp-tree-name' }, label),
-        changed ? h('span', { key: 'st', className: 'gp-files__git-status gp-files__git-status--dir', 'aria-hidden': true }, '•') : null,
+        changed ? h('span', { key: 'st', className: 'gp-files__git-status gp-files__git-status--dir', 'aria-hidden': true }) : null,
       ]))
       if (isOpen) rows.push(...renderTree(path, depth + 1, cb))
     } else {
