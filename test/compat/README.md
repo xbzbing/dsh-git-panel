@@ -50,26 +50,31 @@ table; the separate target-host smoke gate covers that integration.
 ```sh
 npm ci --prefix test/compat/dsh-baseline --ignore-scripts
 npm ci --prefix test/compat/dsh-alpha4 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 npm run test:compat:dsh
+DSH_COMPAT_LANE=rc030 npm run test:compat:dsh
 ```
 
-The baseline pins the real 0.1.7-rc.2 subprocess provider. The alpha.4 lane pins
-the actual 0.2.3-alpha.4 platform packages that the plugin and module fixture use,
-not the full CLI and its unrelated optional feature tree. Its static-store
-development dependencies reproduce the published Web seed. Optional prebuilt
-packages are included, but installation
-scripts remain disabled. Never install these dependencies into a user profile.
+The baseline pins the real 0.1.7-rc.2 subprocess provider. The default `alpha4`
+lane pins 0.2.3-alpha.4; `rc030` pins 0.3.0-rc.1. Both pin only the actual
+platform packages needed by the plugin and fixture, not the full CLI. Static-store
+dependencies reproduce the published Web seed. Optional prebuilt packages are
+included, but installation scripts remain disabled. Never install these
+dependencies into a user profile. CI and release run both Web lanes.
 
-The gates compile all plugin source against alpha.4/React 19 declarations, build
-the host source against each pinned provider, and check real process collection,
-spill recovery/overflow, cancellation, Cordis activation and endpoint delegation.
+The gates compile all plugin source against the selected DSH/React 19
+declarations, build the host source against the baseline and selected provider,
+and check real process collection, spill recovery/overflow, cancellation,
+Cordis activation and endpoint delegation.
 The target type gate excludes the local cross-version primitives shim, verifies
 the declarations actually used by imports, and rejects in-memory API regressions
 and accidental shim reintroduction in its self-test. Legacy lanes retain the shim.
 The release-module browser fixture uses the published module loader, React
 provider and UI primitives, while Session, slots and RPC business data are test
 substitutes. This is not a full installed-profile or packed-tarball acceptance
-test, and does not by itself add an alpha.4 compatibility claim to the manifest.
+test, and does not by itself add a release compatibility claim to the manifest.
+DSH's prerelease-aware matcher already admits 0.3.0-rc.1 under the current
+`engines.dsh` range. The RC lane does not widen that range to stable 0.3.0.
 
 `maxBytes` bounds the retained in-memory output tail. Stdout also permits a
 complete spill up to 16 times that configured cap, then recovers its output;

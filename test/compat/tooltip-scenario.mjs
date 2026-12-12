@@ -342,4 +342,4 @@ export async function verifyPublishedFileTooltips(page) {
   console.log('Published file browsing/editing/fullscreen tooltips, keyboard and stable action reset PASS')
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) throw new Error('tooltip-scenario is imported by alpha4-ui.mjs, not a standalone runner')
+if (process.argv[1] === fileURLToPath(import.meta.url)) throw new Error('tooltip-scenario is imported by dsh-release-ui.mjs, not a standalone runner')

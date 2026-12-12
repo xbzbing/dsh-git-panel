@@ -69,7 +69,7 @@
     "test:compat:react:hooks": "node test/compat/react-matrix.mjs hooks",
     "test:compat:host": "node test/compat/host-runtime.mjs both",
     "test:compat:dsh:types": "node test/compat/dsh-typecheck.mjs --self-test",
-    "test:compat:dsh": "npm run test:compat:dsh:types && npm run test:compat:host && node test/compat/alpha4-ui.mjs",
+    "test:compat:dsh": "npm run test:compat:dsh:types && npm run test:compat:host && node test/compat/dsh-release-ui.mjs",
     "test:compat:react:dev": "node test/compat/react-matrix.mjs dev",
     "test": "npm run test:unit && npm run test:compat:react:hooks && npm run test:e2e",
     "check": "npm run lint && npm run typecheck && npm run test:compat:react:types && npm run test && npm run test:compat:react:dev"

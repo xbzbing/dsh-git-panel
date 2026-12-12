@@ -169,15 +169,18 @@ jobs:
           npm ci --prefix test/compat/react19 --ignore-scripts
           npm ci --prefix test/compat/dsh-baseline --ignore-scripts
           npm ci --prefix test/compat/dsh-alpha4 --ignore-scripts --include=optional
+          npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
           # Dev dependencies also supply bundled code and build tools. Refuse
           # known moderate-or-worse advisories before packaging or publishing.
           npm audit --audit-level=moderate
           npm audit --prefix test/compat/react19 --audit-level=moderate
           npm audit --prefix test/compat/dsh-baseline --audit-level=moderate
           npm audit --prefix test/compat/dsh-alpha4 --audit-level=moderate
+          npm audit --prefix test/compat/dsh-rc030 --audit-level=moderate
           npx --no-install playwright-core install --with-deps chromium
           npm run check
           npm run test:compat:dsh
+          DSH_COMPAT_LANE=rc030 npm run test:compat:dsh
           # Explicit even though the unit suite inside `npm run check` already
           # rebuilt `lib/`: packing must not depend on a test side effect.
           node build.mjs

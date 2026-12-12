@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  throw new Error('preview-pressure-scenario is imported by alpha4-ui.mjs; run that runner')
+  throw new Error('preview-pressure-scenario is imported by dsh-release-ui.mjs; run that runner')
 }
 
 export async function verifyPublishedPreviewPressure(page) {

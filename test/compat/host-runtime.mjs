@@ -10,12 +10,13 @@ import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { mock } from 'node:test'
 import { build } from 'esbuild'
+import { dshVersions, dshWebLane } from './dsh-lanes.mjs'
 import '../unit/_tmp-ceiling.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(DIR, '../..')
 const lane = process.argv[2] ?? 'both'
-assert.ok(['both', 'baseline', 'alpha4'].includes(lane))
+assert.ok(lane === 'both' || Object.hasOwn(dshVersions, lane), `unknown DSH host compatibility lane: ${lane}`)
 const temporary = mkdtempSync(join(tmpdir(), 'git-panel-host-compat-'))
 
 async function beforeDeadline(promise, label) {
@@ -55,10 +56,10 @@ async function waitingCommand(runner, cwd, afterReady, signal) {
 }
 
 try {
-  for (const name of lane === 'both' ? ['baseline', 'alpha4'] : [lane]) {
+  for (const name of lane === 'both' ? ['baseline', dshWebLane().name] : [lane]) {
     const require = createRequire(resolve(DIR, `dsh-${name}`, 'package.json'))
     const version = require('@deepseek-ai/dsh-subprocess-local/package.json').version
-    assert.equal(version, name === 'baseline' ? '0.1.7-rc.2' : '0.2.3-alpha.4')
+    assert.equal(version, dshVersions[name])
     const { Context } = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')).href)
     const { default: Local } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-subprocess-local')).href)
     const moduleFile = join(temporary, `${name}.mjs`)

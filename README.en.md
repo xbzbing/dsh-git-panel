@@ -111,6 +111,7 @@ Two halves communicating over the typert Remote gateway.
 npm ci --prefix test/compat/react19 --ignore-scripts # isolated React 19 test dependencies
 npm ci --prefix test/compat/dsh-baseline --ignore-scripts
 npm ci --prefix test/compat/dsh-alpha4 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 node build.mjs      # tsc (host d.ts) + esbuild (per-module host js + client bundle + testkit)
 npm run typecheck   # type check
 npm run test:unit   # pure-algorithm and host-endpoint unit tests (node --test)
@@ -118,9 +119,10 @@ npm run test:e2e    # isolated file:// headless-browser e2e (never touches a run
 npm test            # unit + e2e
 npm run check       # lint + dual-version types/hooks/e2e + focused development-mode checks
 npm run test:compat:dsh # alpha.4 real platform types, host service and published UI modules
+DSH_COMPAT_LANE=rc030 npm run test:compat:dsh # the same gate for 0.3.0-rc.1
 ```
 
-The same assertions run on React 18 and an isolated React 19 dependency lane. A separate alpha.4 gate (`npm run test:compat:dsh`) exercises real host providers and published UI modules with fixture services and RPC data; it is not full-profile acceptance. Compatibility declarations list only versions that have passed actual acceptance.
+The same assertions run on React 18 and an isolated React 19 dependency lane. Separate gates exercise real host providers and published UI modules from DSH 0.2.3-alpha.4 and 0.3.0-rc.1. The browser uses fixture services and RPC data; this is not full-profile acceptance. Compatibility declarations list only versions that have passed actual acceptance.
 
 The host output is emitted one file per `src/host/` module (stack traces land in the module that raised) and is never minified: the typert gateway validates arguments by method parameter name, and minification would rename them and break the wire contract. Client changes are hot-reloaded: after rebuilding `lib/client.js`, the running dsh detects the file change within a second and pushes it to the browser for an in-place swap (old fiber torn down, new code remounted) — no page refresh needed; host changes still need a restart, since loaded modules keep running their previous code. `lib/` is local build output and is not committed; for local development, add the plugin to a dsh web profile's `dsh.profile.bundles` with a `file:` dependency pointing at this directory, then run `node build.mjs`.
 
