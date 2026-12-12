@@ -23,6 +23,14 @@ export const CSS = `
  * stay inside the column instead of growing the pane. */
 .gp-files__tree-wrap{flex:0 0 300px;min-width:180px;display:flex;flex-direction:column;min-height:0}
 .gp-files__tree{position:relative;flex:1 1 auto;min-width:0;display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0}
+.gp-files__entry[data-git-status="added"],.gp-files__entry[data-git-status="untracked"]{--gp-files-git-tone:var(--dsw-alias-state-success-primary)}
+.gp-files__entry[data-git-status="modified"],.gp-files__entry[data-git-status="typechange"]{--gp-files-git-tone:var(--dsw-alias-state-warn-primary,var(--dsw-alias-state-business-primary))}
+.gp-files__entry[data-git-status="deleted"],.gp-files__entry[data-git-status="conflicted"]{--gp-files-git-tone:var(--dsw-alias-state-error-primary)}
+.gp-files__entry[data-git-status="renamed"],.gp-files__git-status--dir{--gp-files-git-tone:var(--dsw-alias-state-business-primary)}
+/* State colors are also used for fills. Blend toward the theme's text color
+   here so small status text stays legible on the tree's light or dark rows. */
+.gp-files__entry[data-git-status] .gp-tree-name,.gp-files__git-status{color:color-mix(in srgb,var(--gp-files-git-tone,var(--dsw-alias-label-secondary)) 55%,var(--dsw-alias-label-primary))}
+.gp-files__git-status{flex:0 0 14px;text-align:center;font-size:.85em;font-weight:600}
 /* The tree column's header row: the absolute browse root (left, elided from
  * the left) and the refresh control (right), above the scrolling entries — it
  * belongs to the tree column (not a full-width row on top of the page) and
