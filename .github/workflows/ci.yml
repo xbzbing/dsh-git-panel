@@ -57,16 +57,16 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
-  # E2E runs on one Node version: the harness drives the browser bundle over
-  # file:// fixtures, so neither the runner nor the assertions read the host
-  # Node version, while the matrix legs above already cover it for lint,
-  # typecheck and the unit suite. A separate job also means one browser install
-  # instead of two racing cache entries, and its pool keeps the wall clock near
-  # the slowest runner rather than the sum of all of them.
-  e2e:
-    name: React 18 + 19 (types, hooks, e2e; node 24.x)
+  # Keep each independent compatibility lane on its own runner. The React
+  # fixture pool still runs three browsers at a time within each lane.
+  compat:
+    name: Compatibility (${{ matrix.lane }}; node 24.x)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ['react18', 'react19', 'dsh']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -79,9 +79,12 @@ jobs:
         run: npm ci
 
       - name: Install isolated React 19 lane
+        # The DSH type gate also resolves its React declarations here.
+        if: matrix.lane == 'react19' || matrix.lane == 'dsh'
         run: npm ci --prefix test/compat/react19 --ignore-scripts
 
       - name: Install pinned host compatibility lanes
+        if: matrix.lane == 'dsh'
         run: |
           npm ci --prefix test/compat/dsh-baseline --ignore-scripts
           npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
@@ -126,14 +129,45 @@ jobs:
             npx --no-install playwright-core install --with-deps chromium
           fi
 
-      - name: React 18 and 19 compatibility gates
-        run: node build.mjs && npm run test:compat:react && npm run test:compat:react:dev
+      - name: Build plugin
+        run: node build.mjs
+
+      - name: React production compatibility gates
+        if: matrix.lane != 'dsh'
         env:
+          REACT_MAJOR: ${{ matrix.lane == 'react18' && '18' || '19' }}
           # Four-vCPU runner: three slots leave the main process a core.
           E2E_CONCURRENCY: '3'
+        run: node test/compat/react-matrix.mjs all "$REACT_MAJOR"
+
+      - name: React development compatibility gates
+        if: matrix.lane != 'dsh'
+        env:
+          REACT_MAJOR: ${{ matrix.lane == 'react18' && '18' || '19' }}
+          E2E_CONCURRENCY: '3'
+        run: node test/compat/react-matrix.mjs dev "$REACT_MAJOR"
 
       - name: DSH 0.3.0-rc.1 compatibility gates
+        if: matrix.lane == 'dsh'
         run: npm run test:compat:dsh
+
+  # Preserve the existing check name as the aggregate status. A skipped,
+  # cancelled or failed lane must not turn the required check green.
+  e2e:
+    name: React 18 + 19 (types, hooks, e2e; node 24.x)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: compat
+    if: always()
+    steps:
+      - name: Require all compatibility lanes to pass
+        env:
+          COMPAT_RESULT: ${{ needs.compat.result }}
+        run: |
+          if [[ "$COMPAT_RESULT" != success ]]; then
+            echo "Compatibility matrix did not succeed: $COMPAT_RESULT"
+            exit 1
+          fi
 
   # Unit tests only: the e2e runners and the lint / typecheck gates do not
   # depend on the host OS. The runner's token may create symlinks, so the
