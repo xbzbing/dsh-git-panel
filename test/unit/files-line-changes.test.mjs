@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fileLineChanges, indexLineChanges, matchesLineChangesHead } from '../../lib/testkit.mjs'
+import { fileLineChanges, indexLineChanges, matchesLineChangesHead, rememberFileHead } from '../../lib/testkit.mjs'
 
 test('only the requested source reply can provide its root and comparison', () => {
   const reply = { kind: 'file-content', variant: 'text', path: 'file.txt', root: '/checkout', content: '', lineChanges: [], lineChangesHead: null }
@@ -20,6 +20,15 @@ test('HEAD matching accepts abbreviated snapshots and distinguishes unborn and c
   assert.equal(matchesLineChangesHead(oid, null), false)
   assert.equal(matchesLineChangesHead(null, oid.slice(0, 7)), false)
   assert.equal(matchesLineChangesHead(null, null), true)
+})
+
+test('a restored preview remembers the newest confirmed HEAD even before its root resolves', () => {
+  const parked = rememberFileHead({ root: '/a', head: 'a100001' }, '/a', 'a200002')
+  assert.deepEqual(rememberFileHead(parked, null, undefined), { root: '/a', head: 'a200002' })
+  assert.equal(rememberFileHead(parked, '/a', undefined), parked)
+  assert.equal(matchesLineChangesHead('a100001' + '0'.repeat(33), parked.head), false)
+  assert.equal(rememberFileHead(parked, '/b', undefined), undefined)
+  assert.deepEqual(rememberFileHead(parked, '/b', null), { root: '/b', head: null })
 })
 
 test('logical rows and gaps use one-based coordinates without fabricating lines', () => {

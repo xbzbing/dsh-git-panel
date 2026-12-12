@@ -147,6 +147,7 @@ async function boot(page, { sample = FIRST, snapshotError = null } = {}) {
             await new Promise((resolve) => { ctl.releaseFile = resolve })
             ctl.releasedFile = true
           }
+          if (ctl.gateFiles === q.path) await new Promise((resolve) => ctl.fileGates.push(resolve))
           return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', ...body } } }
         }
         if (q.kind === 'branches') return { ok: true, value: { ok: true, value: { kind: 'branches', current: 'main', defaultBranch: null, local: [{ name: 'main', shortHash: '44638f7' }], remote: [] } } }
@@ -644,6 +645,20 @@ for (const [theme, tokens] of [['light', LIGHT], ['dark', DARK]]) {
   assert.notEqual(styles[0].fill, styles[1].fill, `${theme}: addition and edit have different fills`)
   assert.equal(styles[2].fill, 'rgba(0, 0, 0, 0)', `${theme}: deletions only mark the gap, not its neighbor`)
 }
+await source.emulateMedia({ forcedColors: 'active' })
+const forced = await marks.evaluateAll((nodes) => {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'forced-color-adjust:none;color:CanvasText;background:Canvas'
+  document.body.append(probe)
+  const palette = { text: getComputedStyle(probe).color, canvas: getComputedStyle(probe).backgroundColor }
+  probe.remove()
+  return { palette, markers: nodes.map((node) => ({ fill: getComputedStyle(node).backgroundColor,
+    shape: getComputedStyle(node).clipPath, adjust: getComputedStyle(node).forcedColorAdjust })) }
+})
+assert.notEqual(forced.palette.text, forced.palette.canvas)
+assert.ok(forced.markers.every(({ fill, adjust }) => fill === forced.palette.text && adjust === 'none'))
+assert.equal(new Set(forced.markers.map(({ shape }) => shape)).size, 3, 'all three shapes remain distinct in forced colors')
+await source.emulateMedia({ forcedColors: 'none' })
 assert.deepEqual(await source.evaluate(() => window.__ctl.fileCalls), [{ kind: 'file-content', path: 'clean.txt', includeLineChanges: true, expectedRoot: sourceRoot }])
 await code.focus()
 await source.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
@@ -750,7 +765,47 @@ assert.equal(await savedFrame.evaluate((el) => el === document.querySelector('.g
 await rendered.getByRole('tab', { name: '源码' }).click()
 await rendered.getByRole('img', { name: '修改第 1 行' }).waitFor()
 assert.equal(await rendered.evaluate(() => window.__ctl.fileCalls.filter((q) => q.path === 'preview.html').length), 2)
+// Hold the explicit read while its parallel snapshot observes new HEAD. A
+// background read cannot supersede the explicit action, even across modes.
+await rendered.evaluate(({ initialHead }) => {
+  const ctl = window.__ctl
+  ctl.fileGates = []
+  ctl.gateFiles = 'preview.html'
+  ctl.snap = { ...ctl.snap, head: initialHead.slice(0, 7) }
+  ctl.tree[''].push(['manual-head.txt', false])
+  ctl.files['preview.html'] = { ...ctl.files['preview.html'], content: '<h1>Manual refresh result</h1>', lineChangesHead: initialHead }
+  document.querySelector('.gp-files__refresh').click()
+}, { initialHead })
+await rendered.waitForFunction(() => window.__ctl.fileGates.length > 0)
+await rendered.getByRole('button', { name: 'manual-head.txt' }).waitFor()
+await rendered.getByRole('img', { name: '修改第 1 行' }).waitFor({ state: 'detached' })
+await rendered.getByRole('tab', { name: '渲染' }).click()
+await rendered.evaluate(() => window.__ctl.fileGates.forEach((resolve) => resolve()))
+await rendered.frameLocator('.gp-files__preview iframe').getByRole('heading', { name: 'Manual refresh result' }).waitFor()
+assert.equal(await rendered.evaluate(() => window.__ctl.fileGates.length), 1)
 await rendered.close()
+
+const retry = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(retry)
+await boot(retry)
+await retry.evaluate(() => {
+  const ctl = window.__ctl
+  ctl.files = { 'clean.txt': { root: ctl.snap.root, content: 'plain text', lineChangesUnavailable: true } }
+})
+await openFiles(retry)
+await retry.getByRole('button', { name: 'clean.txt' }).click()
+await retry.locator('.gp-diff-cell').getByText('plain text').waitFor()
+assert.equal(await retry.locator('.gp-files__line-change').count(), 0)
+assert.equal(await retry.evaluate(() => window.__ctl.fileCalls.length), 1, 'the unavailable comparison never loops on the same HEAD')
+await retry.evaluate(({ nextHead }) => {
+  const ctl = window.__ctl
+  ctl.snap = { ...ctl.snap, head: nextHead.slice(0, 7) }
+  ctl.files['clean.txt'] = { root: ctl.snap.root, content: 'plain text', lineChangesHead: nextHead, lineChanges: [{ kind: 'modified', start: 1, count: 1 }] }
+  ctl.resumePage()
+}, { nextHead })
+await retry.getByRole('img', { name: '修改第 1 行' }).waitFor()
+assert.equal(await retry.evaluate(() => window.__ctl.fileCalls.length), 2, 'a new HEAD can recover an unavailable comparison')
+await retry.close()
 
 assert.deepEqual(errors, [], 'no console or page errors')
 await browser.close()

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { DEFAULT_CONFIG, runQuery } from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
 import { FILE_LINE_CHANGES_MAX_BYTES, FILE_LINE_CHANGES_MAX_LINES } from '../../lib/host/types.js'
+import { isWorktreePathAlias } from '../../lib/host/worktree-path-aliases.js'
 import { gitRunner } from './_git-fixture.mjs'
 import { linkOrSkip } from './_fs-helpers.mjs'
 
@@ -50,6 +51,7 @@ test('file-content opts in and compares one returned buffer against HEAD, not th
   f.write(path, 'a\nb\nunstaged\nd\ne\n')
   const plain = await f.read(path, {})
   assert.equal(plain.lineChanges, undefined)
+  assert.equal(plain.lineChangesUnavailable, undefined)
   assert.ok(f.calls.every(({ argv }) => !argv.includes('ls-tree')))
   const inReply = 'a\nb\nunstaged\nd\ne\n'
   let reads = 0
@@ -66,12 +68,66 @@ test('file-content opts in and compares one returned buffer against HEAD, not th
   assert.equal(value.content, inReply)
   assert.equal(reads, 1)
   assert.equal(value.lineChangesHead, head)
+  assert.equal(value.lineChangesUnavailable, undefined)
   assert.deepEqual(value.lineChanges, [{ kind: 'modified', start: 3, count: 1 }])
   const blob = f.calls.find(({ argv }) => argv.includes('cat-file'))
   assert.equal(blob.opts.cwd, f.root)
   assert.equal(blob.opts.env.GIT_NO_LAZY_FETCH, '1')
   assert.equal(blob.opts.spill, false)
   assert.equal(blob.opts.collectMaxBytes, Buffer.byteLength('a\nb\nc\nd\ne\n') + 1)
+})
+
+test('a precomposed Git record can mark the verified native spelling', async (t) => {
+  const f = fixture(t)
+  f.git('config', 'core.precomposeunicode', 'true')
+  const gitPath = 'Café.md'
+  const path = gitPath.normalize('NFD')
+  f.write(path, 'before\n')
+  const head = f.commit()
+  if (f.git('ls-files', '-z', '--', path) !== `${gitPath}\0`) {
+    t.skip('Git/filesystem do not precompose this path'); return
+  }
+  f.write(path, 'after\n')
+  const value = await f.read(path)
+  assert.equal(value.content, 'after\n')
+  assert.equal(value.lineChangesHead, head)
+  assert.deepEqual(value.lineChanges, [{ kind: 'modified', start: 1, count: 1 }])
+  f.git('rm', '--cached', '--', gitPath)
+  f.write('.gitignore', `${gitPath}\n`)
+  const ignored = await f.read(path)
+  assert.equal(ignored.content, 'after\n')
+  assert.equal(ignored.lineChanges, undefined)
+  f.write('.gitignore', '')
+  const nativeRealpath = f.deps.fs.realpath
+  let aliasLookup = false
+  f.deps.fs.realpath = (target) => {
+    if (target !== join(f.root, gitPath)) return nativeRealpath(target)
+    aliasLookup = true
+    return new Promise(() => {})
+  }
+  let guard
+  try {
+    const timed = await Promise.race([f.read(path), new Promise((_, reject) => {
+      guard = setTimeout(() => reject(new Error('alias lookup held the preview past its deadline')), 5000)
+    })])
+    assert.equal(aliasLookup, true)
+    assert.equal(timed.content, 'after\n')
+    assert.equal(timed.lineChangesUnavailable, true)
+  } finally { clearTimeout(guard) }
+})
+
+test('spelling proof rejects distinct entries and folding-equivalent links', async (t) => {
+  const f = fixture(t)
+  const gitPath = 'Café.md'
+  const path = gitPath.normalize('NFD')
+  const actual = join(f.root, path)
+  const distinct = { fs: { realpath: async (input) => input,
+    lstat: async () => ({ isSymbolicLink: () => false, isDirectory: () => false }) } }
+  assert.equal(await isWorktreePathAlias(distinct, f.root, gitPath, path), false)
+  const alias = { fs: { ...distinct.fs, realpath: async () => actual } }
+  assert.equal(await isWorktreePathAlias(alias, f.root, gitPath, path), true)
+  const link = { fs: { ...alias.fs, lstat: async () => ({ isSymbolicLink: () => true, isDirectory: () => false }) } }
+  assert.equal(await isWorktreePathAlias(link, f.root, gitPath, path), false)
 })
 
 test('source ranges include start, middle, and end deletion anchors without phantom final rows', async (t) => {

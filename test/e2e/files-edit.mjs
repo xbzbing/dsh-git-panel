@@ -105,6 +105,7 @@ async function boot(page, opts = {}) {
       const inNested = request !== undefined && typeof request.repo === 'string' && request.repo.startsWith('nested')
       if (endpoint === 'dbGitPanel/snapshot') {
         ctl.snapshots++
+        if (ctl.rootGate !== undefined) await ctl.rootGate
         // The nested checkout answers only its own placeholder sample: the
         // git-pill state is never asserted in this runner, but the snapshot
         // must resolve (and carry the selector's root) for the browser's
@@ -147,12 +148,12 @@ async function boot(page, opts = {}) {
         if (q.kind === 'dir-list') {
           if (inNested) {
             const entries = q.path === '' ? Object.keys(ctl.nested).map((name) => ({ name, dir: false, size: 10 })) : []
-            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
+            return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries, ...(withRoots ? { root: '/w/nested' } : {}) } } }
           }
           const entries = q.path === ''
             ? [{ name: 'nested', dir: true }, ...Object.keys(ctl.files).map((name) => ({ name, dir: false, size: 10 }))]
             : []
-          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries } } }
+          return { ok: true, value: { ok: true, value: { kind: 'dir-list', path: q.path, truncated: false, entries, ...(withRoots ? { root: ctl.fileRoot } : {}) } } }
         }
         if (q.kind === 'file-content') {
           ctl.reads.push(q)
@@ -162,10 +163,10 @@ async function boot(page, opts = {}) {
           const value = inNested ? nestedContent(q.path) : content(q.path)
           // The receipt above has only saved bytes; the regular file read can
           // attach HEAD marks. Deliberately move the marked row after a write.
-          if (!inNested && q.path === 'notes.yaml' && q.includeLineChanges) {
+          if (!inNested && (q.path === 'notes.yaml' || q.path === 'README.md') && q.includeLineChanges) {
             value.root = ctl.wrongReadRoot ?? ctl.fileRoot
             value.lineChangesHead = snap.head + 'a'.repeat(33)
-            value.lineChanges = [{ kind: 'modified', start: ctl.version[q.path] === 1 ? 1 : 2, count: 1 }]
+            value.lineChanges = [{ kind: 'modified', start: q.path === 'README.md' || ctl.version[q.path] === 1 ? 1 : 2, count: 1 }]
           }
           return { ok: true, value: { ok: true, value } }
         }
@@ -174,6 +175,7 @@ async function boot(page, opts = {}) {
         if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
         if (q.kind === 'history') return { ok: true, value: { ok: true, value: { kind: 'history', total: 0, commits: [] } } }
         if (q.kind === 'repo-list') {
+          if (ctl.rootGate !== undefined) await ctl.rootGate
           const repos = ctl.dropNested ? [] : [{ path: 'nested', root: '/w/nested', name: 'nested', kind: 'nested' }]
           return { ok: true, value: { ok: true, value: { kind: 'repo-list', cwd: '/w', repos } } }
         }
@@ -206,7 +208,13 @@ async function boot(page, opts = {}) {
     const host = document.getElementById('panel')
     host.style.width = width + 'px'
     host.style.height = height + 'px'
-    window.ReactDOM.createRoot(host).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    let root
+    window.__mountFilesPanel = () => {
+      root = window.ReactDOM.createRoot(host)
+      root.render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
+    }
+    window.__unmountFilesPanel = () => root.unmount()
+    window.__mountFilesPanel()
     await new Promise((r) => setTimeout(r, 500))
     ;[...document.querySelectorAll('.gp-tabbar [role="tab"]')].find((t) => (t.textContent || '').includes('文件'))?.click()
     await new Promise((r) => setTimeout(r, 400))
@@ -227,6 +235,31 @@ const startEdit = async (page) => {
 }
 
 const editorText = (page) => page.evaluate(() => [...document.querySelectorAll('.gp-files__editor .cm-line')].map((l) => l.textContent).join('\n'))
+
+// Save returns bytes without comparison fields; park the rendered document
+// before Source becomes visible, then verify both the saved bytes and marks.
+const parkedSaved = await browser.newPage({ viewport: { width: 1000, height: 720 } })
+watch(parkedSaved)
+await boot(parkedSaved, { withRoots: true })
+await pick(parkedSaved, 'README.md')
+await parkedSaved.getByRole('tab', { name: '渲染' }).waitFor()
+await startEdit(parkedSaved)
+await parkedSaved.keyboard.type('saved ')
+await parkedSaved.locator('.gp-files__edit-save').click()
+await parkedSaved.locator('.gp-files__markdown').getByText('saved # readme', { exact: false }).waitFor()
+assert.equal(await parkedSaved.evaluate(() => window.__ctl.reads.filter((q) => q.path === 'README.md').length), 1)
+await parkedSaved.evaluate(() => {
+  window.__unmountFilesPanel()
+  window.__ctl.rootGate = new Promise((resolve) => { window.__ctl.releaseRoot = resolve })
+  window.__mountFilesPanel()
+})
+await parkedSaved.locator('.gp-tabbar [role="tab"]').filter({ hasText: '文件' }).click()
+await parkedSaved.evaluate(() => { window.__ctl.releaseRoot(); delete window.__ctl.rootGate })
+await parkedSaved.locator('.gp-files__markdown').getByText('saved # readme', { exact: false }).waitFor()
+await parkedSaved.getByRole('tab', { name: '源码' }).click()
+await parkedSaved.getByRole('img', { name: '修改第 1 行' }).waitFor()
+assert.equal(await parkedSaved.evaluate(() => window.__ctl.reads.filter((q) => q.path === 'README.md').length), 2)
+await parkedSaved.close()
 
 async function editTip(page, selector, key, keyboard = false) {
   await page.mouse.move(0, 0)
