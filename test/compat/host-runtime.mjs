@@ -56,7 +56,7 @@ async function waitingCommand(runner, cwd, afterReady, signal) {
 }
 
 try {
-  for (const name of lane === 'both' ? ['baseline', dshWebLane().name] : [lane]) {
+  for (const name of lane === 'both' ? ['baseline', dshWebLane.name] : [lane]) {
     const require = createRequire(resolve(DIR, `dsh-${name}`, 'package.json'))
     const version = require('@deepseek-ai/dsh-subprocess-local/package.json').version
     assert.equal(version, dshVersions[name])

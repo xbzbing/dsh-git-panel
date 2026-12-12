@@ -1,4 +1,4 @@
-/** Three tooltip classes against actual alpha.4 bundles, never primitive stubs. */
+/** Three tooltip classes against published DSH bundles, never primitive stubs. */
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -16,8 +16,8 @@ export async function verifyPublishedTooltips(page) {
     await page.waitForFunction(() => document.querySelector('[role="tooltip"], [data-gp-tip-kind="info"], [data-gp-tip-kind="detail"]') === null)
   }
   const capture = async (name) => {
-    if (!process.env.ALPHA4_TIP_SCREENSHOT_DIR) return
-    const dir = resolve(process.env.ALPHA4_TIP_SCREENSHOT_DIR)
+    if (!process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR) return
+    const dir = resolve(process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR)
     mkdirSync(dir, { recursive: true })
     const selector = name === 'detail' ? '[data-gp-tip-kind="detail"]' : '[role="tooltip"]'
     await page.evaluate(async (selector) => {
@@ -313,8 +313,8 @@ export async function verifyPublishedFileTooltips(page) {
   const nativeBounds = await tooltip.boundingBox()
   const nativeViewport = page.viewportSize()
   assert.ok(nativeBounds.x >= 0 && nativeBounds.y >= 0 && nativeBounds.x + nativeBounds.width <= nativeViewport.width && nativeBounds.y + nativeBounds.height <= nativeViewport.height, 'native fullscreen tooltip fits the visible viewport')
-  if (process.env.ALPHA4_TIP_SCREENSHOT_DIR) {
-    const dir = resolve(process.env.ALPHA4_TIP_SCREENSHOT_DIR)
+  if (process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR) {
+    const dir = resolve(process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR)
     mkdirSync(dir, { recursive: true })
     await page.screenshot({ path: resolve(dir, 'native-fullscreen-tooltip.png') })
   }
@@ -329,8 +329,8 @@ export async function verifyPublishedFileTooltips(page) {
   await page.waitForSelector('#panel .gp-files__preview--full', { state: 'detached' })
   await wrap.hover()
   await tooltip.waitFor()
-  if (process.env.ALPHA4_TIP_SCREENSHOT_DIR) {
-    const dir = resolve(process.env.ALPHA4_TIP_SCREENSHOT_DIR)
+  if (process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR) {
+    const dir = resolve(process.env.DSH_RELEASE_TIP_SCREENSHOT_DIR)
     mkdirSync(dir, { recursive: true })
     await page.screenshot({ path: resolve(dir, 'file-edit-toolbar.png'), fullPage: true })
   }

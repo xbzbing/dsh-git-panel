@@ -90,7 +90,7 @@ npm run typecheck     # 类型检查
 npm run test:unit     # 构建 + 单测
 npm run test:e2e      # 构建 + 隔离 file:// e2e
 npm run check         # lint + typecheck + 单测 + e2e
-npm run test:compat:dsh # 默认验证 0.2.3-alpha.4；设 DSH_COMPAT_LANE=rc030 验证 0.3.0-rc.1
+npm run test:compat:dsh # 0.3.0-rc.1 发布包 + 0.1.7-rc.2 子进程基线
 ```
 
 ## 验证与测试
