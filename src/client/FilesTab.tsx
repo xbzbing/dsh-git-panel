@@ -535,7 +535,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // tab. Update the decorations through the same controller, but only if its
   // snapshot is about this browser root. Collapsed listings are dropped and
   // read again on the next expand.
-  const canRefreshStatus = snapshot !== null
+  const canRefreshStatus = snapshot !== null && snapshot.root === browseRoot
   const refresh = useCallback((): void => {
     if (refreshFlight.current) return
     refreshFlight.current = true
