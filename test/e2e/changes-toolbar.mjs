@@ -969,7 +969,7 @@ try {
   assert.equal(touch.afterHover, '刷新当前仓库状态', 'a real key restores keyboard hints on a touch device')
   // This lane drives the fixture's pointer-mouse branch (the stand-in does not
   // model hover capability); the real touch-only suppression is covered by the
-  // alpha.4 lane, which removes hover capability for real.
+  // DSH release compatibility gate, which removes hover capability for real.
   assert.equal(touch.hoverAfterTouch, 1, 'the mouse half still explains controls on a hybrid touch device')
   // Empty pane, phone width: nothing to scroll, so no scrollbar.
   assert.equal(touch.emptyScroll?.layout, 'compact', 'the empty-list check runs in the compact layout')

@@ -9,7 +9,7 @@ import { dshWebLane } from './dsh-lanes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const canonical = (name) => realpathSync.native(name).replaceAll('\\', '/')
-const { name, version } = dshWebLane()
+const { name, version } = dshWebLane
 const targetDir = resolve(ROOT, 'test/compat', `dsh-${name}`)
 const targetModules = resolve(targetDir, 'node_modules/@deepseek-ai')
 const target = createRequire(resolve(targetDir, 'package.json'))

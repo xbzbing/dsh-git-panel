@@ -15,7 +15,7 @@ import { verifyPublishedPreviewPressure } from './preview-pressure-scenario.mjs'
 import { dshWebLane } from './dsh-lanes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const { name, version } = dshWebLane()
+const { name, version } = dshWebLane
 const target = resolve(ROOT, 'test/compat', `dsh-${name}`)
 const require = createRequire(join(target, 'package.json'))
 const packages = ['dsh-client-ui-react', 'dsh-client-ui-slots', 'dsh-client-ui-dockkit', 'dsh-client-ui-primitives']
@@ -276,7 +276,7 @@ try {
   assert.ok(await page.evaluate(() => window.arrivals.some((url) => url.includes('client.mermaid.js'))), 'Mermaid uses the real package-local chunk, not a stub')
   assert.deepEqual(errors, [], 'browser console and page errors')
   assert.deepEqual(external, [], 'no external network requests')
-  if (process.env.ALPHA4_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.ALPHA4_UI_SCREENSHOT), fullPage: true })
+  if (process.env.DSH_RELEASE_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.DSH_RELEASE_UI_SCREENSHOT), fullPage: true })
   }
   if (proofFault === 'block-refresh') await page.evaluate(() => {
     document.addEventListener('click', (event) => {
