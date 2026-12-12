@@ -470,7 +470,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [panelMenu, detail.onHoverLeave],
   )
-  const { commits, topology, appliedFilter, loading, pageError, hasMore, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
+  const { commits, topology, appliedFilter, loading, pageError, hasMore, hasOlderPages, canLoadMore, listRef, loadMore, retry, pathSearchSupport, pathSearchUnsupported } = useHistory(
     remote, sessionId, filter, overviewQueryKey, detail.clearSelection, queryVisible, snapshot.root, JSON.stringify([snapshot.head, opBump]),
   )
   // The panel root lets the Git Flow dialogs render inside the panel instead of
@@ -881,7 +881,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
         setSyncError(null)
         // Fetch can move a ref between already loaded older commits without
         // changing HEAD, the first page or the total.
-        if (!silent) afterRefOp()
+        if (!silent && hasOlderPages) afterRefOp()
       },
       t('error.generic'),
     )

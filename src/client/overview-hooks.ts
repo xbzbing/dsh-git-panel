@@ -200,6 +200,7 @@ export function useHistory(
   /** The current path query was refused because the host omitted its capability. */
   pathSearchUnsupported: boolean
   hasMore: boolean
+  hasOlderPages: boolean
   canLoadMore: boolean
   /** Mutable: the caller attaches the list node through a composing callback ref
    * (the viewport tracker needs the same node), so the ref must be assignable. */
@@ -423,7 +424,8 @@ export function useHistory(
   const retry = (): Promise<void> => pageError === 'append' && canLoadMore ? append(false, true) : refresh()
 
   return { commits, topology, appliedFilter, total, loading, listError: pageError !== null, pageError,
-    pathSearchSupport, pathSearchUnsupported, hasMore, canLoadMore, listRef, loadMore, retry }
+    pathSearchSupport, pathSearchUnsupported, hasMore, hasOlderPages: commits.length > history.firstPageLength,
+    canLoadMore, listRef, loadMore, retry }
 }
 
 export interface CommitHover {
