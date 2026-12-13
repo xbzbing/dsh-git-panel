@@ -69,9 +69,12 @@ and accidental shim reintroduction in its self-test. The ordinary build retains 
 The release-module browser fixture uses the published module loader, React
 provider and UI primitives, while Session, slots and RPC business data are test
 substitutes. This is not a full installed-profile or packed-tarball acceptance
-test, and does not by itself add a release compatibility claim to the manifest.
-DSH's prerelease-aware matcher already admits 0.3.0-rc.1 under the current
-`engines.dsh` range. The RC lane does not widen that range to stable 0.3.0.
+test, and does not add entries to the manifest's per-release compatibility table.
+
+DSH evaluates `engines.dsh` with `includePrerelease: true`. The `<0.4.0-0`
+bound admits the `0.3.x` line but excludes all `0.4.0` prereleases; a plain
+`<0.4.0` would admit those prereleases. The admission unit test checks the
+range and its catalog mirror separately from the pinned runtime gates.
 
 `maxBytes` bounds the retained in-memory output tail. Stdout also permits a
 complete spill up to 16 times that configured cap, then recovers its output;
