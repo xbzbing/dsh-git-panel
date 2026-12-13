@@ -10,6 +10,8 @@ The panel only reads the Git repository at the current session's working directo
 
 ## Install
 
+Starting with plugin 1.22.1, DSH accepts `>=0.1.7-rc.2 <0.4.0-0` for installation. This includes stable and prerelease `0.3.x` versions and excludes every `0.4.0` prerelease. Admission is not a runtime test; see the [DSH compatibility gate](https://github.com/xbzbing/dsh-git-panel/blob/main/test/compat/README.md#pinned-dsh-host-and-release-module-gates) for pinned versions and coverage.
+
 ```bash
 # Stable release (npm)
 dsh plugin --profile web add @xbzbing/dsh-git-panel@latest

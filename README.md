@@ -10,6 +10,8 @@
 
 ## 安装
 
+自插件 1.22.1 起，DSH 安装准入范围为 `>=0.1.7-rc.2 <0.4.0-0`：包含 `0.3.x` 正式版与预发布版，不包含 `0.4.0` 的任何预发布版。准入不等于实测，已固定的宿主测试版本与覆盖范围见 [DSH 兼容门禁](https://github.com/xbzbing/dsh-git-panel/blob/main/test/compat/README.md#pinned-dsh-host-and-release-module-gates)。
+
 ```bash
 # 正式版（npm）
 dsh plugin --profile web add @xbzbing/dsh-git-panel@latest
