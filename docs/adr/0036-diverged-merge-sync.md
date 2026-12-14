@@ -23,8 +23,8 @@ issue 同时提出了三种诉求：分叉时给 pull / push 按钮、pull 可�
 - **只 fetch 上游所属的 remote**（`git fetch --prune <remote>`），remote 名按配置列表最长前缀解析；上游是本地分支（`branch.<name>.remote = .`）时跳过 fetch。不走 `git pull`，避免 `pull.rebase` / `pull.ff` / autostash 让行为随用户配置漂移。
 - **合并命令固定为** `git merge --ff --no-edit --no-autostash --end-of-options <完整 ref>`：只产生一个合并提交，不改写双方历史；`--ff` 显式覆盖用户配置的 `merge.ff=only`（分叉时那会让合并直接失败），同时保留 behind-only 时的快进行为；`--no-autostash` 让脏工作区走 git 自己的拒绝（`local-changes-block`），不引入面板没有 UI 的 stash-pop 冲突路径。
 - **冲突立即 abort，但只 abort 自己的 merge。** abort 前校验 `HEAD` 仍等于操作前的 HEAD、`MERGE_HEAD` 等于本次解析出的 upstream tip；预检之后、merge 之前隔着一次网络 fetch，别的 actor 可能在这段窗口里留下自己的冲突现场。归属不成立时保持现场不动并报 `operation-in-progress`；`index-busy` 也绝不 abort。成功报 `merge-conflict`，abort 失败报 `merge-stuck`。取消/超时同样先做归属校验与清理（清理不使用已取消的 signal），避免被杀的 merge 留下 `MERGE_HEAD` 让后续同步全部被预检挡住。
-- **push 只在合并后严格领先时发。** 客户端用合并回复里的新快照判断 `ahead > 0 && behind === 0`，再走现有 `push`（永不 force）。远程在此期间前进时，普通 push 被非快进拒绝，不覆盖任何提交；本地合并结果保留，可重试。push 半段失败是一类独立结局：合并已落地、`behind` 已为 0，再点同步只会重复合并，因此确认框关闭并改用专用文案（提示可能是线性历史限制，指引终端 rebase），不留下一个点了没反应的确认按钮。
-- **两段式上报，不用一个 action 包办。** `GitActionResult` 的失败态不带快照；如果 host 在 merge 后直接 push，push 失败时状态栏会拿着合并前的 `2/2` 显示错误。拆开后，第一段成功返回合并后的计数（如 `↑3`），第二段失败就是一个正常的推送失败。
+- **push 只在合并后严格领先时发。** 客户端用合并回复里的新快照判断 `ahead > 0 && behind === 0`，再走现有 `push`（永不 force）。远程在此期间前进时，普通 push 被非快进拒绝，不覆盖任何提交；本地合并结果保留。推送阶段未全部成功时关闭确认框，告诉用户合并已完成，并保留推送的实际结果（包括[分支与标签分别成功或失败](0007-write-operations-stay-in-bounds.md#consequences)），不让用户重复合并。
+- **两段式上报，不用一个 action 包办。** `GitActionResult` 的失败态不带快照；如果 host 在 merge 后直接 push，推送失败时状态栏会拿着合并前的 `2/2` 显示错误。拆开后先回填合并后的计数（如 `↑3`）；推送未全成功时刷新当前检出，以反映可能已经改变的远程跟踪状态。
 - **能力门控。** snapshot 增加 `capabilities.syncMerge`；没有该位的旧 host 不显示同步入口，避免升级窗口期发送未知 action。`pushIntent` 仍是一个来源、四态互斥：`sync`（分叉且有 host 支持）→ `push` → `set-upstream` → `publish`。
 - **确认一次，且绑定打开时的 checkout。** 状态栏与变更页工具栏共用同一个 `SyncConfirmModal`；它捕获打开时的 `[root, branch, head]`，任一变化就丢弃确认（不重定向到新分支），正文写明分支名、领先 / 落后数量、会创建合并提交并推送。
 - **明确没有放宽的边界：**
@@ -36,7 +36,7 @@ issue 同时提出了三种诉求：分叉时给 pull / push 按钮、pull 可�
 
 ## Consequences
 
-- **历史里会出现合并提交。** 这是本次的明确取舍：换取了「不改写任何一方历史」的安全性。不喜欢 merge commit、或远程开启 Require linear history 的仓库会在 push 阶段被拒（`push-rejected`），只能去终端 rebase；错误文案应说明这一点，不能顺势提供 force。
+- **历史里会出现合并提交。** 这是「不改写任何一方历史」的取舍。远程若要求线性历史，可能拒绝合并提交；客户端不把远端策略拒绝误报为非快进，不提供 force。如果需要 rebase，仍由用户在终端决定。
 - **冲突仍然解决不了。** 面板没有冲突 UI，同步会 abort 回原状。用户仍需终端处理冲突，但至少不再「完全没入口」，且状态是明确恢复过的。
 - **非原子。** fetch / merge / push 三步之间远程可能变化，靠远程自身的非快进拒绝兜底；本地不会丢提交。
 - **升级窗口。** 新 client + 旧 host 时 `capabilities.syncMerge` 缺失，入口不出现；旧 client + 新 host 保持原来的分叉无入口行为。
