@@ -34,7 +34,8 @@ import { NoticeBar, useDismissedNotices } from './notice.js'
 import { useResizableColumn, useStackedSplit } from './resizable.js'
 import { opErrorText, renderConfirmModal } from './ops-modals.js'
 import { runRemoteAction, runSnapshotAction, type ActionReply } from './op-runner.js'
-import { renderResetModal, renderTagCreateModal } from './overview-modals.js'
+import { renderResetModal, renderTagCreateModal, TagPushModal } from './overview-modals.js'
+import { useTagPush } from './use-tag-push.js'
 import { renderBranchSwitchConfirm } from './branch-switch.js'
 import { renderBranchDeleteConfirm, renderRemoteBranchDeleteConfirm } from './branch-delete.js'
 import { renderBranchCreateModal } from './branch-create.js'
@@ -54,7 +55,7 @@ import { useElementWidth } from './use-element-width.js'
 import { commitColumns } from './commit-columns.js'
 import { buildTops, windowRange, VIEWPORT_FALLBACK, VOVERSCAN } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
-import { canPush, canSetUpstream, canSync } from './push-policy.js'
+import { canPush, canSetUpstream, canSync, tagPushRemotes } from './push-policy.js'
 import { SyncConfirmModal } from './SyncConfirmModal.js'
 import { useGitQuerySignal } from './registry.js'
 import type { QueryKey } from './query-key.js'
@@ -86,6 +87,9 @@ interface OverviewProps {
   readonly defaultDiffView: DiffViewMode
   /** Live snapshot — the dirty flag + change list feed the reset/revert guards. */
   readonly snapshot: GitSnapshot
+  /** Aligned controller snapshot at the moment a menu or confirmation acts. */
+  readonly currentSnapshot: () => GitSnapshot | null
+  readonly tagMenuAvailable: boolean
   /** HEAD-moving write path (revert/reset) routed through the controller so the
    * fresh snapshot refreshes the panel; tag ops bypass it (work tree untouched). */
   readonly onAction: (action: GitAction) => Promise<ActionReply>
@@ -182,7 +186,7 @@ function useNarrow(el: HTMLElement | null, min: number): boolean {
   return narrow
 }
 
-export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, onAction, onRefresh, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
+export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, currentSnapshot, tagMenuAvailable, onAction, onRefresh, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
   const { signal: querySignal, queryVisible, queryKey } = useGitQuerySignal(sessionId, visible, snapshot.root)
   // Latest snapshot for late replies: a direct status-bar write (pull / push /
   // clean switch) has no dialog, so nothing else would stop its failure from
@@ -390,7 +394,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     if (!tight && !branchDrawer && drawerOpen) setDrawerOpen(false)
   }, [tight, branchDrawer, drawerOpen])
 
-  const { tree, treeError, authors, reload: reloadTree } = useBranchTree(remote, sessionId, overviewQueryKey, queryVisible)
+  const { tree, tagsCurrent, treeError, authors, reload: reloadTree } = useBranchTree(remote, sessionId, overviewQueryKey, queryVisible, snapshot.root)
+  const tagPush = useTagPush(remote, sessionId, snapshot.root, currentSnapshot, t)
   // Switch targets keyed like the branch rows (`local:<name>` / `remote:<ref>`);
   // only rows with a selectable target get a switch button.
   const switchOptions = useMemo(() => {
@@ -461,8 +466,10 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   const branchMenu = useMemo(
     () => (panelMenu === undefined
       ? undefined
-      : (value: { name: string; isCurrent: boolean; isRemote: boolean; isTag: boolean; ref?: string }) => panelMenu.bind(MENU_KIND.branch, value)),
-    [panelMenu],
+      : (value: { name: string; isCurrent: boolean; isRemote: boolean; isTag: boolean; ref?: string }) => panelMenu.bind(MENU_KIND.branch, {
+        ...value, ...(value.isTag ? { checkoutRoot: tagsCurrent ? snapshot.root : null } : {}),
+      })),
+    [panelMenu, tagsCurrent, snapshot.root],
   )
   const commitMenu = useMemo(
     () => (panelMenu === undefined
@@ -516,6 +523,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     },
     filterRef: (ref) => setRef(ref),
     openTagCreate: (value) => { setOpError(null); setTagForm({ hash: value.hash, shortHash: value.shortHash }) },
+    pushTag: tagPush.pushTag,
     openBranchDelete: (value) => { setOpError(null); setDeleteNeedsForce(false); setBranchToDelete(value.name) },
     openRemoteBranchDelete: (value) => {
       if (value.ref === undefined) return
@@ -541,7 +549,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     // branch-delete entries on them, and a host without the action must not be
     // offered an entry whose run it would reject.
     menuFactsRef.current = {
-      busy: opInFlight,
+      busy: opInFlight || tagPush.busy,
       head: snapshot.head,
       commitCheckout: snapshot.capabilities?.commitCheckout === true,
       branchDelete: snapshot.capabilities?.branchDelete === true,
@@ -1027,7 +1035,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     [snapshot.changes],
   )
   const opModals: (JSX.Element | null)[] = [
-    tagForm !== null ? renderTagCreateModal(tagForm, { onClose: () => setTagForm(null), onCreate: runTagCreate, error: opError, compact, t }) : null,
+    tagForm !== null ? renderTagCreateModal(tagForm, { onClose: () => setTagForm(null), onCreate: runTagCreate, error: opError, compact, pushHint: tagMenuAvailable && (tagPushRemotes(snapshot)?.length ?? 0) > 0, t }) : null,
+    tagPush.dialog !== null ? h(TagPushModal, { key: 'tag-push', ...tagPush.dialog, t }) : null,
     tagToDelete !== null ? renderConfirmModal({
       title: t('tag.deleteTitle'),
       body: t('tag.deleteConfirm', { name: tagToDelete }),

@@ -10,7 +10,7 @@ import type { GitAction, GitSnapshot } from './types.js'
 import type { ActionReply } from './op-runner.js'
 import type { OpT } from './ops-modals.js'
 import { renderConfirmModal } from './ops-modals.js'
-import { canSync } from './push-policy.js'
+import { canSync, withFollowTagsHint } from './push-policy.js'
 import { runSyncChain } from './sync-flow.js'
 
 export interface SyncConfirmModalProps {
@@ -87,7 +87,7 @@ export function SyncConfirmModal({ snapshot, onAction, onClose, onBusyChange, on
 
   return renderConfirmModal({
     title: t('sync.title'),
-    body: t('sync.body', { ahead: snapshot.ahead, behind: snapshot.behind, branch: snapshot.branch ?? '' }),
+    body: withFollowTagsHint(snapshot, t('sync.body', { ahead: snapshot.ahead, behind: snapshot.behind, branch: snapshot.branch ?? '' }), t),
     confirmLabel: t('sync.confirm'),
     danger: false,
     error,

@@ -30,7 +30,7 @@ import type { GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
 import { DownloadIcon, GitHubIcon, LinkIcon, RefreshIcon, SyncIcon, UploadIcon } from './icons.js'
 import { PlatformTip, ShortTip } from './platform-tip.js'
-import { pushIntent as pushIntentOf } from './push-policy.js'
+import { pushIntent as pushIntentOf, withFollowTagsHint } from './push-policy.js'
 import { useElementWidth } from './use-element-width.js'
 import { STATUSBAR_ACTION_BP, STATUSBAR_REPO_BP } from './panel-fit.js'
 
@@ -209,7 +209,7 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
       onClick: cb.onSync,
     }, [h(SyncIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.sync'))]) }) : null,
     intent === 'push' ? h(ShortTip, {
-      key: 'push', label: t('status.pushTitle'), side: 'top',
+      key: 'push', label: withFollowTagsHint(snapshot, t('status.pushTitle'), t), side: 'top',
       children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.pushBusy || cb.mergeSyncBusy, 'aria-label': t('status.pushTitle'),
@@ -224,7 +224,7 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
       onClick: cb.onSetUpstream,
     }, [h(LinkIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.setUpstream'))]) }) : null,
     intent === 'publish' ? h(ShortTip, {
-      key: 'publish', label: t('status.publishTitle'), side: 'top',
+      key: 'publish', label: withFollowTagsHint(snapshot, t('status.publishTitle'), t), side: 'top',
       children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull',
       disabled: cb.publishBusy || cb.mergeSyncBusy, 'aria-label': t('status.publishTitle'),

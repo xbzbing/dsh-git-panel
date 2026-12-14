@@ -6,11 +6,11 @@
  * Both render through the shared `renderModalShell` primitive (backdrop /
  * Escape / portal / bar), supplying only their body + footer.
  */
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { GitKey } from './locales.js'
 import { ResetIcon, TagIcon } from './icons.js'
-import { renderAiHint, renderModalFooter, renderModalShell, type OpT } from './ops-modals.js'
+import { renderAiHint, renderConfirmModal, renderModalFooter, renderModalShell, type OpT } from './ops-modals.js'
 import type { ResetMode } from './types.js'
 
 interface TagCreateCbs {
@@ -18,6 +18,7 @@ interface TagCreateCbs {
   onCreate: (name: string, message: string) => void | Promise<void>
   error: string | null
   compact: boolean
+  pushHint: boolean
   t: OpT
 }
 
@@ -27,7 +28,7 @@ export function renderTagCreateModal(target: { hash: string; shortHash: string }
   return h(TagCreateModal, { target, ...cb })
 }
 
-function TagCreateModal({ target, onClose, onCreate, error, t }: TagCreateCbs & { target: { hash: string; shortHash: string } }): JSX.Element | null {
+function TagCreateModal({ target, onClose, onCreate, error, pushHint, t }: TagCreateCbs & { target: { hash: string; shortHash: string } }): JSX.Element | null {
   const [name, setName] = useState('')
   const [annotated, setAnnotated] = useState(false)
   const [message, setMessage] = useState('')
@@ -49,10 +50,53 @@ function TagCreateModal({ target, onClose, onCreate, error, t }: TagCreateCbs & 
         key: 'msg', className: 'gp-input gp-input--area', placeholder: t('tag.messagePlaceholder'), value: message,
         onChange: (e: { target: { value: string } }) => setMessage(e.target.value),
       }) : null,
+      pushHint ? h('div', { key: 'push-hint', className: 'gp-modal__hint' }, t('tag.createPushHint')) : null,
       renderAiHint(t),
       error !== null ? h('div', { key: 'err', className: 'gp-feedback' }, error) : null,
     ],
     footer: renderModalFooter({ onClose, onConfirm: submit, confirmLabel: t('tag.create'), confirmDisabled: name.trim() === '', danger: false, t }),
+  })
+}
+
+interface TagPushModalProps {
+  readonly name: string
+  readonly remotes: readonly string[]
+  readonly available: readonly string[]
+  readonly busy: boolean
+  readonly error: string | null
+  readonly onConfirm: (remote: string) => void
+  readonly onClose: () => void
+  readonly t: OpT
+}
+
+/** Shows the captured destinations even if the configuration changes; the user
+ * can never confirm a removed destination or be silently switched to another. */
+export function TagPushModal({ name, remotes, available, busy, error, onConfirm, onClose, t }: TagPushModalProps): JSX.Element | null {
+  const [selected, setSelected] = useState(() => remotes.includes('origin') ? 'origin' : remotes[0] ?? '')
+  const listRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLInputElement>('input:checked:not(:disabled)')?.focus()
+  }, [])
+  return renderConfirmModal({
+    title: t('tag.pushTitle'),
+    body: t('tag.pushBody', { name }),
+    extra: h('div', { key: 'remotes', className: 'gp-upstream__list', role: 'radiogroup', 'aria-label': t('tag.pushTitle'), ref: listRef }, remotes.map((remote) =>
+      h('label', { key: remote, className: `gp-upstream__option${selected === remote ? ' gp-upstream__option--on' : ''}` }, [
+        h('input', {
+          key: 'choice', type: 'radio', name: 'gp-tag-push-remote', className: 'gp-check',
+          checked: selected === remote, disabled: busy || !available.includes(remote), onChange: () => setSelected(remote),
+        }),
+        h('span', { key: 'name', className: 'gp-upstream__label', title: remote }, remote),
+      ]))),
+    confirmLabel: t('tag.pushTitle'),
+    danger: false,
+    error: error ?? (!available.includes(selected) ? t('tag.pushRemoteChanged') : null),
+    confirmBusy: busy,
+    confirmDisabled: !available.includes(selected),
+    busyLabel: t('status.pushing'),
+    onConfirm: () => onConfirm(selected),
+    onClose,
+    t,
   })
 }
 

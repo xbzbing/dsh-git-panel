@@ -51,6 +51,7 @@ export function opErrorText(code: string, message: string | undefined, t: OpT): 
     // `git branch` refused a taken name: nothing was created (issue #118).
     case 'branch-exists': return t('error.branchExists')
     case 'tag-exists': return t('error.tagExists')
+    case 'tag-exists-remote': return t('error.tagExistsRemote')
     // A merge conflicted and the host auto-aborted it (the panel has no
     // conflict UI), so the work tree is back to the pre-merge state; the
     // "stuck" half says the abort itself failed and the repo is mid-merge.

@@ -17,6 +17,7 @@ import type { BranchTargetValue, ChangeDirTargetValue, ChangeTargetValue, Commit
 import { absPath, platformPathFor } from './menu-paths.js'
 import type { ContextMenusService, MenuAction, MenuSource, MenuTrigger } from './menu-types.js'
 import type { GitSnapshot } from './types.js'
+import { tagPushRemotes } from './push-policy.js'
 
 /** The panel's identity as it stands *now*, compared against the captured one
  * before any action is offered. */
@@ -117,7 +118,27 @@ export function ownActionsFor(
   // plugin entries of its own.
   if (kind === MENU_KIND.image) return []
   if (kind === MENU_KIND.branch) {
-    return branchMenuActions(value as BranchTargetValue, env, options.overview().commands, options.overview().facts())
+    const row = value as BranchTargetValue
+    const overview = options.overview()
+    const facts = overview.facts()
+    if (row.isTag !== true) return branchMenuActions(row, env, overview.commands, facts)
+    const remotesForRow = (): readonly string[] | undefined => {
+      if (!options.active() || !identityOk(kind, row, options)) return undefined
+      const snapshot = options.snapshot()
+      return snapshot !== null && snapshot.root === row.checkoutRoot ? tagPushRemotes(snapshot) : undefined
+    }
+    const remotes = remotesForRow()
+    return branchMenuActions(row, env, {
+      ...overview.commands,
+      pushTag: (target, name, shown, notify) => {
+        const live = remotesForRow()
+        const latest = options.overview()
+        // A direct menu item names its destination. If the choices changed
+        // since resolution, don't turn that click into a write somewhere else.
+        if (live === undefined || latest.facts().busy || live.length !== shown.length || !shown.every((remote) => live.includes(remote))) return
+        latest.commands.pushTag(target, name, shown, notify)
+      },
+    }, { ...facts, tagPushRemotes: remotes })
   }
   if (kind === MENU_KIND.commit) {
     return commitMenuActions(value as CommitTargetValue, env, options.overview().commands, options.overview().facts())

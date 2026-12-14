@@ -5,7 +5,7 @@ import type { GitKey } from './locales.js'
 import type { ChangesViewMode, GitSnapshot } from './types.js'
 import { LinkIcon, ListIcon, RefreshIcon, StageAllIcon, StagePickedIcon, StashIcon, SyncIcon, TrashAllIcon, TrashIcon, TreeIcon, UnstageAllIcon, UploadIcon } from './icons.js'
 import { ShortTip } from './platform-tip.js'
-import { pushIntent } from './push-policy.js'
+import { pushIntent, withFollowTagsHint } from './push-policy.js'
 
 interface ChangesToolbarProps {
   readonly snapshot: GitSnapshot
@@ -66,7 +66,7 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
       ? t('status.syncTitle')
       : intent === 'set-upstream'
         ? t('status.setUpstreamTitle')
-        : t(remoteLabel)
+        : withFollowTagsHint(snapshot, t(remoteLabel), t)
   const remoteAction = (): void => {
     if (intent === 'sync') props.onSync()
     else if (intent === 'set-upstream') props.onSetUpstream()

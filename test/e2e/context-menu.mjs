@@ -51,7 +51,13 @@ await page.evaluate(async ({ snap, tree }) => {
     rpc: {
       call: async (_c, endpoint, payload) => {
         const request = payload && payload.args && payload.args.request
-        if (endpoint === 'dbGitPanel/snapshot') return { ok: true, value: { ok: true, value: snap } }
+        if (endpoint === 'dbGitPanel/snapshot') {
+          const capable = window.__tagPushRemotes === undefined ? snap : {
+            ...snap, branch: window.__tagPushBranch, hasUpstream: false,
+            capabilities: { ...snap.capabilities, tagPush: true }, pushRemotes: window.__tagPushRemotes,
+          }
+          return { ok: true, value: { ok: true, value: capable } }
+        }
         if (endpoint === 'dbGitPanel/query') {
           const q = request.query
           if (q.kind === 'show') {
@@ -79,7 +85,7 @@ await page.evaluate(async ({ snap, tree }) => {
           ], remote: [
             { name: 'origin/feature/x', shortHash: 'ddddddd', ref: 'refs/remotes/origin/feature/x' },
           ] } } }
-          if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [{ name: 'v1.0', shortHash: 'ccccccc' }] } } }
+          if (q.kind === 'tags') return { ok: true, value: { ok: true, value: { kind: 'tags', tags: [{ name: 'v1.0', shortHash: 'ccccccc', ref: 'refs/tags/v1.0' }] } } }
           if (q.kind === 'authors') return { ok: true, value: { ok: true, value: { kind: 'authors', authors: [] } } }
           if (q.kind === 'history') return { ok: true, value: { ok: true, value: { kind: 'history', total: 2, commits: [
             { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', subject: 'first commit', author: 'A', email: 'a@x', date: '2026-01-01T00:00:00Z', parents: [], refs: [] },
@@ -89,6 +95,13 @@ await page.evaluate(async ({ snap, tree }) => {
         }
         if (endpoint === 'dbGitPanel/run') {
           window.__runs.push({ repo: request.repo, action: request.action })
+          if (request.action.kind === 'tag-push') {
+            const reply = request.action.remote === 'team/backup'
+              ? { ok: true, value: { ok: false, error: { code: 'tag-exists-remote', message: 'fixture git rejection' } } }
+              : { ok: true, value: { ok: true, snapshot: snap } }
+            if (window.__holdTagPush) return await new Promise((res) => { window.__releaseTagPush = () => res(reply) })
+            return reply
+          }
           // Issue #112: the safe branch delete is refused as "not fully merged"
           // so the dialog's forced step runs; only the acknowledged `-D` succeeds.
           if (request.action.kind === 'branch-delete' && request.action.force !== true) {
@@ -121,9 +134,11 @@ await page.evaluate(async ({ snap, tree }) => {
   }
   entry.apply(ctx)
   await new Promise((r) => setTimeout(r, 400))
-  window.ReactDOM.createRoot(document.getElementById('panel')).render(
-    registered['conversation.view'].component({ sessionId: 'sess-menu', useContextMenu: window.__useContextMenuStub }),
+  const root = window.ReactDOM.createRoot(document.getElementById('panel'))
+  window.__renderMenuSession = (sessionId) => root.render(
+    registered['conversation.view'].component({ sessionId, useContextMenu: window.__useContextMenuStub }),
   )
+  window.__renderMenuSession('sess-menu')
   await new Promise((r) => setTimeout(r, 600))
   const tab = [...document.querySelectorAll('.gp-tabbar [role="tab"]')]
     .find((t) => (t.textContent || '').includes('文件'))
@@ -425,7 +440,89 @@ const tagIds = await page.evaluate(() => window.__menuStub.state.offered.map((a)
 assert.ok(!tagIds.includes('delete-branch'), 'the branch delete is not offered for a tag')
 assert.ok(!tagIds.includes('create-branch'), 'nor the branch create (issue #118): a tag is not a refs/heads row')
 assert.ok(!tagIds.includes('merge-branch'), 'nor the merge')
+assert.ok(!tagIds.includes('push-tag'), 'an old host offers no tag push even when the tag row carries a full ref')
 await page.evaluate(() => { window.__menuStub.clear() })
+
+// Mount a second session with explicit tag-push support. The original fixture
+// remains unchanged for its branch-menu and commit tests when we return to it.
+await page.evaluate(() => {
+  window.__tagPushRemotes = ['team/publish']
+  window.__tagPushBranch = null
+  window.__menuStub.clearNotices()
+  window.__renderMenuSession('sess-tag-push')
+})
+const tagGroup = page.locator('.gp-branch-group__head', { hasText: '标签 (1)' })
+const tagRow = page.locator('.gp-branch-row[title="v1.0"]')
+const takeTagMenu = async () => {
+  await page.evaluate(() => window.__menuStub.clear())
+  await tagRow.click({ button: 'right' })
+  await page.evaluate(() => window.__menuStub.resolvePending())
+  return await page.evaluate(() => window.__menuStub.state.offered.find((a) => a.id === 'push-tag'))
+}
+const tagPushes = () => page.evaluate(() => window.__runs.filter((r) => r.action.kind === 'tag-push').map((r) => r.action))
+await page.locator('.gp-statusbar__state', { hasText: 'HEAD' }).waitFor()
+await tagGroup.click()
+assert.equal((await takeTagMenu()).label, '推送标签到「team/publish」')
+assert.equal(await page.evaluate(() => window.__menuStub.state.last.value.checkoutRoot), ROOT)
+const activeTagFilter = () => page.locator('.gp-branch-head__filter').getAttribute('aria-pressed')
+assert.equal(await activeTagFilter(), 'true', 'opening the menu leaves the history filter alone')
+assert.equal(await page.evaluate(() => window.__menuStub.invoke('push-tag')), 'ok')
+await page.waitForFunction(() => window.__menuStub.state.lastNotice?.success === true)
+assert.deepEqual(await tagPushes(), [{ kind: 'tag-push', name: 'v1.0', remote: 'team/publish', expectedRoot: ROOT }])
+assert.equal(await page.getByRole('dialog', { name: '推送标签' }).count(), 0, 'the single named remote is used directly')
+assert.equal(await activeTagFilter(), 'true', 'pushing does not select the tag')
+
+// A new session provides multiple destinations while still having no branch
+// upstream and no ahead commits. The chooser freezes the captured set.
+await page.evaluate(() => {
+  window.__tagPushRemotes = ['team/backup', 'origin']
+  window.__tagPushBranch = 'main'
+  window.__menuStub.clear()
+  window.__menuStub.clearNotices()
+  window.__renderMenuSession('sess-tag-choose')
+})
+await page.locator('.gp-statusbar__state', { hasText: '↑' }).waitFor()
+await tagGroup.click()
+assert.equal((await takeTagMenu()).label, '推送标签…')
+assert.equal(await page.evaluate(() => window.__menuStub.invoke('push-tag')), 'ok')
+const tagChooser = page.getByRole('dialog', { name: '推送标签' })
+await tagChooser.waitFor()
+assert.ok((await tagChooser.textContent()).includes('v1.0'))
+assert.equal(await tagChooser.getByRole('radio', { name: 'origin' }).isChecked(), true)
+assert.equal((await tagPushes()).length, 1, 'opening the chooser performs no write')
+await tagChooser.getByRole('radio', { name: 'team/backup' }).check()
+await page.evaluate(() => { window.__holdTagPush = true })
+const submitTag = tagChooser.getByRole('button', { name: '推送标签', exact: true })
+await submitTag.click()
+await page.waitForFunction(() => typeof window.__releaseTagPush === 'function')
+assert.equal(await submitTag.isDisabled(), true)
+await page.keyboard.press('Escape')
+assert.equal(await tagChooser.isVisible(), true, 'Escape cannot dismiss an in-flight push')
+await page.evaluate(() => { window.__holdTagPush = false; window.__releaseTagPush() })
+await tagChooser.getByText('远端已存在内容不同的同名标签，未覆盖。').waitFor()
+assert.deepEqual((await tagPushes()).at(-1), { kind: 'tag-push', name: 'v1.0', remote: 'team/backup', expectedRoot: ROOT })
+assert.equal(await tagChooser.getByRole('radio', { name: 'team/backup' }).isChecked(), true, 'a failed write does not retarget the selected remote')
+await tagChooser.getByRole('radio', { name: 'origin' }).check()
+await submitTag.click()
+await tagChooser.waitFor({ state: 'hidden' })
+await page.waitForFunction(() => window.__menuStub.state.lastNotice?.text === '标签「v1.0」已推送到「origin」')
+
+// A reply from an unmounted session must not notify the new session.
+await takeTagMenu()
+await page.evaluate(() => window.__menuStub.invoke('push-tag'))
+await tagChooser.waitFor()
+await page.evaluate(() => { window.__releaseTagPush = undefined; window.__holdTagPush = true; window.__menuStub.clearNotices() })
+await submitTag.click()
+await page.waitForFunction(() => typeof window.__releaseTagPush === 'function')
+await page.evaluate(() => {
+  window.__tagPushRemotes = undefined
+  window.__menuStub.clear()
+  window.__renderMenuSession('sess-menu')
+})
+await tagChooser.waitFor({ state: 'hidden' })
+await page.locator('.gp-branch-row[title="feature/x"]').waitFor()
+await page.evaluate(async () => { window.__holdTagPush = false; window.__releaseTagPush(); await new Promise(requestAnimationFrame) })
+assert.equal(await page.evaluate(() => window.__menuStub.state.lastNotice), null)
 
 // A remote row deletes on the server: one stage, and the acknowledgement is
 // mandatory before the confirm unlocks (there is no safe `-d` on a remote).

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { renderConfirmModal, type OpT } from './ops-modals.js'
-import { canPublish } from './push-policy.js'
+import { canPublish, withFollowTagsHint } from './push-policy.js'
 import type { GitAction, GitSnapshot } from './types.js'
 
 export interface PublishModalProps {
@@ -78,7 +78,7 @@ export function PublishModal({ snapshot, onAction, onClose, t, onBusyChange }: P
   if (!sameScope) return null
   return renderConfirmModal({
     title: t('status.publishConfirmTitle'),
-    body: t('status.publishConfirmBody', { branch: snapshot.branch ?? 'HEAD', remote: remote?.name ?? 'origin' }),
+    body: withFollowTagsHint(snapshot, t('status.publishConfirmBody', { branch: snapshot.branch ?? 'HEAD', remote: remote?.name ?? 'origin' }), t),
     confirmLabel: t('status.publishConfirm'),
     danger: false,
     error,
