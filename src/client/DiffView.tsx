@@ -11,6 +11,7 @@ import {
 import { languageForPath, useCodeHighlighter, type CodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
 import { splitHighlightSpans } from './code-spans.js'
 import { memoizeHighlighter } from './highlight-cache.js'
+import { useRevealRow } from './reveal-row.js'
 import { isCodeWorkspacePath } from './edit-buffer.js'
 import { buildTops, findWindowRange, lowerBound, windowRange } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
@@ -203,7 +204,7 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
   const safeActive = matches.length === 0 ? 0 : Math.min(activeIndex, matches.length - 1)
   const active = matches.length > 0 ? matches[safeActive]! : null
   const activeKey = active?.cellKey ?? null
-  const activeStart = active?.start ?? -1
+  const activeRow = activeKey === null ? -1 : cellRow(activeKey)
 
   const perCell = useMemo(() => {
     const map = new Map<string, Array<readonly [number, number]>>()
@@ -215,15 +216,15 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
     return map
   }, [matches])
 
-  // Keep the active match scrolled into view as navigation moves. rAF waits for
-  // the widened window to mount the row before scrolling to it. Declared with
-  // the rest of the Find state: the image early-return below must not change the
-  // hook count when the SVG render/source toggle flips.
-  useEffect(() => {
-    if (activeKey === null) return
-    const id = requestAnimationFrame(() => activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' }))
-    return () => cancelAnimationFrame(id)
-  }, [safeActive, matches, activeKey, activeStart])
+  // A reveal is a one-shot request: the window may snap onto the active match
+  // only for the frames that mount and centre it (Find navigation), never for
+  // every render — a permanent snap drags the window back to a match the reader
+  // scrolled away from and leaves the viewport on a spacer (issue #201).
+  // Declared with the rest of the Find state: the image early-return below must
+  // not change the hook count when the SVG render/source toggle flips.
+  const revealRow = useRevealRow(findOpen && needle !== '', activeRow, needle, () => {
+    activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  })
 
   const step = useCallback((delta: number) => {
     setActiveIndex((cur) => matches.length === 0 ? 0 : (cur + delta + matches.length) % matches.length)
@@ -284,12 +285,14 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
 
   const effHeight = viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK
   const { first, last } = windowRange(tops, Math.max(0, viewport.top - bodyOffset), effHeight, OVERSCAN_ROWS * EST_CODE_H)
-  // Keep the active Find match mounted so `scrollIntoView` has a node to hit.
-  // findWindowRange snaps onto a match lying outside the window instead of
-  // spanning the gap to it: a span mounts every row between the viewport and
-  // the match in one commit — the freeze this view exists to remove.
-  const activeRow = activeKey === null ? -1 : cellRow(activeKey)
-  const { first: windowFirst, last: windowLast } = findWindowRange({ first, last }, activeRow, count, OVERSCAN_ROWS)
+  // A reveal mounts the match for `scrollIntoView`. findWindowRange snaps onto a
+  // match lying outside the window instead of spanning the gap to it: a span
+  // mounts every row between the viewport and the match in one commit — the
+  // freeze this view exists to remove. Only a pending reveal may snap; the
+  // window otherwise follows the viewport so scrolling never lands on a spacer.
+  const { first: windowFirst, last: windowLast } = revealRow === null
+    ? { first, last }
+    : findWindowRange({ first, last }, revealRow, count, OVERSCAN_ROWS)
 
   // Rows report their real height after every commit: wrapping makes a code row
   // taller than its estimate, and the prefix sums have to follow so the

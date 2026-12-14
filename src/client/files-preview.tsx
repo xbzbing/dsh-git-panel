@@ -14,6 +14,7 @@ import { isCodeWorkspacePath } from './edit-buffer.js'
 import { ZoomableImage } from './ImageZoom.js'
 import type { MenuTriggerHandlers } from './menu-types.js'
 import { buildTops, findWindowRange, windowRange } from './virtual-list.js'
+import { useRevealRow } from './reveal-row.js'
 import { useViewportTracker } from './use-viewport.js'
 import { wrapCapOk } from './wrap-cap.js'
 import { gutterWidth } from './diff.js'
@@ -217,13 +218,20 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
   const effHeight = viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK
   const { first, last } = windowRange(tops, viewport.top, effHeight, OVERSCAN * ROW_HEIGHT)
 
-  // Keep the active match mounted so scrollIntoView has a node to hit;
-  // findWindowRange snaps onto a match outside the window instead of spanning
-  // the gap to it — a span would mount every intervening row in one commit.
+  // A reveal is a one-shot request: only Find navigation may snap the window
+  // onto the active match (the snap mounts it so scrollIntoView has a node to
+  // hit), and it clears right after. A permanent snap would drag the window
+  // back to a match the reader scrolled away from, leaving the viewport on the
+  // spacer band — a blank pane (issue #201).
   const activeLine = matches.length > 0 ? matches[safeActive].line : -1
+  const revealLine = useRevealRow(findOpen && needle !== '', activeLine, needle, () => {
+    activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  })
   const { first: windowFirst, last: windowLast } = wrapActive
     ? { first: 0, last: total }
-    : findWindowRange({ first, last }, activeLine, total, OVERSCAN)
+    : revealLine === null
+      ? { first, last }
+      : findWindowRange({ first, last }, revealLine, total, OVERSCAN)
 
   // A text selection must outlive scrolling. Windowed rows unmount as the code
   // view scrolls — and a touch selection auto-scrolls the box while the handles
@@ -255,14 +263,6 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
     document.addEventListener('selectionchange', onSelectionChange)
     return () => document.removeEventListener('selectionchange', onSelectionChange)
   }, [wrapActive, containerRef])
-
-  // Keep the active match scrolled into view as navigation moves. rAF waits for
-  // the widened window to mount the row before scrolling to it.
-  useEffect(() => {
-    if (activeLine < 0) return
-    const id = requestAnimationFrame(() => activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' }))
-    return () => cancelAnimationFrame(id)
-  }, [safeActive, matches, activeLine])
 
   const step = useCallback((delta: number) => {
     setActiveIndex((cur) => {

@@ -58,12 +58,14 @@ export function windowRange(
 }
 
 /**
- * Window to mount for an active Find match. Inside the current window the match
- * is already mounted, so only the overscan margin extends it; outside, SNAP onto
- * the match's neighbourhood instead of spanning the gap — a span would mount
- * every row between the viewport and the match in a single commit, which is the
- * very freeze virtualization exists to remove. `activeRow < 0` (no active match)
- * leaves the window as it is.
+ * Window to mount for one Find reveal, i.e. only while the match is being
+ * scrolled to (see `useRevealRow`); the window follows the viewport at every
+ * other time. Inside the current window the match is already mounted, so only
+ * the overscan margin extends it; outside, SNAP onto the match's neighbourhood
+ * instead of spanning the gap — a span would mount every row between the
+ * viewport and the match in a single commit, which is the very freeze
+ * virtualization exists to remove. `activeRow < 0` (no active match) leaves the
+ * window as it is.
  */
 export function findWindowRange(
   range: { first: number; last: number },
