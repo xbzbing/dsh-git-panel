@@ -140,6 +140,47 @@ test('a repository switch under an open menu resolves to nothing', async () => {
   assert.deepEqual(asked, [], 'the platform is never even asked')
 })
 
+test('tag push revalidates the owner, real checkout, capability and displayed destinations at click time', () => {
+  let active = true
+  let live = identity
+  let busy = false
+  const capable = { root: '/work/repo', capabilities: { tagPush: true }, pushRemotes: ['origin'] }
+  let snapshot = capable
+  const fired = []
+  const tag = { ...identity, name: 'v1', ref: 'refs/tags/v1', isTag: true, checkoutRoot: capable.root }
+  const panel = panelMenuOwner({
+    env: () => ({ t, facts: FACTS }), callbacks: () => CALLBACKS,
+    identity: () => live, snapshot: () => snapshot, active: () => active,
+    overview: () => ({ commands: { pushTag: (_row, name, remotes) => fired.push({ name, remotes }) }, facts: () => ({ busy }) }),
+  })
+  const resolve = () => panel.own(MENU_KIND.branch, tag).find((a) => a.id === 'push-tag')
+  const open = resolve()
+  assert.ok(open)
+  for (const changed of [null, { ...capable, root: '/elsewhere' }, { ...capable, pushRemotes: ['backup'] }, { ...capable, capabilities: {} }, { ...capable, pushRemotes: [] }]) {
+    snapshot = changed
+    void open.run()
+    if (changed?.pushRemotes?.[0] !== 'backup') assert.equal(resolve(), undefined)
+  }
+  snapshot = capable
+  for (const moved of [{ ...identity, repo: 'nested' }, { ...identity, sessionId: 'other' }]) {
+    live = moved
+    assert.equal(resolve(), undefined)
+    void open.run()
+  }
+  live = identity
+  active = false
+  assert.equal(resolve(), undefined)
+  void open.run()
+  active = true
+  busy = true
+  assert.equal(resolve().disabled, true)
+  void open.run()
+  assert.deepEqual(fired, [])
+  busy = false
+  void open.run()
+  assert.deepEqual(fired, [{ name: 'v1', remotes: ['origin'] }])
+})
+
 test('a browse-root switch under an open menu resolves to nothing', async () => {
   const { service, asked } = recorder()
   const moved = panelMenuOwner({

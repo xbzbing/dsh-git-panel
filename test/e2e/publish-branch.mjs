@@ -82,6 +82,7 @@ async function openPanel(snapshot, { tab = 1 } = {}) {
           if (fixture.publishFailure !== null) {
             const failure = fixture.publishFailure
             fixture.publishFailure = null
+            if (failure.code === 'push-partial' || failure.code === 'push-tag-rejected') fixture.snapshot = { ...fixture.snapshot, hasUpstream: true }
             return { ok: true, value: { ok: false, error: failure } }
           }
         } else {
@@ -225,6 +226,28 @@ async function publishFailureScenario() {
   assert.equal(await page.locator('.gp-modal__footer .gp-btn--primary').isEnabled(), true, 'a failed publish can be retried')
   assert.equal(await page.locator('.gp-changes__push').isDisabled(), false, 'the toolbar control unlocks again')
   await page.close()
+}
+
+/** The refresh can retire Publish, but must not erase a tag refusal. */
+async function publishPartialScenario() {
+  for (const [code, message, shown] of [
+    ['push-partial', 'refs/heads/feature/new; refs/tags/protected', '推送部分成功：远程已接受部分引用，其余未全部成功。'],
+    // The remote branch may already be up-to-date (but not tracked locally).
+    // Git still sets tracking with -u even though no remote ref just changed.
+    ['push-tag-rejected', 'refs/tags/protected', '远程拒绝了标签。'],
+  ]) {
+    for (const tab of [0, 1]) {
+      const page = await openPanel(LOCAL_ONLY, { tab })
+      await page.getByRole('button', { name: '发布分支并设置上游' }).click()
+      await page.evaluate((failure) => { window.__gpFixture.publishFailure = failure }, { code, message })
+      await page.locator('.gp-modal__footer .gp-btn--primary').click()
+      await page.locator('.gp-modal--sm').waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: '发布分支并设置上游' }).waitFor({ state: 'hidden' })
+      await page.getByText(shown + message).waitFor()
+      assert.deepEqual((await counts(page)).actions, ['publish'], 'the push is not retried')
+      await page.close()
+    }
+  }
 }
 
 /** States that must never offer a publish. */
@@ -427,6 +450,7 @@ async function setUpstreamMultiRemoteScenario() {
 try {
   await changesPageScenario()
   await publishFailureScenario()
+  await publishPartialScenario()
   await unavailableScenario()
   await statusBarScenario()
   await setUpstreamChangesScenario()

@@ -476,6 +476,17 @@ export function parseFetchRemotes(stdout: string): GitRemote[] {
   return [...byName.values()]
 }
 
+/** Push URLs may contain spaces (a local bare repo path, for example). Keep
+ * only the name, and coalesce remotes with more than one push URL. */
+export function parsePushRemoteNames(stdout: string): string[] {
+  const names = new Set<string>()
+  for (const line of stdout.split('\n')) {
+    const name = line.match(/^(\S+)\t.+\s+\(push\)\r?$/)?.[1]
+    if (name !== undefined && isSafeRemoteName(name)) names.add(name)
+  }
+  return [...names]
+}
+
 /**
  * Pick the primary remote from `git remote -v` output and parse its fetch URL.
  * Prefers `origin`; otherwise the first remote listed. Lines look like
@@ -1810,6 +1821,9 @@ export async function snapshotForSession(
 
   const remotes = 'run' in remoteRes && remoteRes.run.exitCode === 0 ? parseFetchRemotes(remoteRes.run.stdout) : []
   const remote = remotes.find((r) => r.name === 'origin') ?? remotes[0] ?? null
+  const pushRemotes = 'run' in remoteRes && remoteRes.run.exitCode === 0
+    && !remoteRes.run.stdoutLossy && !remoteRes.run.cancelled && !remoteRes.run.timedOut
+    ? parsePushRemoteNames(remoteRes.run.stdout) : undefined
 
   // A same-named branch already on a remote at HEAD means publishing would push
   // nothing; only the local tracking config is missing, so the panel can offer
@@ -1888,6 +1902,7 @@ export async function snapshotForSession(
     hasUpstream,
     remoteCandidates,
     remote,
+    ...(pushRemotes !== undefined ? { pushRemotes } : {}),
     lastCommit,
     changes,
     ...(worktreePathAliases.length > 0 ? { worktreePathAliases } : {}),
@@ -1911,7 +1926,7 @@ export async function snapshotForSession(
     collapseReposOnPick: config.collapseReposOnPick,
     allowFileEdit: config.allowFileEdit,
     compactPackages: config.compactPackages,
-    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true },
+    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, tagPush: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true },
     checkedAt: Date.now(),
   }
   return { ok: true, value: { ...snapshot, stateFingerprint: snapshotFingerprint(snapshot) } }

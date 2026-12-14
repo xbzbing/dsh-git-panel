@@ -273,10 +273,13 @@ async function menuState(page) {
   await page.close()
 }
 
-/* ── 9. a rejected push keeps the commit and reports it ─────────────────── */
-{
+/* ── 9. a rejected or partial push keeps the commit and reports the result ── */
+for (const [code, message, copy] of [
+  ['push-rejected', undefined, /推送被拒绝/],
+  ['push-partial', 'refs/heads/feat/x; refs/tags/protected', /推送部分成功.*refs\/tags\/protected/],
+]) {
   const page = await openPanel(CLEAN)
-  await page.evaluate(() => { window.__gpFixture.runFailure = { kind: 'push', code: 'push-rejected' } })
+  await page.evaluate(({ code, message }) => { window.__gpFixture.runFailure = { kind: 'push', code, message } }, { code, message })
   await openMenu(page)
   await menuItems(page).nth(1).click()
   await flush(page)
@@ -285,7 +288,7 @@ async function menuState(page) {
   await page.waitForFunction(() => window.__gpFixture.actions.length === 2)
   await page.waitForFunction(() => document.querySelector('.gp-feedback__text')?.textContent?.includes('提交已保存到本地'))
   assert.deepEqual(await actions(page), ['commit', 'push'])
-  assert.match(await feedback(page), /推送被拒绝/)
+  assert.match(await feedback(page), copy)
   await page.close()
 }
 

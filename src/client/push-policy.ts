@@ -1,4 +1,15 @@
 import type { GitRemote, GitSnapshot } from './types.js'
+import type { GitKey } from './locales.js'
+
+/** Separately pushing a tag needs a configured destination, not a branch. */
+export function tagPushRemotes(snapshot: GitSnapshot | null): readonly string[] | undefined {
+  return snapshot?.capabilities?.tagPush === true ? snapshot.pushRemotes : undefined
+}
+
+/** Keep existing accessible names; append the scope only to the explanatory copy. */
+export function withFollowTagsHint(snapshot: GitSnapshot, text: string, t: (key: GitKey) => string): string {
+  return snapshot.capabilities?.tagPush === true ? `${text}\n${t('status.followTagsHint')}` : text
+}
 
 /**
  * Why this branch cannot fast-forward an ordinary push, or null when nothing

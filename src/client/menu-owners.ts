@@ -67,6 +67,8 @@ export interface BranchTargetValue extends MenuIdentity {
   /** The row is a tag: tags share the branch list's row renderer, but the
    * branch-only actions (switch, delete) must not be offered for one. */
   readonly isTag?: boolean
+  /** Aligned checkout root for a tag row, captured at the gesture. */
+  readonly checkoutRoot?: string | null
   /** Full ref (`refs/heads/x`, `refs/remotes/o/x`). The remote delete needs it
    * to name the exact tracking ref: the host resolves remote + branch from the
    * configured remotes rather than guessing at a slash. */
@@ -139,7 +141,7 @@ type MenuSeed<T> = Omit<T, 'sessionId' | 'owner' | 'repo' | 'checkoutRoot'> & { 
 export type MenuValueSeed =
   | MenuSeed<TreeTargetValue>
   | MenuSeed<ImageTargetValue>
-  | MenuSeed<BranchTargetValue>
+  | (MenuSeed<BranchTargetValue> & Pick<BranchTargetValue, 'checkoutRoot'>)
   | MenuSeed<CommitTargetValue>
   | MenuSeed<ChangeTargetValue>
   | MenuSeed<ChangeDirTargetValue>

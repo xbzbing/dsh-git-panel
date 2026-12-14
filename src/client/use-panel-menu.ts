@@ -117,6 +117,8 @@ export function usePanelMenu(inputs: PanelMenuInputs): PanelMenu {
         kind,
         () => ({ repo: repoRef.current, ...value, sessionId, owner: ownerId,
           ...(kind === MENU_KIND.change ? { checkoutRoot: snapshot()?.root ?? null } : {}),
+          ...(kind === MENU_KIND.branch && 'checkoutRoot' in value
+            ? { checkoutRoot: snapshot()?.root === value.checkoutRoot ? value.checkoutRoot : null } : {}),
         }) as GitMenuValue,
         handlers,
       )

@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseRemote, classifyHost, parsePrimaryRemote, parseFetchRemotes, planAction, classifyActionFailure, isSafeRemoteName } from '../../lib/testkit.mjs'
+import { classifyPushFailure } from '../../lib/host/push-result.js'
 
 test('parseRemote collapses every URL shape to one https page link', () => {
   const cases = [
@@ -104,14 +105,14 @@ test('classifyActionFailure maps a diverged fast-forward refusal to not-ff', () 
   assert.equal(out.code, 'not-ff')
 })
 
-test('push plans a plain git push (never --force)', () => {
+test('push follows reachable annotated tags without forcing', () => {
   const plan = planAction({ kind: 'push' }, false)
-  assert.deepEqual(plan, { argv: [['git', 'push']] })
+  assert.deepEqual(plan, { argv: [['git', 'push', '--porcelain', '--follow-tags']] })
   assert.ok(!JSON.stringify(plan).includes('force'))
 })
 
-test('publish plans push -u <remote> HEAD and revalidates the remote name', () => {
-  assert.deepEqual(planAction({ kind: 'publish', remote: 'origin' }, false), { argv: [['git', 'push', '-u', 'origin', 'HEAD']] })
+test('publish sets upstream, follows annotated tags and revalidates the remote name', () => {
+  assert.deepEqual(planAction({ kind: 'publish', remote: 'origin' }, false), { argv: [['git', 'push', '--porcelain', '--follow-tags', '-u', 'origin', 'HEAD']] })
   // A hostile remote name never reaches the option position.
   assert.equal(planAction({ kind: 'publish', remote: '--upload-pack=evil' }, false).error, 'invalid-name')
 })
@@ -124,6 +125,37 @@ test('isSafeRemoteName accepts git remote names and rejects option injection', (
   assert.equal(isSafeRemoteName('--upload-pack=x'), false)
   assert.equal(isSafeRemoteName(''), false)
   assert.equal(isSafeRemoteName('a b'), false)
+  assert.equal(isSafeRemoteName('origin\n'), false)
+  assert.equal(isSafeRemoteName(null), false)
+})
+
+test('push receipts distinguish changes from up-to-date rows and remote failure reasons', () => {
+  const receipt = (rows, options = {}) => classifyPushFailure({
+    exitCode: 1, stdoutLossy: false,
+    stdout: `To https://tester:secret@example.invalid/repo\n${rows.join('\n')}\n`,
+    stderr: 'error: failed to push some refs\nhint: use git pull before pushing again\n', ...options,
+  })
+  const unchanged = '=\trefs/heads/main:refs/heads/main\t[up to date]'
+  const tag = '!\trefs/tags/v1:refs/tags/v1\t[remote rejected] (hook declined)'
+  const branch = '!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)'
+  const nonBranch = '!\trefs/notes/test:refs/notes/test\t[rejected] (fetch first)'
+  const updated = ' \trefs/heads/main:refs/heads/main\t1c89ab..6dadb0'
+  const custom = '!\trefs/heads/other:refs/heads/other\t[remote rejected] (https://tester:secret@example.invalid)'
+  assert.deepEqual(receipt([unchanged, tag]), { code: 'push-tag-rejected', message: 'Rejected: refs/tags/v1 (remote hook declined)' })
+  assert.equal(receipt([branch]).code, 'push-non-fast-forward')
+  assert.equal(receipt([nonBranch]).code, 'git-error')
+  assert.equal(receipt([updated, custom]).code, 'push-partial')
+  assert.match(receipt([updated, custom]).message, /Updated: refs\/heads\/main.*Rejected: refs\/heads\/other/)
+  assert.doesNotMatch(receipt([updated, custom]).message, /secret|example\.invalid|git pull/)
+  assert.equal(receipt([updated, tag], { stdoutLossy: true }).code, 'git-error')
+  assert.equal(receipt([updated, tag], { stdout: `To remote\n${updated}\n${tag}` }).code, 'git-error')
+  assert.equal(receipt([updated, tag], { stdout: `${updated}\n${tag}\n` }).code, 'git-error')
+  assert.equal(receipt([tag, 'X\trefs/tags/v2:refs/tags/v2\t[unknown]']).code, 'git-error')
+  assert.equal(receipt([updated, tag, 'X\trefs/tags/v2:refs/tags/v2\t[unknown]']).code, 'git-error')
+  const auth = receipt([], { stderr: "fatal: Authentication failed for 'https://user:toy@credential@example.invalid/repo'" })
+  assert.equal(auth.code, 'auth-failed')
+  assert.match(auth.message, /https:\/\/example\.invalid/)
+  assert.doesNotMatch(auth.message, /toy|credential/)
 })
 
 test('classifyActionFailure maps a rejected push to push-rejected', () => {

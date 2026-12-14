@@ -15,7 +15,7 @@ import { spawn as nodeSpawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { snapshotForSession, runAction, runQuery, createGitRunner, planAction, DEFAULT_CONFIG, normalizeConfig } from '../../lib/host/index.js'
 import plugin from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
@@ -3094,7 +3094,7 @@ test('push-preview reports the outgoing scope (commits/files/+-lines)', async ()
   }
 })
 
-test('push advances the upstream when strictly ahead', async () => {
+test('push advances upstream and only follows missing reachable annotated tags', async () => {
   const { writeFileSync } = await import('node:fs')
   const base = mkdtempSync(join(tmpdir(), 'gp-push-act-'))
   const origin = join(base, 'origin.git')
@@ -3109,8 +3109,20 @@ test('push advances the upstream when strictly ahead', async () => {
     await runGit(a, ['commit', '-qm', 'c1'])
     await runGit(a, ['branch', '-M', 'main'])
     await runGit(a, ['push', '-q', '-u', 'origin', 'main'])
+    await runGit(a, ['config', 'push.followTags', 'false'])
+    await runGit(a, ['tag', '-a', '-m', 'published', 'existing'])
+    await runGit(a, ['push', '-q', 'origin', 'refs/tags/existing'])
+    const remote = (args) => execFileSync('git', ['--git-dir', origin, ...args], { encoding: 'utf8' }).trim()
+    const originalTag = remote(['rev-parse', 'refs/tags/existing'])
+    await runGit(a, ['tag', '-a', '-m', 'release', 'reachable'])
+    await runGit(a, ['tag', 'lightweight'])
+    await runGit(a, ['checkout', '-qb', 'other'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'unpushed side'])
+    await runGit(a, ['tag', '-a', '-m', 'side', 'unreachable'])
+    await runGit(a, ['checkout', '-q', 'main'])
     writeFileSync(join(a, 'f1.txt'), 'x\ny\n')
     await runGit(a, ['commit', '-aqm', 'c2'])
+    await runGit(a, ['tag', '-fa', '-m', 'different', 'existing'])
     const res = await runAction(depsAt(a), DEFAULT_CONFIG, { sessionId: SID, action: { kind: 'push' } })
     assert.equal(res.ok, true)
     // Origin now points at the local tip; the snapshot is back to synced.
@@ -3119,6 +3131,8 @@ test('push advances the upstream when strictly ahead', async () => {
     assert.equal(remoteTip, local, 'origin/main fast-forwarded to the pushed tip')
     assert.equal(res.snapshot.ahead, 0)
     assert.equal(res.snapshot.behind, 0)
+    assert.equal(remote(['tag', '--list']), 'existing\nreachable')
+    assert.equal(remote(['rev-parse', 'refs/tags/existing']), originalTag, 'same-name remote tag is skipped')
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
@@ -3138,6 +3152,7 @@ test('publish creates the remote branch and sets upstream (push -u)', async () =
     await runGit(a, ['add', 'f1.txt'])
     await runGit(a, ['commit', '-qm', 'c1'])
     await runGit(a, ['branch', '-M', 'feature/x'])
+    await runGit(a, ['tag', '-a', '-m', 'release', 'v1.0'])
     // No upstream yet: snapshot reflects that before publishing.
     const before = await snapshotForSession(depsAt(a), DEFAULT_CONFIG, SID)
     assert.equal(before.ok, true)
@@ -3149,8 +3164,254 @@ test('publish creates the remote branch and sets upstream (push -u)', async () =
     const local = execFileSync('git', ['-C', a, 'rev-parse', 'HEAD']).toString().trim()
     assert.equal(remoteTip, local)
     assert.equal(res.snapshot.hasUpstream, true, 'upstream set after publish')
+    assert.equal(execFileSync('git', ['--git-dir', origin, 'tag', '--list'], { encoding: 'utf8' }).trim(), 'v1.0')
   } finally {
     rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('push reports a tag that arrived while the remote branch refused a non-fast-forward', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-push-stale-tag-'))
+  try {
+    const a = join(base, 'work')
+    const peer = join(base, 'peer')
+    const origin = join(base, 'origin.git')
+    await runGit(base, ['init', '-q', '--bare', '-b', 'main', origin])
+    await runGit(base, ['clone', '-q', origin, a])
+    await runGit(a, ['config', 'user.email', 't@t.co'])
+    await runGit(a, ['config', 'user.name', 'Tester'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'base'])
+    await runGit(a, ['push', '-q', '-u', 'origin', 'main'])
+    await runGit(base, ['clone', '-q', origin, peer])
+    await runGit(peer, ['config', 'user.email', 't@t.co'])
+    await runGit(peer, ['config', 'user.name', 'Tester'])
+    await runGit(peer, ['commit', '--allow-empty', '-qm', 'peer advanced'])
+    await runGit(peer, ['push', '-q'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'local advanced'])
+    await runGit(a, ['tag', '-a', '-m', 'reachable', 'v1'])
+    const rev = (dir, ref) => execFileSync('git', ['-C', dir, 'rev-parse', ref], { encoding: 'utf8' }).trim()
+    const push = () => runAction(depsAt(a), DEFAULT_CONFIG, { sessionId: SID, action: { kind: 'push' } })
+    const result = await push()
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'push-partial')
+    assert.match(result.error.message, /Updated: refs\/tags\/v1.*Rejected: refs\/heads\/main \(non-fast-forward\)/)
+    assert.equal(rev(origin, 'refs/heads/main'), rev(peer, 'HEAD'))
+    assert.equal(rev(origin, 'refs/tags/v1'), rev(a, 'refs/tags/v1'))
+
+    const again = await push()
+    assert.equal(again.ok, false)
+    assert.equal(again.error.code, 'push-non-fast-forward', 'now only the stale branch is rejected; no tag changes')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('publish preserves branch creation and upstream tracking when a tag is refused', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-publish-protected-tag-'))
+  try {
+    const a = join(base, 'work')
+    const origin = join(base, 'origin.git')
+    await runGit(base, ['init', '-q', '--bare', origin])
+    await runGit(base, ['init', '-q', '-b', 'main', a])
+    await runGit(a, ['config', 'user.email', 't@t.co'])
+    await runGit(a, ['config', 'user.name', 'Tester'])
+    await runGit(a, ['remote', 'add', 'origin', origin])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'first'])
+    await runGit(a, ['tag', '-a', '-m', 'protected', 'protected'])
+    // Use per-ref update policy so Git can accept the branch and reject the tag.
+    const hooks = join(base, 'hooks')
+    await mkdir(hooks)
+    await runGit(origin, ['config', 'core.hooksPath', hooks])
+    await writeFile(join(hooks, 'update'), '#!/bin/sh\n[ "$1" != refs/tags/protected ]\n', { mode: 0o755 })
+    const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+    const d = depsAt(a)
+    const result = await runAction(d, DEFAULT_CONFIG, { sessionId: SID, action: { kind: 'publish', remote: 'origin' } })
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'push-partial')
+    assert.match(result.error.message, /Updated: refs\/heads\/main.*Rejected: refs\/tags\/protected/)
+    assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), git(a, 'rev-parse', 'HEAD'))
+    assert.equal(git(a, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main')
+    assert.equal(git(origin, 'tag', '--list'), '')
+
+    const retry = await runAction(d, DEFAULT_CONFIG, { sessionId: SID, action: { kind: 'push' } })
+    assert.equal(retry.ok, false)
+    assert.equal(retry.error.code, 'push-tag-rejected', 'an unchanged branch does not count as an update')
+    assert.match(retry.error.message, /refs\/tags\/protected/)
+    assert.doesNotMatch(retry.error.message, /fetch|git pull/i)
+
+    await runGit(a, ['branch', '--unset-upstream'])
+    const republish = await runAction(d, DEFAULT_CONFIG, { sessionId: SID, action: { kind: 'publish', remote: 'origin' } })
+    assert.equal(republish.ok, false)
+    assert.equal(republish.error.code, 'push-tag-rejected', 'an up-to-date branch with new tracking config does not count as a remote update')
+    assert.equal(git(a, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main', 'publish still installs upstream for an up-to-date branch')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('tag-push touches only the selected tag and remote, even on detached HEAD', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-tag-push-'))
+  try {
+    const a = join(base, 'work')
+    const origin = join(base, 'origin.git')
+    const fork = join(base, 'fork repo.git')
+    await runGit(base, ['init', '-q', '-b', 'main', a])
+    await runGit(base, ['init', '-q', '--bare', origin])
+    await runGit(base, ['init', '-q', '--bare', fork])
+    await runGit(a, ['config', 'user.email', 't@t.co'])
+    await runGit(a, ['config', 'user.name', 'Tester'])
+    await runGit(a, ['config', 'push.followTags', 'true'])
+    await runGit(a, ['remote', 'add', 'origin', origin])
+    await runGit(a, ['remote', 'add', 'my/fork', origin])
+    await runGit(a, ['remote', 'set-url', '--push', 'my/fork', fork])
+    await runGit(a, ['config', 'remote.my/fork.mirror', 'true'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'first'])
+    await runGit(a, ['tag', 'release/v1'])
+    await runGit(a, ['tag', '-a', '-m', 'an annotation', 'release/v2'])
+    await runGit(a, ['tag', '-a', '-m', 'not selected', 'other'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'second'])
+    await runGit(a, ['branch', 'release/v1'])
+    await runGit(a, ['branch', 'branch-only'])
+    await runGit(a, ['checkout', '-q', '--detach'])
+    const refs = (dir) => execFileSync('git', ['--git-dir', dir, 'for-each-ref', '--format=%(refname)'], { encoding: 'utf8' }).trim()
+    const rev = (dir, ref) => execFileSync('git', ['-C', dir, 'rev-parse', ref], { encoding: 'utf8' }).trim()
+    const d = depsAt(a)
+    const before = await snapshotForSession(d, DEFAULT_CONFIG, SID)
+    assert.equal(before.ok, true)
+    assert.equal(before.value.branch, null)
+    assert.deepEqual(before.value.pushRemotes, ['my/fork', 'origin'])
+    const expectedRoot = realpathSync.native(a)
+    const push = (name, overrides = {}) => runAction(d, DEFAULT_CONFIG, {
+      sessionId: SID, action: { kind: 'tag-push', name, remote: 'my/fork', expectedRoot, ...overrides },
+    })
+    for (const [name, overrides, code] of [
+      ['release/v1', { remote: 'unconfigured' }, 'not-found'],
+      ['release/v1', { expectedRoot: base }, 'invalid-repo'],
+      ['release/v1', { remote: '--all' }, 'invalid-name'],
+      ['release/v1:refs/heads/main', {}, 'invalid-name'],
+      ['branch-only', {}, 'not-found'],
+    ]) {
+      const failed = await push(name, overrides)
+      assert.equal(failed.ok, false)
+      assert.equal(failed.error.code, code)
+    }
+    await runGit(a, ['config', 'remotes.origin', 'my/fork'])
+    const group = await push('release/v1', { remote: 'origin' })
+    assert.equal(group.ok, false)
+    assert.match(group.error.message, /remote group/)
+    await runGit(a, ['config', '--unset', 'remotes.origin'])
+    assert.equal(refs(fork), '', 'no remote writes on preflight refusal')
+    const lightOid = rev(a, 'refs/tags/release/v1')
+    assert.deepEqual(await push('release/v1'), { ok: true, kind: 'tag-pushed' })
+    assert.equal(refs(fork), 'refs/tags/release/v1')
+    assert.equal(rev(fork, 'refs/tags/release/v1'), lightOid, 'selected tag, not the same-name branch')
+    assert.deepEqual(await push('release/v2'), { ok: true, kind: 'tag-pushed' })
+    assert.equal(refs(fork), 'refs/tags/release/v1\nrefs/tags/release/v2')
+    assert.equal(rev(fork, 'refs/tags/release/v2'), rev(a, 'refs/tags/release/v2'), 'annotation object is preserved')
+    assert.equal((await push('release/v2')).ok, true, 'an identical remote tag is a successful no-op')
+    await runGit(a, ['tag', '-f', 'release/v1'])
+    const conflict = await push('release/v1')
+    assert.deepEqual(conflict, { ok: false, error: { code: 'tag-exists-remote' } })
+    assert.equal(rev(fork, 'refs/tags/release/v1'), lightOid)
+    assert.equal(refs(origin), '', 'the fetch URL and other remote are untouched')
+    assert.equal(execFileSync('git', ['-C', a, 'config', '--get', 'remote.my/fork.mirror'], { encoding: 'utf8' }).trim(), 'true', 'repository config was not changed')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('tag-push accepts an effective global remote, rewrite rules and a pushurl-only remote', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'gp-tag-push-config-'))
+  try {
+    const a = join(base, 'work')
+    const origin = join(base, 'origin.git')
+    const other = join(base, 'other.git')
+    const globalConfig = join(base, 'global.config')
+    const separateConfig = join(base, 'separate.config')
+    await runGit(base, ['init', '-q', '--bare', origin])
+    await runGit(base, ['init', '-q', '--bare', other])
+    await runGit(base, ['init', '-q', '-b', 'main', a])
+    await runGit(a, ['config', 'user.email', 't@t.co'])
+    await runGit(a, ['config', 'user.name', 'Tester'])
+    await runGit(a, ['config', '--file', globalConfig, 'remote.Team/Global.url', 'fetch-alias:other.git'])
+    await runGit(a, ['config', '--file', globalConfig, `url.${other}.insteadOf`, 'fetch-alias:other.git'])
+    await runGit(a, ['config', '--file', globalConfig, `url.${origin}.pushInsteadOf`, 'fetch-alias:other.git'])
+    await runGit(a, ['config', 'remote.pushonly.pushurl', other])
+    await runGit(a, ['config', 'remote.noaddress.fetch', '+refs/heads/*:refs/remotes/noaddress/*'])
+    await runGit(a, ['config', '--file', globalConfig, 'remote.cleared.url', origin])
+    await runGit(a, ['config', 'remote.cleared.url', ''])
+    await runGit(a, ['config', '--file', separateConfig, 'user.name', 'Standalone profile'])
+    await runGit(a, ['commit', '--allow-empty', '-qm', 'first'])
+    await runGit(a, ['tag', 'v1'])
+    await runGit(a, ['tag', 'v2'])
+    const d = depsAt(a)
+    const calls = []
+    const wrapped = {
+      ...d,
+      run: {
+        run(argv, opts) {
+          calls.push(argv)
+          return d.run.run(argv, { ...opts, env: { GIT_CONFIG: separateConfig, GIT_CONFIG_GLOBAL: globalConfig, ...opts.env } })
+        },
+      },
+    }
+    const push = (name, remote) => runAction(wrapped, DEFAULT_CONFIG, {
+      sessionId: SID, action: { kind: 'tag-push', name, remote, expectedRoot: realpathSync.native(a) },
+    })
+    for (const remote of ['team/Global', 'noaddress', 'cleared']) {
+      assert.equal((await push('v1', remote)).error?.code, 'not-found', remote)
+    }
+    assert.ok(!calls.some((argv) => argv.includes('push')), 'no write command for unverified addresses or inexact names')
+    assert.deepEqual(await push('v1', 'Team/Global'), { ok: true, kind: 'tag-pushed' })
+    assert.deepEqual(await push('v2', 'pushonly'), { ok: true, kind: 'tag-pushed' })
+    assert.equal(execFileSync('git', ['-C', origin, 'tag', '--list'], { encoding: 'utf8' }).trim(), 'v1')
+    assert.equal(execFileSync('git', ['-C', other, 'tag', '--list'], { encoding: 'utf8' }).trim(), 'v2')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('tag-push refuses clipped destination probes and never samples after exit zero', async () => {
+  const dir = await freshRepo('gp-tag-push-receipt-')
+  try {
+    await runGit(dir, ['tag', 'v1'])
+    const d = depsAt(dir)
+    const request = { sessionId: SID, action: { kind: 'tag-push', name: 'v1', remote: 'origin', expectedRoot: realpathSync.native(dir) } }
+    const good = { exitCode: 0, stdout: '', stderr: '', cancelled: false, timedOut: false, stdoutLossy: false }
+    for (const [list, address, code] of [
+      [{ stdout: 'origin\n', stdoutLossy: true }, {}, 'git-error'],
+      [{ stdout: 'origin' }, {}, 'git-error'],
+      [{ stdout: 'other\n' }, {}, 'not-found'],
+      [{ stdout: 'origin\n', exitCode: 2 }, {}, 'git-error'],
+      [{ stdout: 'origin\n' }, { stdout: 'remote.origin.url\nrepo.git\0', stdoutLossy: true }, 'git-error'],
+      [{ stdout: 'origin\n' }, { stdout: 'remote.origin.url\nrepo.git' }, 'git-error'],
+      [{ stdout: 'origin\n' }, { stdout: 'remote.origin.url\nrepo.git\0' }, undefined],
+    ]) {
+      let pushed = false
+      const seen = []
+      const run = {
+        run(argv, opts) {
+          if (pushed) throw new Error('post-push snapshot simulated failure')
+          seen.push(argv)
+          if (argv[1] === 'remote') return Promise.resolve({ ...good, ...list })
+          if (argv[1] === 'config' && argv.includes('--name-only')) return Promise.resolve({ ...good, exitCode: 1 })
+          if (argv[1] === 'config' && argv.includes('--get-regexp')) return Promise.resolve({ ...good, ...address })
+          if (argv.includes('push')) {
+            pushed = true
+            assert.deepEqual(argv.slice(0, 4), ['git', '-c', 'remote.origin.mirror=false', 'push'])
+            return Promise.resolve(good)
+          }
+          return d.run.run(argv, opts)
+        },
+      }
+      const result = await runAction({ ...d, run }, DEFAULT_CONFIG, request)
+      assert.equal(pushed, code === undefined)
+      if (code === undefined) assert.deepEqual(result, { ok: true, kind: 'tag-pushed' })
+      else assert.equal(result.error?.code, code)
+      assert.ok(!seen.some((argv) => argv.join(' ') === 'git rev-parse --verify HEAD'))
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -4070,7 +4331,7 @@ test('the snapshot declares the menu capabilities', async () => {
   const res = await snapshotForSession(deps(), DEFAULT_CONFIG, SID)
   assert.equal(res.ok, true)
   assert.deepEqual(res.value.capabilities, {
-    revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true,
+    revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, tagPush: true,
     branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true,
   })
 })

@@ -33,6 +33,8 @@ export interface OverviewMenuCommands {
   readonly filterRef: (ref: string | null) => void
   /** Open the "create tag here" form for one commit. */
   readonly openTagCreate: (value: CommitTargetValue) => void
+  /** Push the exact tag to one configured remote, or open the remote chooser. */
+  readonly pushTag: (value: BranchTargetValue, name: string, remotes: readonly string[], notify: (text: string, success: boolean) => void) => void
   /** Open the revert confirmation for one commit (moves no ref). */
   readonly openRevert: (value: CommitTargetValue) => void
   /** Open the reset confirmation for one commit (three modes). */
@@ -99,7 +101,11 @@ export interface OverviewMenuFacts {
    * `master` can coexist); absent while the branch list is still loading. */
   readonly flowDevelop?: string | null
   readonly flowMains?: readonly string[]
+  /** Available only for the captured tag on an aligned, capable checkout. */
+  readonly tagPushRemotes?: readonly string[] | undefined
 }
+
+const TAG_REF_PREFIX = 'refs/tags/'
 
 /** Branch-row entries: switch, create / merge (issue #118), history filter,
  * copy, then the fenced delete entries. */
@@ -112,6 +118,19 @@ export function branchMenuActions(
   // that address a local branch are gated on `isTag` explicitly rather than
   // relying on a silent no-op lookup.
   const isBranch = value.isTag !== true
+  const remotes = facts.tagPushRemotes
+  // Git's short display name can differ when a branch and tag share a name.
+  const tag = !isBranch && value.ref?.startsWith(TAG_REF_PREFIX) === true ? value.ref.slice(TAG_REF_PREFIX.length) : ''
+  if (tag !== '' && remotes !== undefined && remotes.length > 0) {
+    group.push({
+      id: 'push-tag',
+      label: remotes.length === 1 ? env.t('tag.pushTo', { remote: remotes[0]! }) : env.t('tag.pushChoose'),
+      icon: menuIcon('tag'),
+      disabled: facts.busy,
+      failureLabel: env.t('common.operationFailed'),
+      run: () => cmds.pushTag(value, tag, remotes, (text, success) => env.menus?.notify(text, success)),
+    })
+  }
   if (isBranch && !value.isCurrent) {
     group.push({
       id: 'switch-branch',

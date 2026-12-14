@@ -21,6 +21,7 @@ function commands(log) {
     switchBranch: (value) => log.push(['switch', value.name]),
     filterRef: (ref) => log.push(['filter', ref]),
     openTagCreate: (value) => log.push(['tag', value.hash]),
+    pushTag: (value, name, remotes) => log.push(['pushTag', value.ref, name, remotes]),
     openBranchDelete: (value) => log.push(['delete', value.name]),
     openRemoteBranchDelete: (value) => log.push(['deleteRemote', value.ref]),
     openBranchCreate: (target) => log.push(['create', target.start, target.label]),
@@ -133,6 +134,25 @@ test('a tag row shares the branch menu but offers no branch delete', () => {
   const actions = branchMenuActions({ ...branch, isTag: true }, env(), commands([]), { busy: false, branchDelete: true })
   assert.ok(!actions.some((a) => a.id === 'delete-branch'))
   assert.deepEqual(actions.map((a) => a.id), ['show-history', 'copy-branch'], 'neither branch-only entry is offered')
+})
+
+test('tag push uses the canonical ref, not a potentially ambiguous display name', () => {
+  const log = []
+  const translate = { ...env(), t: (key, params) => `${key}${params?.remote ? `:${params.remote}` : ''}` }
+  const tag = { ...branch, name: 'tags/release/v1', isTag: true, ref: 'refs/tags/release/v1' }
+  const facts = { busy: false, currentBranch: null, tagPushRemotes: ['team/publish'] }
+  const push = branchMenuActions(tag, translate, commands(log), facts).find((a) => a.id === 'push-tag')
+  assert.equal(push.label, 'tag.pushTo:team/publish')
+  assert.equal(push.disabled, false, 'detached HEAD is not a blocker')
+  void push.run()
+  assert.deepEqual(log, [['pushTag', 'refs/tags/release/v1', 'release/v1', ['team/publish']]])
+  const choose = branchMenuActions(tag, translate, commands(log), { ...facts, busy: true, tagPushRemotes: ['backup', 'origin'] }).find((a) => a.id === 'push-tag')
+  assert.equal(choose.label, 'tag.pushChoose')
+  assert.equal(choose.disabled, true)
+  for (const row of [branch, { ...tag, ref: undefined }, { ...tag, ref: 'refs/heads/release/v1' }]) {
+    assert.ok(!branchMenuActions(row, env(), commands([]), facts).some((a) => a.id === 'push-tag'))
+  }
+  assert.ok(!branchMenuActions(tag, env(), commands([]), { ...facts, tagPushRemotes: [] }).some((a) => a.id === 'push-tag'))
 })
 
 test('a commit row copies its identities, quotes it, then the write dialogs', () => {

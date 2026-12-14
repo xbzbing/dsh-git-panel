@@ -39,7 +39,7 @@ import { TipSuppressedContext } from './tip-context.js'
 import { ChangesToolbar } from './ChangesToolbar.js'
 import { PublishModal } from './PublishModal.js'
 import { SetUpstreamModal } from './SetUpstreamModal.js'
-import { canPush, canSetUpstream, canSync } from './push-policy.js'
+import { canPush, canSetUpstream, canSync, withFollowTagsHint } from './push-policy.js'
 import { pushSkipReason, runCommitPush, type CommitPushSkip } from './commit-push.js'
 import { isCommitShortcut, ownsTypedText } from './commit-shortcut.js'
 import { commitModeFor, rememberCommitMode, type CommitMode } from './commit-mode.js'
@@ -819,7 +819,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // same split (only one of them is mounted at a time), so the caret cannot
   // disappear with the fold. `extraClass` carries the bar's test/CSS hook.
   const commitSplit = (extraClass: string): JSX.Element => h('div', { key: 'commit', className: 'gp-commit-split' }, [
-    h(ShortTip, { key: 'main', label: t(commitMode === 'commit-push' ? 'commit.commitPushTip' : 'commit.commit'), side: 'top', children: h('button', {
+    h(ShortTip, { key: 'main', label: commitMode === 'commit-push' ? withFollowTagsHint(snapshot, t('commit.commitPushTip'), t) : t('commit.commit'), side: 'top', children: h('button', {
       type: 'button',
       className: `gp-btn gp-btn--primary gp-commit-split__main${extraClass === '' ? '' : ` ${extraClass}`}`,
       disabled: commitDisabled,
@@ -1025,7 +1025,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         if (!canSetUpstream(snapshot)) return
         setSetUpstreamOpen(true)
       },
-      onPublish: () => { hideTip(); setPublishOpen(true) },
+      onPublish: () => { hideTip(); setError(null); setPublishOpen(true) },
       onRefresh, t,
     }),
     // Inline failure, dismissible: provider errors can be long and wrap, so the
@@ -1143,7 +1143,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
       onError: setError,
       t,
     }) : null,
-    publishOpen ? h(PublishModal, { key: 'remote-publish', snapshot, onAction, onClose: () => setPublishOpen(false), onBusyChange: setPublishBusy, t }) : null,
+    publishOpen ? h(PublishModal, { key: 'remote-publish', snapshot, onAction, onClose: () => setPublishOpen(false), onReport: setError, onBusyChange: setPublishBusy, t }) : null,
     setUpstreamOpen ? h(SetUpstreamModal, { key: 'remote-set-upstream', snapshot, onAction, onClose: () => setSetUpstreamOpen(false), onBusyChange: setSetUpstreamBusy, t }) : null,
     stashPushOpen ? h(StashPushModal, { key: 'push', onClose: () => setStashPushOpen(false), onStash: stashPush, error, t }) : null,
     stashDrop !== null ? renderConfirmModal({

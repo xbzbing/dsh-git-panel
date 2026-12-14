@@ -10,6 +10,8 @@
  * each cleanup. `restoreRef` names the control to hand focus back to when the
  * opener itself is unmounted while the dialog is open; the ref is read after
  * the commit, so it points at the control that has just been re-rendered.
+ * `restoreFocus` overrides that default for dialogs whose true launcher can
+ * differ from the focused element, or that must decline restoration on unmount.
  *
  * Keys inside a `KEYS_OWNER_ATTR` subtree (the file editor) are offered to
  * that subtree first: the capture listener lets Tab / Escape through, and a
@@ -76,9 +78,11 @@ export function useDialogFocus(
   initialFocusRef?: RefObject<HTMLElement | null>,
   restoreRef?: RefObject<HTMLElement | null>,
   escape = true,
+  restoreFocus?: () => void,
 ): void {
   const closeRef = useRef(onClose)
-  useLayoutEffect(() => { closeRef.current = onClose })
+  const restoreFocusRef = useRef(restoreFocus)
+  useLayoutEffect(() => { closeRef.current = onClose; restoreFocusRef.current = restoreFocus })
 
   useEffect(() => {
     const root = containerRef.current
@@ -150,8 +154,9 @@ export function useDialogFocus(
       if (escape) root?.removeAttribute(OVERLAY_ATTR)
       // Reading the ref here is the point: the named control is re-rendered by
       // the same commit that closes the dialog, so its node only exists now.
+      if (restoreFocusRef.current !== undefined) restoreFocusRef.current()
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      ;(restoreRef?.current ?? opener)?.focus()
+      else (restoreRef?.current ?? opener)?.focus()
     }
   }, [containerRef, initialFocusRef, restoreRef, escape])
 }

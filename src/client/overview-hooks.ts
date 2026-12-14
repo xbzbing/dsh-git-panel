@@ -66,13 +66,15 @@ function detailFromShow(show: { commit: GitCommit | null; body: string; stats: r
  * Left column: branch/tag tree + author list. Reloads on `queryKey` (commit
  * landed / poll) and on mount; a fetch failure surfaces `treeError` with retry.
  */
-export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKey: QueryKey, visible = true): {
+export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKey: QueryKey, visible = true, root?: string): {
   tree: BranchTree | null
+  tagsCurrent: boolean
   treeError: boolean
   authors: readonly string[]
   reload: () => void
 } {
   const [tree, setTree] = useState<BranchTree | null>(null)
+  const [tagSource, setTagSource] = useState<{ remote: GitPanelRemote; sessionId: string; root: string | undefined } | null>(null)
   const [treeError, setTreeError] = useState(false)
   const [authors, setAuthors] = useState<readonly string[]>([])
 
@@ -86,6 +88,7 @@ export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKe
     const branches = queryAs(branchesRes, 'branches')
     const tags = queryAs(tagsRes, 'tags')
     if (branches === null) { setTreeError(true); return }
+    if (tags !== null) setTagSource({ remote, sessionId, root })
     setTree({
       current: branches.current,
       defaultBranch: branches.defaultBranch,
@@ -102,7 +105,10 @@ export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKe
     setAuthors(result?.authors ?? [])
   }, () => setTreeError(true))
 
-  return { tree, treeError, authors, reload }
+  // The previous list stays visible while the new checkout loads, but it
+  // cannot authorize an isolated write against the newly selected checkout.
+  const tagsCurrent = tagSource?.remote === remote && tagSource.sessionId === sessionId && tagSource.root === root
+  return { tree, tagsCurrent, treeError, authors, reload }
 }
 
 /** Hidden (non-visible) topology nodes kept across pages. Visible commits never

@@ -30,7 +30,12 @@ export function opErrorText(code: string, message: string | undefined, t: OpT): 
     case 'cwd-unavailable': return t('error.noCwd')
     case 'local-changes-block': return t('error.localChangesBlock')
     case 'not-ff': return t('error.notFastForward')
+    // Older hosts also used push-rejected for hook/policy failures. Only the
+    // dedicated porcelain verdict is evidence that pulling first may help.
     case 'push-rejected': return t('error.pushRejected')
+    case 'push-non-fast-forward': return t('error.pushNonFastForward')
+    case 'push-partial': return t('error.pushPartial', { detail: message ?? '' }).trim()
+    case 'push-tag-rejected': return t('error.pushTagRejected', { detail: message ?? '' }).trim()
     case 'upstream-changed': return t('error.upstreamChanged')
     // A flow finish refused before writing: the remote upstream holds commits
     // the local flow branch does not have, so deleting it would drop them.
@@ -51,6 +56,7 @@ export function opErrorText(code: string, message: string | undefined, t: OpT): 
     // `git branch` refused a taken name: nothing was created (issue #118).
     case 'branch-exists': return t('error.branchExists')
     case 'tag-exists': return t('error.tagExists')
+    case 'tag-exists-remote': return t('error.tagExistsRemote')
     // A merge conflicted and the host auto-aborted it (the panel has no
     // conflict UI), so the work tree is back to the pre-merge state; the
     // "stuck" half says the abort itself failed and the repo is mid-merge.
@@ -184,6 +190,8 @@ export interface ModalShellProps {
   trapFocus?: boolean
   /** Stable return target, read on close when an async completion changes the opener. */
   restoreFocusRef?: RefObject<HTMLElement | null>
+  /** Override restoration when opening and closing a dialog are scoped to a menu trigger. */
+  restoreFocus?: () => void
   /** A modifier class for the frame (`gp-modal--sm` stays): a dialog whose body
    * is a list rather than a form sizes and pads itself through it. */
   variant?: string
@@ -206,7 +214,7 @@ export function renderModalShell(props: ModalShellProps): JSX.Element | null {
   return h(ModalShell, { ...props, key: props.portalKey })
 }
 
-function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, busyLabel, overlay, portalKey, container, trapFocus, restoreFocusRef, variant, contained = false, t }: ModalShellProps): JSX.Element {
+function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, busyLabel, overlay, portalKey, container, trapFocus, restoreFocusRef, restoreFocus, variant, contained = false, t }: ModalShellProps): JSX.Element {
   // Busy is declared, never inferred: an overlay only exists for dialogs that
   // also pass a label, and inferring from it left reset/revert/tag-delete
   // dismissible mid-flight (their error line then had no dialog to render in).
@@ -218,7 +226,7 @@ function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, 
   // Escape stays with this shell (it knows about `busy`) unless it traps focus:
   // then the shared hook owns Tab, focus restore and the key, starting on the
   // safe button.
-  useDialogFocus(frameRef, onClose, trapFocus === true ? closeRef : undefined, restoreFocusRef, trapFocus === true)
+  useDialogFocus(frameRef, onClose, trapFocus === true ? closeRef : undefined, restoreFocusRef, trapFocus === true, restoreFocus)
   useLayoutEffect(() => {
     // A dialog that opens with focus still on the page leaves a keyboard user
     // tabbing through the content behind it (and screen readers announce nothing
@@ -299,6 +307,8 @@ export interface ConfirmCbs {
   /** See `ModalShellProps.container` / `trapFocus`. */
   container?: Element | null
   trapFocus?: boolean
+  /** See `ModalShellProps.restoreFocus`. */
+  restoreFocus?: () => void
   /** See `ModalShellProps.contained`. */
   contained?: boolean
   t: OpT
@@ -314,6 +324,7 @@ export function renderConfirmModal(cb: ConfirmCbs): JSX.Element | null {
     portalKey: 'confirm-modal',
     ...(cb.container !== undefined ? { container: cb.container } : {}),
     ...(cb.trapFocus !== undefined ? { trapFocus: cb.trapFocus } : {}),
+    ...(cb.restoreFocus !== undefined ? { restoreFocus: cb.restoreFocus } : {}),
     ...(cb.contained === true ? { contained: true } : {}),
     t: cb.t,
     body: [

@@ -218,6 +218,9 @@ export interface GitSnapshot {
   readonly remoteCandidates?: readonly GitRemote[]
   /** The repository's primary remote; null when none is configured. */
   readonly remote: GitRemote | null
+  /** Configured push destinations, names only. Absent when the local probe
+   * could not supply the list or the host predates single-tag push. */
+  readonly pushRemotes?: readonly string[]
   readonly lastCommit: GitCommit | null
   readonly changes: readonly GitChange[]
   /** Bounded, host-verified alternate spellings for Files status decoration,
@@ -297,6 +300,8 @@ export interface GitSnapshot {
     /** `branch-delete-remote` runs here. Kept separate from `branchDelete`:
      * deleting on a server is a network write and the client gates it alone. */
     readonly remoteBranchDelete?: true
+    /** Supports single-tag push and follows annotated tags on push/publish. */
+    readonly tagPush?: true
     /** `branch-create` runs here (same reasoning as `commitCheckout`). */
     readonly branchCreate?: true
     /** `branch-merge` runs here. */
@@ -451,12 +456,12 @@ export type GitAction =
   // refuses when a merge/rebase/cherry-pick is already in progress, and aborts
   // a conflict back to the pre-merge state (`merge-conflict` / `merge-stuck`).
   | { readonly kind: 'pull-merge' }
-  // Push the current branch to its upstream (plain `git push`, never --force).
+  // Normal `git push --follow-tags` (never --force).
   // The UI offers it only when the branch is strictly ahead (ahead>0, behind=0),
   // so the push can only fast-forward the remote; a diverged branch is refused
   // by the remote and never offered.
   | { readonly kind: 'push' }
-  // Publish a branch with no upstream: `git push -u <remote> HEAD` creates the
+  // `git push --follow-tags -u <remote> HEAD` publishes the new
   // remote branch (named after the current one) and sets it as upstream. The
   // remote name comes from the primary-remote the client already holds; the host
   // revalidates it. Offered only when the branch has no upstream yet.
@@ -472,6 +477,8 @@ export type GitAction =
   // Tag write operations (issue #12). `message` non-empty → annotated tag (-a).
   | { readonly kind: 'tag-create'; readonly name: string; readonly commit: string; readonly message?: string }
   | { readonly kind: 'tag-delete'; readonly name: string }
+  /** Push exactly one local tag to a named, configured remote, without force. */
+  | { readonly kind: 'tag-push'; readonly name: string; readonly remote: string; readonly expectedRoot: string }
   // Delete one *local* branch. `force` (git's `-D`) is only ever sent after the
   // user acknowledged that the branch has unmerged commits; the first attempt is
   // always the safe `-d`, which git refuses for a branch not fully merged. The
@@ -597,8 +604,16 @@ export type GitErrorCode =
   | 'local-changes-block'
   // A fast-forward-only pull could not fast-forward (local/remote diverged).
   | 'not-ff'
-  // A push was rejected by the remote (non-fast-forward: the remote advanced).
+  // A generic rejection in operations that do not classify a porcelain push report.
   | 'push-rejected'
+  // The porcelain report proves that the remote branch destination advanced.
+  | 'push-non-fast-forward'
+  // At least one remote ref changed, but the push did not complete successfully.
+  | 'push-partial'
+  // The push was rejected only for tag refs, with no known remote ref changes.
+  | 'push-tag-rejected'
+  // A dedicated tag push refused to replace a different remote tag object.
+  | 'tag-exists-remote'
   // The expected upstream ref changed between the probe and the destructive
   // remote deletion (the lease/CAS recheck). The finish has already integrated
   // and pushed, so the result is `flow-partial`.
@@ -754,11 +769,13 @@ export interface GitCreatedCheckout {
 export type GitActionResult =
   | {
     readonly ok: true
+    readonly kind?: undefined
     readonly snapshot: GitSnapshot
     readonly output?: string
     /** Set by `flow-start` with `worktree`: the checkout this request created. */
     readonly createdCheckout?: GitCreatedCheckout
   }
+  | { readonly ok: true; readonly kind: 'tag-pushed'; readonly output?: string }
   | { readonly ok: false; readonly error: { readonly code: GitErrorCode; readonly message?: string } }
 
 export interface GitActionRequest {

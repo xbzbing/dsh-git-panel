@@ -10,7 +10,7 @@ import type { GitAction, GitSnapshot } from './types.js'
 import type { ActionReply } from './op-runner.js'
 import type { OpT } from './ops-modals.js'
 import { renderConfirmModal } from './ops-modals.js'
-import { canSync } from './push-policy.js'
+import { canSync, withFollowTagsHint } from './push-policy.js'
 import { runSyncChain } from './sync-flow.js'
 
 export interface SyncConfirmModalProps {
@@ -26,10 +26,14 @@ export interface SyncConfirmModalProps {
   readonly t: OpT
 }
 
+function scopeOf({ root, branch, head }: GitSnapshot): string {
+  return JSON.stringify([root, branch, head])
+}
+
 export function SyncConfirmModal({ snapshot, onAction, onClose, onBusyChange, onError, t }: SyncConfirmModalProps): JSX.Element | null {
   // Root + branch + HEAD identify the checkout the user approved. The counts
   // are refreshed into the body, but a moved HEAD is a different target.
-  const scope = JSON.stringify([snapshot.root, snapshot.branch, snapshot.head])
+  const scope = scopeOf(snapshot)
   const openedScope = useRef(scope)
   const current = useRef({ scope, snapshot })
   current.current = { scope, snapshot }
@@ -66,9 +70,13 @@ export function SyncConfirmModal({ snapshot, onAction, onClose, onBusyChange, on
       if (!mounted.current) return
       if (res.ok) { onClose(); return }
       if (res.phase === 'push') {
-        // Merge landed; a second sync would create another merge commit and be
-        // rejected again. Close and let the caller explain the push half.
-        onError(t('sync.pushFailed'))
+        // The merge completed. Preserve the real reason (including a push
+        // that accepted the branch but not a tag). Accept the HEAD produced by
+        // the merge as well as the original HEAD if React hasn't rendered it yet.
+        const currentScope = current.current.scope
+        if (currentScope === openedScope.current || (res.snapshot !== undefined && currentScope === scopeOf(res.snapshot))) {
+          onError(t('sync.pushFailed', { reason: res.error ?? t('error.generic') }))
+        }
         onClose()
         return
       }
@@ -87,7 +95,7 @@ export function SyncConfirmModal({ snapshot, onAction, onClose, onBusyChange, on
 
   return renderConfirmModal({
     title: t('sync.title'),
-    body: t('sync.body', { ahead: snapshot.ahead, behind: snapshot.behind, branch: snapshot.branch ?? '' }),
+    body: withFollowTagsHint(snapshot, t('sync.body', { ahead: snapshot.ahead, behind: snapshot.behind, branch: snapshot.branch ?? '' }), t),
     confirmLabel: t('sync.confirm'),
     danger: false,
     error,

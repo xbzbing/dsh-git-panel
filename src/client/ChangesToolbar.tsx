@@ -5,7 +5,7 @@ import type { GitKey } from './locales.js'
 import type { ChangesViewMode, GitSnapshot } from './types.js'
 import { LinkIcon, ListIcon, RefreshIcon, StageAllIcon, StagePickedIcon, StashIcon, SyncIcon, TrashAllIcon, TrashIcon, TreeIcon, UnstageAllIcon, UploadIcon } from './icons.js'
 import { ShortTip } from './platform-tip.js'
-import { pushIntent } from './push-policy.js'
+import { pushIntent, withFollowTagsHint } from './push-policy.js'
 
 interface ChangesToolbarProps {
   readonly snapshot: GitSnapshot
@@ -47,7 +47,7 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
   }
   const disabled = busy || refreshing
   // The upload control carries whichever remote write this branch can take: a
-  // push when strictly ahead, a set-upstream when a remote already has the
+  // push when strictly ahead, a sync when diverged, a set-upstream when a remote already has the
   // same-named branch at HEAD, a publish when the branch has no upstream yet.
   // All intents are unavailable otherwise, so the button never reads as a dead
   // control on a freshly committed local-only branch (issue #63).
@@ -62,11 +62,9 @@ export function ChangesToolbar(props: ChangesToolbarProps): JSX.Element {
   // the tip states why it is off (issue #61).
   const remoteTip = intent === null
     ? t('changes.noRemoteTarget')
-    : intent === 'sync'
-      ? t('status.syncTitle')
-      : intent === 'set-upstream'
-        ? t('status.setUpstreamTitle')
-        : t(remoteLabel)
+    : intent === 'set-upstream'
+      ? t('status.setUpstreamTitle')
+      : withFollowTagsHint(snapshot, t(remoteLabel), t)
   const remoteAction = (): void => {
     if (intent === 'sync') props.onSync()
     else if (intent === 'set-upstream') props.onSetUpstream()

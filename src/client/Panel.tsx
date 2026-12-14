@@ -69,6 +69,7 @@ const EMPTY_OVERVIEW_COMMANDS: OverviewMenuCommands = {
   switchBranch: () => {},
   filterRef: () => {},
   openTagCreate: () => {},
+  pushTag: () => {},
   openBranchDelete: () => {},
   openRemoteBranchDelete: () => {},
   openBranchCreate: () => {},
@@ -456,6 +457,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // judging it against rows that predate the checkout (ADR-0038).
     if (worktreeStart) refetchRepos()
     if (result.ok) {
+      // An isolated tag push only changes the remote; there is no sample to publish.
+      if (result.kind === 'tag-pushed') return { ok: true }
       // Land the panel on the checkout the request created — that is the
       // workspace the user asked for (ADR-0035).
       const created = worktreeStart ? result.createdCheckout : undefined
@@ -476,14 +479,14 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       if (action.kind === 'branch-checkout') setWorktreeGen((n) => n + 1)
       return { ok: true, snapshot: result.snapshot }
     }
-    // A failed write may still have changed the work tree (e.g. a stash pop that
-    // hit a conflict applies the diff but keeps the stash); resync so the panel
-    // reflects the real state rather than the pre-action snapshot.
+    // A nonzero result can still alter the work tree or refs (e.g. a stash pop
+    // conflicts, or a push advances the branch but a tag is rejected).
     if (action.kind === 'branch-checkout' && action.stashMessage !== undefined) setWorktreeGen((n) => n + 1)
     // Only this checkout can have changed: keep the other checkouts' remembered
     // samples replayable (that is what makes switching back instant).
-    void controllerFor(sessionId).refreshRepo()
-    return { ok: false, error: opErrorText(result.error.code, result.error.message, t) }
+    const controller = controllerFor(sessionId)
+    if (controller.getRepo() === startedRepo) void controller.refreshRepo()
+    return { ok: false, error: opErrorText(result.error.code, result.error.message, t), errorCode: result.error.code }
   }
 
   const adjustFont = (delta: FontDelta): void => {
@@ -969,6 +972,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       visible: queryVisible && selectedTab === 'overview',
       defaultDiffView: snapshot.defaultDiffView,
       snapshot,
+      currentSnapshot: menuSnapshot,
+      tagMenuAvailable: useContextMenu !== undefined && contextMenusOf(ctx) !== undefined,
       onAction,
       onRefresh: () => controllerFor(live).refreshRepo(),
       onResync: () => controllerFor(live).resync(),
