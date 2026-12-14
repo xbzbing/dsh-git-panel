@@ -11,6 +11,7 @@ import {
 import { languageForPath, useCodeHighlighter, type CodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
 import { splitHighlightSpans } from './code-spans.js'
 import { memoizeHighlighter } from './highlight-cache.js'
+import { useRevealRow } from './reveal-row.js'
 import { isCodeWorkspacePath } from './edit-buffer.js'
 import { buildTops, findWindowRange, lowerBound, windowRange } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
@@ -163,14 +164,16 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
   // In-diff Find (Ctrl/Cmd+F): matches are computed over every row of the
   // active mode — not just the mounted window — so the count and next/prev walk
   // stay complete while only visible matches render marks.
-  const [findOpen, setFindOpen] = useState(false)
+  const findSource = useMemo(() => ({ text, path }), [text, path])
+  const [findFor, setFindFor] = useState<typeof findSource | null>(null)
+  const findOpen = findFor === findSource
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const activeRef = useRef<HTMLElement | null>(null)
-  useEffect(() => { setFindOpen(false); setQuery(''); setActiveIndex(0) }, [text, path])
+  useEffect(() => { setFindFor(null); setQuery(''); setActiveIndex(0) }, [findSource])
 
   // The two per-mode render lists: `unified`/`split` walk SideRows, `before`/
   // `after` walk the one-sided line projection. Both are indexed by the same
@@ -203,7 +206,6 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
   const safeActive = matches.length === 0 ? 0 : Math.min(activeIndex, matches.length - 1)
   const active = matches.length > 0 ? matches[safeActive]! : null
   const activeKey = active?.cellKey ?? null
-  const activeStart = active?.start ?? -1
 
   const perCell = useMemo(() => {
     const map = new Map<string, Array<readonly [number, number]>>()
@@ -215,15 +217,15 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
     return map
   }, [matches])
 
-  // Keep the active match scrolled into view as navigation moves. rAF waits for
-  // the widened window to mount the row before scrolling to it. Declared with
-  // the rest of the Find state: the image early-return below must not change the
-  // hook count when the SVG render/source toggle flips.
-  useEffect(() => {
-    if (activeKey === null) return
-    const id = requestAnimationFrame(() => activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' }))
-    return () => cancelAnimationFrame(id)
-  }, [safeActive, matches, activeKey, activeStart])
+  const findVisible = visible && !wantImage && (!binary || svg)
+  // Use the exact cell and range, not the object returned by a rescan: opening
+  // a gap elsewhere must not pull the reader back to an unchanged match.
+  const matchStart = active?.start
+  const matchEnd = active?.end
+  const revealRequest = useMemo(() => findOpen && activeKey !== null
+    ? { row: cellRow(activeKey), mode, needle, matchStart, matchEnd }
+    : null, [findOpen, activeKey, mode, needle, matchStart, matchEnd])
+  const revealRow = useRevealRow(revealRequest, findVisible, activeRef)
 
   const step = useCallback((delta: number) => {
     setActiveIndex((cur) => matches.length === 0 ? 0 : (cur + delta + matches.length) % matches.length)
@@ -233,14 +235,14 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
     const onKey = (e: KeyboardEvent): void => {
       if (!((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F'))) return
       const el = containerRef.current
-      if (el === null || el.offsetParent === null) return
+      if (!findVisible || el === null || el.offsetParent === null) return
       e.preventDefault()
-      setFindOpen(true)
+      setFindFor(findSource)
       requestAnimationFrame(() => inputRef.current?.select())
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [findSource, findVisible])
 
   // --- windowing ---
   // DiffView owns the scroller: the window math needs the viewport height on
@@ -284,12 +286,14 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
 
   const effHeight = viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK
   const { first, last } = windowRange(tops, Math.max(0, viewport.top - bodyOffset), effHeight, OVERSCAN_ROWS * EST_CODE_H)
-  // Keep the active Find match mounted so `scrollIntoView` has a node to hit.
-  // findWindowRange snaps onto a match lying outside the window instead of
-  // spanning the gap to it: a span mounts every row between the viewport and
-  // the match in one commit — the freeze this view exists to remove.
-  const activeRow = activeKey === null ? -1 : cellRow(activeKey)
-  const { first: windowFirst, last: windowLast } = findWindowRange({ first, last }, activeRow, count, OVERSCAN_ROWS)
+  // A reveal mounts the match for `scrollIntoView`. findWindowRange snaps onto a
+  // match lying outside the window instead of spanning the gap to it: a span
+  // mounts every row between the viewport and the match in one commit — the
+  // freeze this view exists to remove. Only a pending reveal may snap; the
+  // window otherwise follows the viewport so scrolling never lands on a spacer.
+  const { first: windowFirst, last: windowLast } = revealRow === null
+    ? { first, last }
+    : findWindowRange({ first, last }, tops, revealRow, effHeight, OVERSCAN_ROWS * EST_CODE_H)
 
   // Rows report their real height after every commit: wrapping makes a code row
   // taller than its estimate, and the prefix sums have to follow so the
@@ -432,9 +436,9 @@ export const DiffView = memo(function DiffView({ visible = true, text, mode, pat
   })()
 
   const findBox = findOpen ? h(FindBar, {
-    inputRef, query, matches: matches.length, active: safeActive, caseSensitive,
+    key: 'find', inputRef, query, matches: matches.length, active: safeActive, caseSensitive,
     onChange: setQuery, onToggleCase: () => setCaseSensitive((c) => !c),
-    onStep: step, onClose: () => setFindOpen(false), t,
+    onStep: step, onClose: () => setFindFor(null), t,
   }) : null
   // The text on screen was read with a full expansion but hidden context
   // remains → say so, and drop the notice the moment the last gap is consumed.

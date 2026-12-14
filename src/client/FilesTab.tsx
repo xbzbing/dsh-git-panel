@@ -1027,7 +1027,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       h('div', {
         key: 'pv', ...tabPanel('preview'),
         style: editPreview.text === null ? { display: 'none' } : { display: 'contents' },
-      }, draftFile === null ? null : renderContent(draftFile, true, wrap, markdownLabels, pathImages, editPreview.segments, undefined, undefined, undefined, openSeq, tocState, t, previewMenu)),
+      }, draftFile === null ? null : renderContent(draftFile, true, wrap, visible, markdownLabels, pathImages, editPreview.segments, undefined, undefined, undefined, openSeq, tocState, t, previewMenu)),
     ]
     : editing
     ? fileEdit.editorNode(wrap, false)
@@ -1036,13 +1036,13 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       h('div', {
         key: 'src', ...tabPanel('source'),
         style: renderMarkdown ? { display: 'none' } : { display: 'contents' },
-      }, renderMarkdown ? null : renderContent(file, false, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)),
+      }, renderMarkdown ? null : renderContent(file, false, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)),
       h('div', {
         key: 'rnd', ...tabPanel('render'),
         style: renderMarkdown ? { display: 'contents' } : { display: 'none' },
-      }, renderMarkdown ? renderContent(file, true, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu) : null),
+      }, renderMarkdown ? renderContent(file, true, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu) : null),
     ]
-    : renderContent(file, renderMarkdown, wrap, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)
+    : renderContent(file, renderMarkdown, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)
 
   // A heavy document asks in a modal before its frame is mounted: the choice
   // is about a page that can freeze the whole app while it paints, so it must
@@ -1165,6 +1165,7 @@ function renderContent(
   file: FileState,
   renderMarkdown: boolean,
   wrap: boolean,
+  visible: boolean,
   markdownLabels: { code: { copyLabel: string; copiedLabel: string }; footnotes: string },
   pathImages: PathImages | undefined,
   markdownSegments: MermaidSegment[] | undefined,
@@ -1182,7 +1183,7 @@ function renderContent(
 ): JSX.Element {
   // An SVG has both faces in hand: the picture, or its markup as source.
   if (file.kind === 'image' && file.content !== undefined) {
-    return renderMarkdown ? renderPreview(file, wrap, t, imageMenu) : h(CodePreview, { content: file.content, path: file.path, wrap, t, lineChanges })
+    return renderMarkdown ? renderPreview(file, wrap, visible, t, imageMenu) : h(CodePreview, { content: file.content, path: file.path, wrap, visible, t, lineChanges })
   }
   if (file.kind === 'text' && renderMarkdown && isMarkdownPath(file.path) && markdownSegments !== undefined) {
     const markdownProps = { labels: markdownLabels, variant: 'body' as const, ...(pathImages !== undefined ? { pathImages } : {}) }
@@ -1204,7 +1205,7 @@ function renderContent(
   if (file.kind === 'text' && htmlFrame !== undefined) {
     // The pack is in flight: hold the source preview instead of flashing an
     // unstyled page (the pack resolves in a few local RPC round-trips).
-    if (htmlFrame === null) return renderPreview(file, wrap, t, imageMenu)
+    if (htmlFrame === null) return renderPreview(file, wrap, visible, t, imageMenu)
     // A static preview is handed no script permission at all and carries a CSP
     // that blocks the network; the interactive one opts into allow-scripts.
     return h('div', { className: 'gp-files__html-wrap' }, [
@@ -1223,7 +1224,7 @@ function renderContent(
       h(HtmlFrame, { key: `frame:${htmlFrame.kind}:${htmlFrame.kind === 'interactive' ? htmlFrame.src : ''}`, frame: htmlFrame, title: file.path, t, ...(htmlStop !== undefined ? { onStop: htmlStop } : {}) }),
     ])
   }
-  return renderPreview(file, wrap, t, imageMenu, lineChanges)
+  return renderPreview(file, wrap, visible, t, imageMenu, lineChanges)
 }
 
 
