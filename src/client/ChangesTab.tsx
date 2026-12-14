@@ -1025,7 +1025,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         if (!canSetUpstream(snapshot)) return
         setSetUpstreamOpen(true)
       },
-      onPublish: () => { hideTip(); setPublishOpen(true) },
+      onPublish: () => { hideTip(); setError(null); setPublishOpen(true) },
       onRefresh, t,
     }),
     // Inline failure, dismissible: provider errors can be long and wrap, so the
@@ -1143,7 +1143,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
       onError: setError,
       t,
     }) : null,
-    publishOpen ? h(PublishModal, { key: 'remote-publish', snapshot, onAction, onClose: () => setPublishOpen(false), onBusyChange: setPublishBusy, t }) : null,
+    publishOpen ? h(PublishModal, { key: 'remote-publish', snapshot, onAction, onClose: () => setPublishOpen(false), onReport: setError, onBusyChange: setPublishBusy, t }) : null,
     setUpstreamOpen ? h(SetUpstreamModal, { key: 'remote-set-upstream', snapshot, onAction, onClose: () => setSetUpstreamOpen(false), onBusyChange: setSetUpstreamBusy, t }) : null,
     stashPushOpen ? h(StashPushModal, { key: 'push', onClose: () => setStashPushOpen(false), onStash: stashPush, error, t }) : null,
     stashDrop !== null ? renderConfirmModal({

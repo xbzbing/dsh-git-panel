@@ -5,7 +5,7 @@
  * differently — `remote.run` returns a wire code the panel translates, while the
  * controller's `onAction` already returns display text.
  */
-import type { GitAction, GitSnapshot } from './types.js'
+import type { GitAction, GitErrorCode, GitSnapshot } from './types.js'
 import type { GitPanelRemote } from './rpc.js'
 
 /** The controller action's reply. `snapshot` is the fresh sample on success;
@@ -14,6 +14,7 @@ import type { GitPanelRemote } from './rpc.js'
 export interface ActionReply {
   readonly ok: boolean
   readonly error?: string
+  readonly errorCode?: GitErrorCode
   readonly snapshot?: GitSnapshot
 }
 

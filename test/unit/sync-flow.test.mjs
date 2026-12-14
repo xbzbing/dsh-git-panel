@@ -64,3 +64,13 @@ test('a push failure keeps the post-merge snapshot for the caller', async () => 
   assert.equal(reply.phase, 'push', 'a push failure cannot be retried from the dialog')
   assert.deepEqual(reply.snapshot, postMerge, 'the bar must show the merged counts, not the pre-merge ones')
 })
+
+test('a partial push preserves the operation result instead of retrying the merge', async () => {
+  const calls = []
+  const reply = await runSyncChain(async (action) => {
+    calls.push(action.kind)
+    return action.kind === 'pull-merge' ? OK(AHEAD) : { ok: false, error: 'partial', errorCode: 'push-partial' }
+  }, 'fallback')
+  assert.deepEqual(calls, ['pull-merge', 'push'])
+  assert.deepEqual(reply, { ok: false, error: 'partial', errorCode: 'push-partial', phase: 'push', snapshot: AHEAD })
+})

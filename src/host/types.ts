@@ -604,8 +604,14 @@ export type GitErrorCode =
   | 'local-changes-block'
   // A fast-forward-only pull could not fast-forward (local/remote diverged).
   | 'not-ff'
-  // A push was rejected by the remote (non-fast-forward: the remote advanced).
+  // A generic rejection in operations that do not classify a porcelain push report.
   | 'push-rejected'
+  // The porcelain report proves that the remote branch destination advanced.
+  | 'push-non-fast-forward'
+  // At least one remote ref changed, but the push did not complete successfully.
+  | 'push-partial'
+  // The push was rejected only for tag refs, with no known remote ref changes.
+  | 'push-tag-rejected'
   // A dedicated tag push refused to replace a different remote tag object.
   | 'tag-exists-remote'
   // The expected upstream ref changed between the probe and the destructive
@@ -763,11 +769,13 @@ export interface GitCreatedCheckout {
 export type GitActionResult =
   | {
     readonly ok: true
+    readonly kind?: undefined
     readonly snapshot: GitSnapshot
     readonly output?: string
     /** Set by `flow-start` with `worktree`: the checkout this request created. */
     readonly createdCheckout?: GitCreatedCheckout
   }
+  | { readonly ok: true; readonly kind: 'tag-pushed'; readonly output?: string }
   | { readonly ok: false; readonly error: { readonly code: GitErrorCode; readonly message?: string } }
 
 export interface GitActionRequest {

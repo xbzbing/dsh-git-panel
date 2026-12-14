@@ -62,8 +62,9 @@ export function isSafeBranchName(name: string): boolean {
 /** A git remote name for `git push -u <remote> HEAD`. Allows the characters git
  * permits in a remote name (alphanumerics, `._/-`) but never a leading dash, so
  * a configured remote can never slip into the option position. */
-export function isSafeRemoteName(name: string): boolean {
-  return /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(name) && name.length <= 128
+export function isSafeRemoteName(name: unknown): name is string {
+  return typeof name === 'string' && name.length <= 128
+    && /^[A-Za-z0-9._]/.test(name) && !/[^A-Za-z0-9._/-]/.test(name)
 }
 
 /** Search text accepted by the history path filter. Empty/whitespace is absent.

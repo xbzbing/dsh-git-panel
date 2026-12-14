@@ -12,7 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canPush, canSync, canSetUpstream, canPublish, pushBlockedReason, pushIntent, upstreamCandidates } from '../../lib/testkit.mjs'
+import { canPush, canSync, canSetUpstream, canPublish, pushBlockedReason, pushIntent, tagPushRemotes, upstreamCandidates, withFollowTagsHint } from '../../lib/testkit.mjs'
 
 const REMOTE = { name: 'origin', url: 'git@github.com:owner/repo.git', webUrl: 'https://github.com/owner/repo', host: 'github.com', hostKind: 'github' }
 
@@ -25,6 +25,27 @@ function snap(overrides = {}) {
     ...overrides,
   }
 }
+
+test('tagPushRemotes requires host support, not a branch, upstream or primary remote', () => {
+  const pushRemotes = ['team/publish', 'origin']
+  assert.equal(tagPushRemotes(null), undefined)
+  assert.equal(tagPushRemotes(snap({ pushRemotes })), undefined)
+  assert.equal(tagPushRemotes(snap({ capabilities: { tagPush: false }, pushRemotes })), undefined)
+  const capable = { capabilities: { tagPush: true } }
+  assert.equal(tagPushRemotes(snap(capable)), undefined)
+  assert.deepEqual(tagPushRemotes(snap({ ...capable, pushRemotes: [] })), [])
+  assert.deepEqual(tagPushRemotes(snap({ ...capable, pushRemotes, remote: null, branch: null })), pushRemotes)
+})
+
+test('withFollowTagsHint explains the supported push behavior even without an explicit tag destination', () => {
+  const t = (key) => `translated:${key}`
+  assert.equal(withFollowTagsHint(snap(), 'Sync', t), 'Sync')
+  assert.equal(withFollowTagsHint(snap({ capabilities: { tagPush: false } }), 'Sync', t), 'Sync')
+  assert.equal(
+    withFollowTagsHint(snap({ capabilities: { tagPush: true }, pushRemotes: [] }), 'Sync', t),
+    'Sync\ntranslated:status.followTagsHint',
+  )
+})
 
 test('pushBlockedReason is the single fast-forward gate canPush derives from', () => {
   const upstream = { hasUpstream: true }

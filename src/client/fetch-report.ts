@@ -42,6 +42,10 @@ export function runRemoteFetch(
         notify(opErrorText(result.error.code, result.error.message, t), false)
         return
       }
+      if (result.kind === 'tag-pushed') {
+        notify(t('common.operationFailed'), false)
+        return
+      }
       // The reply carries the sample of the checkout the fetch ran in; only that
       // checkout's controller may publish it.
       const controller = controllerFor(sessionId)

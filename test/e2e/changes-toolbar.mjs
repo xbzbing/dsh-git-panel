@@ -59,7 +59,7 @@ async function flush(page) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
 }
 
-async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewportWidth = 1440, touch = false, menus = false } = {}) {
+async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewportWidth = 1440, touch = false, menus = false, tab = 1 } = {}) {
   // A touch page emulates the phone: the tap sequence it produces (mouse enter
   // without a leave) is what the hints below have to survive.
   const page = await browser.newPage(touch ? { ...devices['Pixel 5'] } : { viewport: { width: viewportWidth, height: 764 } })
@@ -93,7 +93,7 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
         fixture.releaseSync = null
         // The merge landed: the branch is now strictly ahead, so the chain's
         // push half is a fast-forward.
-        fixture.snapshot = { ...fixture.snapshot, ahead: 3, behind: 0 }
+        fixture.snapshot = { ...fixture.snapshot, head: 'feedbed', ahead: 3, behind: 0 }
         return { ok: true, value: { ok: true, snapshot: fixture.snapshot } }
       }
       if (endpoint === 'dbGitPanel/run' && request?.action?.kind === 'push') {
@@ -104,7 +104,9 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
         if (fixture.pushFailure !== null) {
           const code = fixture.pushFailure
           fixture.pushFailure = null
-          return { ok: true, value: { ok: false, error: { code, message: 'raw push failure' } } }
+          if (code === 'push-partial') fixture.snapshot = { ...fixture.snapshot, ahead: 0, behind: 0 }
+          const message = code === 'push-partial' ? 'refs/heads/main; refs/tags/protected' : 'remote hook declined'
+          return { ok: true, value: { ok: false, error: { code, message } } }
         }
         fixture.snapshot = { ...fixture.snapshot, ahead: 0, behind: 0 }
         return { ok: true, value: { ok: true, snapshot: fixture.snapshot } }
@@ -150,10 +152,12 @@ async function openPanel(snapshot, { panelWidth = 1000, leftWidth = 380, viewpor
     window.__getLoaded().apply(ctx)
     window.ReactDOM.createRoot(panel).render(registered['conversation.view']({ sessionId: 'toolbar-session', ...(menus ? { useContextMenu: window.__useContextMenuStub } : {}) }))
   }, { snapshot, panelWidth, leftWidth, menus })
-  await page.locator('[role="tab"]').nth(1).waitFor()
-  await page.locator('[role="tab"]').nth(1).click()
-  await page.locator('.gp-changes__toolbar').waitFor()
-  await page.waitForFunction(() => window.__gpFixture.queries.includes('stash-list'))
+  await page.locator('[role="tab"]').nth(tab).waitFor()
+  await page.locator('[role="tab"]').nth(tab).click()
+  if (tab === 1) {
+    await page.locator('.gp-changes__toolbar').waitFor()
+    await page.waitForFunction(() => window.__gpFixture.queries.includes('stash-list'))
+  }
   await flush(page)
   return page
 }
@@ -697,7 +701,7 @@ async function pushBusyAndFailureScenario() {
   // Refused (e.g. remote moved): the localized failure surfaces in the inline
   // banner and the toolbar recovers; the next push can retry.
   const refused = await openPanel(AHEAD)
-  await refused.evaluate(() => { window.__gpFixture.pushFailure = 'push-rejected' })
+  await refused.evaluate(() => { window.__gpFixture.pushFailure = 'push-non-fast-forward' })
   await refused.locator('.gp-changes__push').click()
   await refused.locator('.gp-changes__left .gp-feedback--dismissible').waitFor()
   assert.equal((await pushBanner(refused)).text, '推送被拒绝：远程已有新提交，请先「检查同步」并拉取后再推送', 'push failure stays localized in the inline banner')
@@ -738,8 +742,8 @@ async function syncScenario() {
   assert.equal(await page.evaluate(() => window.__gpFixture.pullMergeCalls), 1, 'exactly one merge RPC')
   assert.equal(await page.locator('.gp-changes__push').isDisabled(), true, 'the synced branch retires the control')
 
-  // Push half fails: the merge is already on disk, so the dialog must close and
-  // the caller must show the sync-specific text instead of "pull first".
+  // Push half fails: the merge is already on disk. The dialog closes and
+  // the banner explains both the merge and the actual refusal.
   await page.evaluate((remote) => {
     window.__gpFixture.snapshot = { ...window.__gpFixture.snapshot, head: 'def5678', ahead: 2, behind: 3, hasUpstream: true, remote, unborn: false, branch: 'main' }
     window.__gpFixture.pushFailure = 'push-rejected'
@@ -751,7 +755,37 @@ async function syncScenario() {
   await page.locator('.gp-changes__left .gp-feedback--dismissible').waitFor()
   assert.equal(await page.locator('.gp-modal--sm').count(), 0, 'a push-half failure closes the useless confirmation')
   const text = await page.locator('.gp-changes__left .gp-feedback--dismissible .gp-feedback__text').textContent()
-  assert.match(text, /合并已完成/, 'the banner says the merge landed and pushes the terminal-rebase path')
+  assert.equal(text, '合并已完成。推送被拒绝。', 'a legacy refusal does not assume the branch is behind or reveal legacy diagnostics')
+  await page.close()
+}
+
+async function syncPartialScenario() {
+  const page = await openPanel({ ...CLEAN, ahead: 2, behind: 3 })
+  await page.evaluate(() => { window.__gpFixture.pushFailure = 'push-partial' })
+  await page.locator('.gp-changes__push').click()
+  await page.locator('.gp-modal--sm .gp-modal__footer .gp-btn--primary').click()
+  await page.locator('.gp-modal--sm').waitFor({ state: 'hidden' })
+  await page.getByText('合并已完成。推送部分成功：远程已接受部分引用，其余未全部成功。refs/heads/main; refs/tags/protected').waitFor()
+  await page.waitForFunction(() => document.querySelector('.gp-changes__push')?.disabled === true)
+  assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions.map((a) => a.kind)), ['pull-merge', 'push'])
+  await page.close()
+}
+
+async function overviewSyncPartialScenario() {
+  const page = await openPanel({ ...CLEAN, ahead: 2, behind: 3 }, { tab: 0 })
+  await page.evaluate(() => {
+    window.__gpFixture.holdPush = true
+    window.__gpFixture.pushFailure = 'push-partial'
+  })
+  await page.getByRole('button', { name: '合并远程提交并推送（先合并，再推送；冲突会自动中止）' }).click()
+  await page.locator('.gp-modal--sm .gp-modal__footer .gp-btn--primary').click()
+  await page.waitForFunction(() => window.__gpFixture.releasePush !== null)
+  // The merge changes HEAD; the overview updates to the new checkout snapshot
+  // before push settles. Do not drop the result as though the user changed HEAD.
+  await page.locator('.gp-statusbar__sync button[aria-label="推送本地提交到远程"]').waitFor()
+  await page.evaluate(() => { window.__gpFixture.releasePush() })
+  await page.getByText('合并已完成。推送部分成功：远程已接受部分引用，其余未全部成功。refs/heads/main; refs/tags/protected').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions.map((a) => a.kind)), ['pull-merge', 'push'])
   await page.close()
 }
 
@@ -962,6 +996,8 @@ try {
   await pushScenario()
   await pushBusyAndFailureScenario()
   await syncScenario()
+  await syncPartialScenario()
+  await overviewSyncPartialScenario()
   await syncScopeScenario()
   const touch = await touchHintScenario()
   assert.equal(touch.focused, true, 'the finger press leaves focus on the control, so the focus half is exercised')

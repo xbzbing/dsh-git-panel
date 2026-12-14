@@ -5,9 +5,10 @@ import type { OverviewMenuCommands } from './overview-menu.js'
 import { opErrorText, type OpT } from './ops-modals.js'
 import { tagPushRemotes } from './push-policy.js'
 import { selectedRepo } from './repo-select.js'
+import { menuOpenerOf } from './menu-bindings.js'
 
-/** Pushes change only a remote tag, so neither the work-tree snapshot nor the
- * local ref list needs to be invalidated when the request returns. */
+/** The write receipt is independent of sampling. Regular pushes of one tag do
+ * not change the work tree; native tracking mappings still follow normal refresh. */
 export function useTagPush(remote: GitPanelRemote, sessionId: string, root: string, currentSnapshot: () => GitSnapshot | null, t: OpT) {
   const scope = useMemo(() => ({ remote, sessionId, root }), [remote, sessionId, root])
   const scopeRef = useRef<typeof scope | null>(null)
@@ -18,11 +19,13 @@ export function useTagPush(remote: GitPanelRemote, sessionId: string, root: stri
 
   const [dialog, setDialog] = useState<{
     scope: typeof scope; repo: string; name: string; remotes: readonly string[]
+    opener: HTMLElement | null
     notify: (text: string, success: boolean) => void
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busyScope, setBusyScope] = useState<typeof scope | null>(null)
   const inFlight = useRef<typeof scope | null>(null)
+  const restoreOnClose = useRef<typeof dialog>(null)
   const busy = busyScope === scope
   const currentDialog = dialog?.scope === scope ? dialog : null
 
@@ -31,8 +34,12 @@ export function useTagPush(remote: GitPanelRemote, sessionId: string, root: stri
     const snapshot = currentSnapshot()
     return snapshot?.root === root ? snapshot : null
   }
+  const close = (target: NonNullable<typeof dialog>): void => {
+    restoreOnClose.current = target
+    setDialog(null)
+  }
   const run = async (target: NonNullable<typeof dialog>, destination: string, inDialog: boolean): Promise<void> => {
-    if (inFlight.current === scope || !tagPushRemotes(checkout(target.repo))?.includes(destination)) return
+    if (inFlight.current === scope || !target.remotes.includes(destination) || !tagPushRemotes(checkout(target.repo))?.includes(destination)) return
     inFlight.current = scope
     setBusyScope(scope)
     setError(null)
@@ -46,7 +53,9 @@ export function useTagPush(remote: GitPanelRemote, sessionId: string, root: stri
       if (checkout(target.repo) === null) return
       if (!result.ok) reportError(opErrorText(result.error.code, result.error.message, t))
       else {
-        if (inDialog) setDialog(null)
+        // Both tag-pushed and the legacy snapshot-bearing success are done;
+        // neither should replace the controller's snapshot.
+        if (inDialog) close(target)
         target.notify(t('tag.pushDone', { name: target.name, remote: destination }), true)
       }
     } catch (cause) {
@@ -59,7 +68,7 @@ export function useTagPush(remote: GitPanelRemote, sessionId: string, root: stri
   const pushTag: OverviewMenuCommands['pushTag'] = (row, name, remotes, notify) => {
     if (inFlight.current === scope || currentDialog !== null || row.checkoutRoot !== root
       || row.sessionId !== sessionId || checkout(row.repo) === null) return
-    const target = { scope, repo: row.repo, name, remotes, notify }
+    const target = { scope, repo: row.repo, name, remotes, notify, opener: menuOpenerOf(row) }
     if (remotes.length === 1) void run(target, remotes[0]!, false)
     else { setError(null); setDialog(target) }
   }
@@ -73,7 +82,16 @@ export function useTagPush(remote: GitPanelRemote, sessionId: string, root: stri
       busy,
       error,
       onConfirm: (destination: string): void => { void run(currentDialog, destination, true) },
-      onClose: (): void => { if (inFlight.current !== scope) setDialog(null) },
+      onClose: (): void => { if (inFlight.current !== scope) close(currentDialog) },
+      restoreFocus: (): void => {
+        // Unmounting due to a checkout/session switch is not a dialog dismissal.
+        if (restoreOnClose.current !== currentDialog) return
+        restoreOnClose.current = null
+        const { opener, repo } = currentDialog
+        if (opener?.isConnected === true && opener.getClientRects().length > 0 && checkout(repo) !== null) {
+          opener.focus({ preventScroll: true })
+        }
+      },
     },
   }
 }

@@ -951,7 +951,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     onSync: openSync,
     onPush: () => void runPushDirect(),
     onSetUpstream: openSetUpstream,
-    onPublish: () => { setOpError(null); setPublishConfirm(true) },
+    onPublish: () => { setSyncError(null); setOpError(null); setPublishConfirm(true) },
     t,
     // Narrow panels drop the repo link: the compact footer and the tight
     // drawer spend the row on the sync state. The status bar additionally drops
@@ -1076,9 +1076,8 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       onAction,
       onClose: () => setSyncConfirmOpen(false),
       onBusyChange: setMergeSyncBusy,
-      // The chain's push half cannot be retried from the dialog; report it in
-      // the status-bar slot, scoped to the checkout the write started in.
-      onError: (message) => statusReporter()(message),
+      // The dialog verifies the post-merge HEAD before reporting push results.
+      onError: setSyncError,
       t,
     }) : null,
     branchMergeTarget !== null ? renderConfirmModal({
@@ -1157,6 +1156,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
       snapshot,
       onAction,
       onClose: () => setPublishConfirm(false),
+      onReport: statusReporter(),
       onBusyChange: setPublishBusy,
       t,
     }) : null,

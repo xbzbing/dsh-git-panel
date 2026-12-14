@@ -66,12 +66,13 @@ interface TagPushModalProps {
   readonly error: string | null
   readonly onConfirm: (remote: string) => void
   readonly onClose: () => void
+  readonly restoreFocus: () => void
   readonly t: OpT
 }
 
 /** Shows the captured destinations even if the configuration changes; the user
  * can never confirm a removed destination or be silently switched to another. */
-export function TagPushModal({ name, remotes, available, busy, error, onConfirm, onClose, t }: TagPushModalProps): JSX.Element | null {
+export function TagPushModal({ name, remotes, available, busy, error, onConfirm, onClose, restoreFocus, t }: TagPushModalProps): JSX.Element | null {
   const [selected, setSelected] = useState(() => remotes.includes('origin') ? 'origin' : remotes[0] ?? '')
   const listRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -96,6 +97,7 @@ export function TagPushModal({ name, remotes, available, busy, error, onConfirm,
     busyLabel: t('status.pushing'),
     onConfirm: () => onConfirm(selected),
     onClose,
+    restoreFocus,
     t,
   })
 }

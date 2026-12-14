@@ -5,7 +5,7 @@
  */
 import { createElement as h, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import type { JSX } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { GitBranch } from './types.js'
 import type { GitKey } from './locales.js'
 import { BranchCurrentIcon, BranchIcon, BranchPrimaryIcon, BranchSyncIcon, ChevronIcon, CloseIcon, FolderIcon, TagIcon } from './icons.js'
@@ -16,6 +16,7 @@ import type { BranchOption } from './branch-options.js'
 import type { BranchTree } from './overview-hooks.js'
 import { FlowMenu } from './flow-menu.js'
 import type { FlowDialog } from './flow.js'
+import type { MenuTriggerHandlers } from './menu-types.js'
 
 /** Row geometry of the branch/tag list; the compact sheet indents the same way. */
 export const BRANCH_BASE = 22
@@ -31,7 +32,7 @@ export interface BranchCbs {
   onToggle: (section: string) => void
   onRetry: () => void
   /** Right-click props for one branch row (absent on hosts without menus). */
-  menu?: (value: { name: string; isCurrent: boolean; isRemote: boolean; isTag: boolean; ref?: string }) => Record<string, unknown>
+  menu?: (value: { name: string; isCurrent: boolean; isRemote: boolean; isTag: boolean; ref?: string }) => MenuTriggerHandlers
   /** Any write in flight in the pane: the Git Flow menu's entries are disabled
    * while one runs. */
   busy: boolean
@@ -103,9 +104,10 @@ function renderBranchList(tree: BranchTree | null, treeError: boolean, activeRef
           h('span', { key: 'count' }, count),
         ])
       : null
+    const menuProps = cb.menu?.({ name: b.name, isCurrent, isRemote: sectionKey === 'remote', isTag: sectionKey === 'tags', ...(b.ref === undefined ? {} : { ref: b.ref }) })
     return h('div', {
       key: b.name, className: cls, style: { paddingLeft: BRANCH_BASE + depth * BRANCH_INDENT }, title: b.name,
-      ...cb.menu?.({ name: b.name, isCurrent, isRemote: sectionKey === 'remote', isTag: sectionKey === 'tags', ...(b.ref === undefined ? {} : { ref: b.ref }) }),
+      ...menuProps,
       'data-current': isCurrent ? 'true' : undefined, 'data-primary': isPrimary ? 'true' : undefined,
       // Keyboard parity with the dir rows below: a leaf row is a toggle button
       // (filter on/off), and inside a focus trap (the compact sheet) it must be
@@ -114,8 +116,12 @@ function renderBranchList(tree: BranchTree | null, treeError: boolean, activeRef
       tabIndex: 0,
       'aria-pressed': activeRef === ref,
       onClick: () => cb.onFilter(activeRef === ref ? null : ref),
-      onKeyDown: (e: KeyboardEvent) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cb.onFilter(activeRef === ref ? null : ref) }
+      onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (event.target !== event.currentTarget) return
+        menuProps?.onKeyDown?.(event)
+        if (event.defaultPrevented || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        cb.onFilter(activeRef === ref ? null : ref)
       },
     }, [
       h('span', { key: 'i', className: `gp-branch-row__ic${isCurrent ? ' gp-branch-row__ic--current' : isPrimary ? ' gp-branch-row__ic--primary' : ''}`, title: roleLabel || undefined, 'aria-label': roleLabel || undefined }, rowIcon),

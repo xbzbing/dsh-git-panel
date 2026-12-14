@@ -5,12 +5,14 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, sep } from 'node:path'
 import type { SnapshotDeps, GitPanelConfig } from './core.js'
-import { mapWorkspaceFailure, parsePushRemoteNames, resolveWorkspace, runCommand, snapshotForSession } from './core.js'
+import { mapWorkspaceFailure, resolveWorkspace, runCommand, snapshotForSession } from './core.js'
 import { parseStatus } from './parser.js'
+import { classifyPushFailure, PUSH_OUTPUT_MAX_BYTES, scrubCredentials } from './push-result.js'
 import { isSafeBranchName, isSafePath, isSafeRemoteName, isSafeRev } from './validate.js'
 import type { GitAction, GitActionRequest, GitActionResult, GitErrorCode } from './types.js'
 
 export { isSafePath }
+export { scrubCredentials } from './push-result.js'
 
 interface CommandPlan {
   readonly argv: readonly (readonly string[])[]
@@ -145,14 +147,14 @@ export function planAction(action: GitAction, unborn: boolean): PlanResult {
     case 'push':
       // Keep Git's normal push destination and add only reachable annotated
       // tags absent from that remote, not every local tag.
-      return { argv: [['git', 'push', '--follow-tags']] }
+      return { argv: [['git', 'push', '--porcelain', '--follow-tags']] }
     case 'publish':
       // Publish a branch with no upstream yet. The remote name comes from the
       // primary remote the client holds; revalidate it so a hostile local
       // remote name can never reach the option position. `HEAD` names the
       // current branch as the destination (no refspec to validate).
       if (!isSafeRemoteName(action.remote)) return { error: 'invalid-name', message: `unsafe remote name: ${action.remote}` }
-      return { argv: [['git', 'push', '--follow-tags', '-u', action.remote, 'HEAD']] }
+      return { argv: [['git', 'push', '--porcelain', '--follow-tags', '-u', action.remote, 'HEAD']] }
     case 'set-upstream':
       // Resolved in runAction: the branch must come from HEAD (never the wire),
       // and the probes need the repository. The remote name is still validated
@@ -283,11 +285,12 @@ function probeFailure(outcome: Awaited<ReturnType<typeof runCommand>>): Extract<
   return null
 }
 
-/** Strip an embedded credential (`scheme://user:token@host`) from a git
- * message so a token in a remote URL never reaches the RPC reply or logs. */
-export function scrubCredentials(text: string): string {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
-}
+const PUSH_ENV = { env: { LC_ALL: 'C' } }
+const PUSH_READ = { collectMaxBytes: PUSH_OUTPUT_MAX_BYTES, spill: false } as const
+// Only `git config` treats GIT_CONFIG as --file. The subprocess env tombstone
+// keeps these probes on the same effective config stack as `remote` and `push`.
+// https://git-scm.com/docs/git-config#Documentation/git-config.txt-GITCONFIG
+const PUSH_CONFIG_ENV = { env: { GIT_CONFIG: undefined } }
 
 async function planTagPush(
   deps: SnapshotDeps, root: string, action: Extract<GitAction, { kind: 'tag-push' }>,
@@ -305,26 +308,71 @@ async function planTagPush(
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) return { error: 'not-found', message: 'the local tag no longer exists' }
   // Git 2.55+ can interpret a named destination as a group before looking up
   // the remote of the same name. Refuse that ambiguity rather than fan out.
-  const groupKey = `^remotes\\.${action.remote.replace(/\./g, '\\.')}$`
-  const group = await runCommand(deps.run, ['git', 'config', '--null', '--name-only', '--get-regexp', groupKey], root, 'tag-push-group', deps.signal)
+  const remoteNamePattern = action.remote.replace(/\./g, '\\.')
+  const groupKey = `^remotes\\.${remoteNamePattern}$`
+  const group = await runCommand(deps.run, ['git', 'config', '--null', '--name-only', '--get-regexp', groupKey], root, 'tag-push-group', deps.signal, PUSH_CONFIG_ENV, PUSH_READ)
   const groupFailure = probeFailure(group)
   if (groupFailure !== null) return { error: groupFailure.error.code, message: groupFailure.error.message }
-  if (!('run' in group) || group.run.stdoutLossy || (group.run.exitCode !== 0 && group.run.exitCode !== 1)) {
+  if (!('run' in group) || group.run.stdoutLossy || (group.run.exitCode !== 0 && group.run.exitCode !== 1)
+    || (group.run.exitCode === 1 && group.run.stdout !== '')) {
     return { error: 'git-error', message: 'could not verify that the destination is not a remote group' }
   }
   if (group.run.exitCode === 0) return { error: 'git-error', message: 'the selected remote name is also configured as a remote group' }
-  const remote = await runCommand(deps.run, ['git', 'remote', '-v'], root, 'tag-push-remote', deps.signal)
+  // Non-verbose output contains names only, not free-form push URLs.
+  // https://git-scm.com/docs/git-remote#_commands
+  const remote = await runCommand(deps.run, ['git', 'remote'], root, 'tag-push-remote', deps.signal, undefined, PUSH_READ)
   const remoteFailure = probeFailure(remote)
   if (remoteFailure !== null) return { error: remoteFailure.error.code, message: scrubCredentials(remoteFailure.error.message ?? '') }
-  if (!('run' in remote) || remote.run.exitCode !== 0 || remote.run.stdoutLossy) {
+  if (!('run' in remote) || remote.run.exitCode !== 0 || remote.run.stdoutLossy
+    || (remote.run.stdout !== '' && !remote.run.stdout.endsWith('\n'))) {
     return { error: 'git-error', message: 'could not verify the configured push destinations' }
   }
-  if (!parsePushRemoteNames(remote.run.stdout).includes(action.remote)) {
+  if (!remote.run.stdout.split('\n').includes(action.remote)) {
     return { error: 'not-found', message: 'the selected push remote is no longer configured' }
   }
+  // A name can exist with only refspecs and no address. `remote get-url`
+  // can synthesize one from the name and also rejects global-only remotes;
+  // check effective url/pushurl entries without ever using the values as argv.
+  const key = `^remote\\.${remoteNamePattern}\\.(url|pushurl)$`
+  const address = await runCommand(deps.run, ['git', 'config', '--null', '--get-regexp', key], root, 'tag-push-address', deps.signal, PUSH_CONFIG_ENV, PUSH_READ)
+  const addressFailure = probeFailure(address)
+  if (addressFailure !== null) return { error: addressFailure.error.code, message: scrubCredentials(addressFailure.error.message ?? '') }
+  if (!('run' in address) || address.run.stdoutLossy) {
+    return { error: 'git-error', message: 'could not verify the configured push address' }
+  }
+  const { stdout, exitCode } = address.run
+  if (exitCode === 1 && stdout === '') return { error: 'not-found', message: 'the selected remote has no push address' }
+  if (exitCode !== 0 || !stdout.endsWith('\0')) return { error: 'git-error', message: 'could not verify the configured push address' }
+  let url = false
+  let pushUrl = false
+  for (const row of stdout.slice(0, -1).split('\0')) {
+    const boundary = row.indexOf('\n')
+    const name = row.slice(0, boundary)
+    if (boundary < 0) return { error: 'git-error', message: 'could not verify the configured push address' }
+    // An empty value clears earlier URLs of the same kind in Git's config stack.
+    if (name === `remote.${action.remote}.url`) url = boundary + 1 < row.length
+    else if (name === `remote.${action.remote}.pushurl`) pushUrl = boundary + 1 < row.length
+    else return { error: 'git-error', message: 'could not verify the configured push address' }
+  }
+  if (!url && !pushUrl) return { error: 'not-found', message: 'the selected remote has no push address' }
   // Pin the exact tag object (do not peel it, or DWIM a missing tag into a
-  // branch). Ignore push.followTags and recurseSubmodules for this one ref.
-  return { argv: [['git', 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', action.remote, `${oid}^{object}:${ref}`]] }
+  // branch). Suppress mirroring, followed tags and submodule pushes only here.
+  return { argv: [['git', '-c', `remote.${action.remote}.mirror=false`, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', action.remote, `${oid}^{object}:${ref}`]] }
+}
+
+async function runTagPush(deps: SnapshotDeps, root: string, action: Extract<GitAction, { kind: 'tag-push' }>): Promise<GitActionResult> {
+  const plan = await planTagPush(deps, root, action)
+  if ('error' in plan) return { ok: false, error: { code: plan.error, ...(plan.message ? { message: plan.message } : {}) } }
+  const outcome = await runCommand(deps.run, plan.argv[0]!, root, 'tag-push', deps.signal, PUSH_ENV, PUSH_READ)
+  const broke = probeFailure(outcome)
+  if (broke !== null) {
+    return broke.error.message === undefined ? broke : { ok: false, error: { code: broke.error.code, message: scrubCredentials(broke.error.message) } }
+  }
+  if (!('run' in outcome)) return { ok: false, error: { code: 'git-unavailable' } }
+  if (outcome.run.exitCode !== 0) return { ok: false, error: classifyPushFailure(outcome.run, `refs/tags/${action.name}`) }
+  // Git already reported success. A fresh snapshot is neither required to
+  // establish that result nor allowed to turn it into a retryable failure.
+  return { ok: true, kind: 'tag-pushed' }
 }
 
 /**
@@ -856,7 +904,7 @@ async function runSetUpstream(
   return { ok: true, snapshot: snapshot.value, output: res.run.stdout.trim() }
 }
 
-/** Execute a management action, returning the fresh snapshot on success. */
+/** Execute a management action and sample afterward unless it only pushes a tag. */
 export async function runAction(
   deps: SnapshotDeps,
   config: GitPanelConfig,
@@ -865,6 +913,8 @@ export async function runAction(
   const workspace = await resolveWorkspace(deps, request.sessionId, request.repo, config.codeWorkspace)
   if (!workspace.ok) return { ok: false, error: mapWorkspaceFailure(workspace.failure) }
   const root = workspace.root
+
+  if (request.action.kind === 'tag-push') return runTagPush(deps, root, request.action)
 
   // Detect unborn for correct unstage semantics.
   const headProbe = await runCommand(deps.run, ['git', 'rev-parse', '--verify', 'HEAD'], root, 'head-probe', deps.signal)
@@ -975,9 +1025,7 @@ export async function runAction(
   // exact server. `git remote` is local and cheap; the longest configured name
   // wins (`foo/bar` over `foo`) because a remote name may contain a slash.
   let plan: PlanResult
-  if (request.action.kind === 'tag-push') {
-    plan = await planTagPush(deps, root, request.action)
-  } else if (request.action.kind === 'branch-delete-remote') {
+  if (request.action.kind === 'branch-delete-remote') {
     const remotesRes = await runCommand(deps.run, ['git', 'remote'], root, 'remote-list', deps.signal)
     if ('failure' in remotesRes) {
       return { ok: false, error: { code: 'git-unavailable', message: remotesRes.failure instanceof Error ? remotesRes.failure.message : String(remotesRes.failure) } }
@@ -1011,19 +1059,18 @@ export async function runAction(
   // no-op stash guard below and the partial-failure code depend on knowing which
   // step is the stash (step 0).
   const stashing = request.action.kind === 'branch-checkout' && (request.action.stashMessage?.trim() ?? '') !== ''
-  const tagPush = request.action.kind === 'tag-push'
-  const pushEnv = tagPush ? { env: { LC_ALL: 'C' } } : undefined
+  const networkPush = request.action.kind === 'push' || request.action.kind === 'publish'
   let lastOutput = ''
   // A per-path commit is two steps (add then commit); on failure include which
   // argv failed so the caller isn't left guessing whether the add or the commit
   // broke (the sequence is not atomic — the add may have staged already).
   for (let step = 0; step < plan.argv.length; step += 1) {
     const argv = plan.argv[step]!
-    let outcome = await runCommand(deps.run, argv, root, 'action', deps.signal, pushEnv)
+    let outcome = await runCommand(deps.run, argv, root, 'action', deps.signal, networkPush ? PUSH_ENV : undefined, networkPush ? PUSH_READ : undefined)
     // Shared-worktree contention: another git process (often the dsh AI agent)
     // holds .git/index.lock. Retry once after a short delay before surfacing a
     // friendly "git busy" error instead of the raw lock message.
-    if (!tagPush && isIndexBusy(outcome)) {
+    if (!networkPush && isIndexBusy(outcome)) {
       await new Promise((resolve) => setTimeout(resolve, 150))
       outcome = await runCommand(deps.run, argv, root, 'action-retry', deps.signal)
     }
@@ -1037,7 +1084,7 @@ export async function runAction(
     const stashChangedWorkTree = stashing && step > 0
     if ('failure' in outcome) {
       const message = outcome.failure instanceof Error ? outcome.failure.message : String(outcome.failure)
-      return { ok: false, error: { code: stashChangedWorkTree ? 'stash-switch-failed' : 'git-unavailable', message: message + where } }
+      return { ok: false, error: { code: stashChangedWorkTree ? 'stash-switch-failed' : 'git-unavailable', message: (networkPush ? scrubCredentials(message) : message) + where } }
     }
     if (outcome.run.cancelled) {
       return { ok: false, error: stashChangedWorkTree ? { code: 'stash-switch-failed', message: 'cancelled' + where } : { code: 'cancelled' } }
@@ -1047,12 +1094,8 @@ export async function runAction(
     }
     lastOutput = outcome.run.stdout || outcome.run.stderr
     if (outcome.run.exitCode !== 0) {
-      if (tagPush && /^!\t[^\t\n]+\t\[rejected\] \(already exists\)\r?$/m.test(outcome.run.stdout)) {
-        return { ok: false, error: { code: 'tag-exists-remote' } }
-      }
+      if (networkPush) return { ok: false, error: classifyPushFailure(outcome.run) }
       const failure = classifyActionFailure(outcome.run.stdout, outcome.run.stderr, outcome.run.exitCode ?? -1)
-      // Unlike a rejected branch push, fetching first isn't advice for a tag.
-      if (tagPush) return { ok: false, error: { code: failure.code === 'auth-failed' ? failure.code : 'git-error', message: failure.message } }
       // A plain git refusal after a landed stash: same partial state, see above.
       if (stashChangedWorkTree) {
         return { ok: false, error: { code: 'stash-switch-failed', message: failure.message + where } }
@@ -1100,7 +1143,6 @@ export async function runAction(
   if (!snapshot.ok) {
     return { ok: false, error: { code: 'git-error', message: 'snapshot after action failed' } }
   }
-  const networkPush = tagPush || request.action.kind === 'push' || request.action.kind === 'publish'
   const output = networkPush ? scrubCredentials(lastOutput) : lastOutput
   return { ok: true, snapshot: snapshot.value, output: output.trim() }
 }

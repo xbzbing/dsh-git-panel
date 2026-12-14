@@ -201,7 +201,7 @@ function StatusBar({ snapshot, cb }: { snapshot: GitSnapshot; cb: StatusBarCbs }
       onClick: cb.onPull,
     }, [h(DownloadIcon, { key: 'i', size: 12 }), h('span', { key: 'l', className: 'gp-btn__label' }, t('status.pull'))]) }) : null,
     intent === 'sync' ? h(ShortTip, {
-      key: 'sync', label: t('status.syncTitle'), side: 'top',
+      key: 'sync', label: withFollowTagsHint(snapshot, t('status.syncTitle'), t), side: 'top',
       children: h('button', {
       type: 'button', className: 'gp-btn gp-btn--sm gp-statusbar__pull gp-statusbar__merge',
       disabled: cb.mergeSyncBusy || cb.syncBusy || cb.pullBusy || cb.pushBusy || cb.publishBusy || cb.setUpstreamBusy || cb.switchBusy,

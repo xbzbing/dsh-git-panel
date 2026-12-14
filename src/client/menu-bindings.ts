@@ -9,10 +9,10 @@
  * menu without knowing whether one is available, and so the react-hooks rules
  * never see a call that looks like a conditional hook.
  */
-import type { GitMenuValue, MenuKind, MenuValueSeed } from './menu-owners.js'
+import { MENU_KIND, type GitMenuValue, type MenuKind, type MenuValueSeed } from './menu-owners.js'
 import type { MenuBindings, MenuSnapshot, MenuTriggerHandlers } from './menu-types.js'
 
-export { MENU_KIND } from './menu-owners.js'
+export { MENU_KIND }
 
 /** A stable factory one panel holds for its lifetime. The value may be a thunk:
  * the platform evaluates it when the gesture runs, so the captured identity is
@@ -24,6 +24,14 @@ export type MenuTriggerFactory = {
 
 /** The no-menu fallback: rows keep their own handlers, native menu stays. */
 export const NO_MENU: MenuTriggerFactory = { bind: (_kind, _value, handlers) => handlers ?? {} }
+
+// Platform targets must stay JSON-serializable. Keep the real trigger beside
+// the captured value, not in it or in document.activeElement (the menu takes focus).
+const menuOpeners = new WeakMap<GitMenuValue, HTMLElement>()
+
+export function menuOpenerOf(value: GitMenuValue): HTMLElement | null {
+  return menuOpeners.get(value) ?? null
+}
 
 /** What a row calls: the panel has already folded its identity (session, owner,
  * repository, root) into the value, so a row names only itself. */
@@ -76,10 +84,22 @@ export function menuTriggerFactory(useContextMenu: (() => MenuBindings) | undefi
     // The platform evaluates a *function* target at gesture time; wrapping the
     // whole `{ kind, value }` pair (not just the value) is what makes that work,
     // because the pair is the captured object it hands back to resolution.
-    bind: (kind, value, handlers) => bindings.getTriggerProps(
-      typeof value === 'function' ? () => ({ kind, value: value() }) : { kind, value },
-      handlers,
-    ),
+    bind: (kind, value, handlers) => {
+      if (kind !== MENU_KIND.branch || typeof value !== 'function') return bindings.getTriggerProps(
+        typeof value === 'function' ? () => ({ kind, value: value() }) : { kind, value }, handlers,
+      )
+      let opener: HTMLElement | null = null
+      const props = bindings.getTriggerProps(() => {
+        const captured = value()
+        if (opener !== null && 'isTag' in captured && captured.isTag === true) menuOpeners.set(captured, opener)
+        return { kind, value: captured }
+      }, handlers)
+      const withOpener = <E extends { currentTarget: HTMLElement }>(handle: ((event: E) => void) | undefined) => (event: E): void => {
+        opener = event.currentTarget
+        try { handle?.(event) }
+        finally { opener = null }
+      }
+      return { ...props, onContextMenu: withOpener(props.onContextMenu), onKeyDown: withOpener(props.onKeyDown) }
+    },
   }
 }
-

@@ -34,5 +34,5 @@ export async function runSyncChain(
   if (after === undefined || !canPush(after)) return merged
   const pushed = await onAction({ kind: 'push' })
   if (pushed.ok) return pushed
-  return { ok: false, error: pushed.error ?? fallback, phase: 'push', ...(after === undefined ? {} : { snapshot: after }) }
+  return { ...pushed, error: pushed.error ?? fallback, phase: 'push', snapshot: pushed.snapshot ?? after }
 }

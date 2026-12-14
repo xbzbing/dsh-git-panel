@@ -105,7 +105,7 @@ export interface OverviewMenuFacts {
   readonly tagPushRemotes?: readonly string[] | undefined
 }
 
-export const TAG_REF_PREFIX = 'refs/tags/'
+const TAG_REF_PREFIX = 'refs/tags/'
 
 /** Branch-row entries: switch, create / merge (issue #118), history filter,
  * copy, then the fenced delete entries. */
