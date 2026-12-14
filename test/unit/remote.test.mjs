@@ -104,14 +104,14 @@ test('classifyActionFailure maps a diverged fast-forward refusal to not-ff', () 
   assert.equal(out.code, 'not-ff')
 })
 
-test('push plans a plain git push (never --force)', () => {
+test('push follows reachable annotated tags without forcing', () => {
   const plan = planAction({ kind: 'push' }, false)
-  assert.deepEqual(plan, { argv: [['git', 'push']] })
+  assert.deepEqual(plan, { argv: [['git', 'push', '--follow-tags']] })
   assert.ok(!JSON.stringify(plan).includes('force'))
 })
 
-test('publish plans push -u <remote> HEAD and revalidates the remote name', () => {
-  assert.deepEqual(planAction({ kind: 'publish', remote: 'origin' }, false), { argv: [['git', 'push', '-u', 'origin', 'HEAD']] })
+test('publish sets upstream, follows annotated tags and revalidates the remote name', () => {
+  assert.deepEqual(planAction({ kind: 'publish', remote: 'origin' }, false), { argv: [['git', 'push', '--follow-tags', '-u', 'origin', 'HEAD']] })
   // A hostile remote name never reaches the option position.
   assert.equal(planAction({ kind: 'publish', remote: '--upload-pack=evil' }, false).error, 'invalid-name')
 })
