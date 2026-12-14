@@ -74,6 +74,9 @@ const RUNNERS = [
   // Edit mode against the real CodeMirror chunk: save / conflict / guards /
   // reader keys / chunk retry.
   'files-edit',
+  // In-diff / in-preview Find keeps the virtual window on the viewport while
+  // scrolling (issue #201); the snap is one-shot only for match navigation.
+  'find-scroll',
   // The HTML preview's async lifecycle: a file-content route the runner can
   // park, so a stale or in-flight pack is a real race rather than a sleep.
   'html-preview-lifecycle',

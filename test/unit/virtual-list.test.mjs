@@ -60,6 +60,9 @@ test('windowRange handles mixed row heights (heads taller than rows)', () => {
 
 test('findWindowRange snaps onto a far match instead of spanning the gap', () => {
   const range = { first: 0, last: 40 }
+  // One reveal request only: callers pass the snapped result for the frame that
+  // scrolls to the match, never on every render (a permanent snap would pin the
+  // window off the viewport — issue #201).
   // Inside the window: extend by the overscan margin only, keep the far edge.
   assert.deepEqual(findWindowRange(range, 20, 600, 12), { first: 0, last: 40 })
   // Far below: SNAP onto the match's neighbourhood. Mounting the span from the
