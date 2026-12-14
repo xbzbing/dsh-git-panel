@@ -35,16 +35,26 @@ const SNAP = {
   staged: 0, modified: 1, untracked: 0, ahead: 0, behind: 0, hasUpstream: true,
   remote: null, lastCommit: null,
   changes: [{ path: 'a.txt', status: 'modified', staged: false, isDirectory: false }],
-  stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 300, deletions: 0, lastChangeAt: Date.now(), headCommittedAt: null },
+  stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 2, deletions: 2, lastChangeAt: Date.now(), headCommittedAt: null },
   truncated: false, refreshIntervalMs: 0, showInputPill: true, suggestEnabled: true,
   defaultDiffView: 'unified', checkedAt: Date.now(),
 }
 
-// One hunk of 300 added lines; every 20th carries the search term, so 15
-// matches sit far apart and a single match spans only one row.
-const LINES = ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1,300 @@']
-for (let i = 1; i <= 300; i++) LINES.push(i % 20 === 0 ? `+whitelist line ${i}` : `+line ${i} of the big fixture file`)
+// The first two split hits share a visual row but belong to different cells.
+const LINES = ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1,300 +1,300 @@']
+for (let i = 1; i <= 300; i++) {
+  if (i === 20) LINES.push('-whitelist old at 20', '+whitelist new at 20')
+  else if (i === 260) LINES.push('-old at 260', '+whitelist new at 260')
+  else LINES.push(` context line ${i}`)
+}
 const DIFF = { text: LINES.join('\n') + '\n', newLines: 300 }
+
+const FILE = 'find-scroll.txt'
+const CONTENT = Array.from({ length: 5101 }, (_, i) => {
+  if (i === 1234) return 'whitelist then whitelist at 1234'
+  if (i === 3800) return 'whitelist at 3800'
+  return `line ${i}`
+}).join('\n') + '\n'
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
@@ -57,10 +67,12 @@ await page.addStyleTag({ content: THEME })
 await page.addScriptTag({ path: resolve(E2E, 'mock-rpc.mjs') })
 await page.addScriptTag({ path: resolve(E2E, 'client.js') })
 
-await page.evaluate(async ({ snap, diff }) => {
+await page.evaluate(({ snap, diff, file, content }) => {
   const { connection, fixture } = window.createGitPanelMock(snap)
   fixture.diffFullText = diff.text
   fixture.diffFullNewLines = diff.newLines
+  fixture.rootExtraEntries.push({ name: file, dir: false, size: content.length })
+  fixture.textOverrides[file] = content
   const registered = {}
   const dictionaries = {}
   const ctx = {
@@ -78,148 +90,132 @@ await page.evaluate(async ({ snap, diff }) => {
     },
   }
   window.__getLoaded().apply(ctx)
-  await new Promise((r) => setTimeout(r, 500))
   const panelHost = document.getElementById('panel')
   panelHost.style.width = '960px'
   panelHost.style.height = '720px'
   window.ReactDOM.createRoot(panelHost).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
-  await new Promise((r) => setTimeout(r, 700))
-  document.querySelector('.gp-changes .gp-file-row')?.click()
-  await new Promise((r) => setTimeout(r, 600))
-}, { snap: SNAP, diff: DIFF })
+}, { snap: SNAP, diff: DIFF, file: FILE, content: CONTENT })
 
-/** What the diff scroller currently paints: the mounted window and the element
- * under the viewport's centre (a spacer/body means the reader sees blank). */
-const measure = () => page.evaluate(() => {
-  const scroll = document.querySelector('.gp-diff__scroll')
-  if (scroll === null) return { missing: true }
-  const rows = [...scroll.querySelectorAll('[data-r]')].map((n) => Number(n.dataset.r))
-  const rect = scroll.getBoundingClientRect()
-  const centre = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+const panel = page.locator('#panel .gp-panel')
+const shortcut = process.platform === 'darwin' ? 'Meta+f' : 'Control+f'
+
+function reader(scope, scrollSelector, rowSelector, rowAttr, mountLimit, xFraction = 0.5) {
+  const scroll = page.locator(scrollSelector)
+  const bar = scope.locator('.gp-find')
+  const input = bar.getByRole('textbox', { name: '在此文件中查找', exact: true })
   return {
-    top: scroll.scrollTop,
-    client: scroll.clientHeight,
-    full: scroll.scrollHeight,
-    mounted: rows.length,
-    rowMin: rows.length === 0 ? -1 : Math.min(...rows),
-    rowMax: rows.length === 0 ? -1 : Math.max(...rows),
-    centre: centre === null ? '' : `${centre.tagName}:${String(centre.className)}`,
+    scroll,
+    async openFind() {
+      await page.keyboard.press(shortcut)
+      await input.fill('whitelist')
+    },
+    async closeFind() {
+      await input.press('Escape')
+      await bar.waitFor({ state: 'detached' })
+    },
+    next: () => input.press('Enter'),
+    async revealed(index, markSelector) {
+      await bar.getByText(`${index}/3`, { exact: true }).waitFor()
+      await page.waitForFunction(({ scrollSelector, markSelector }) => {
+        const scroller = document.querySelector(scrollSelector)
+        const mark = scroller?.querySelector(`${markSelector}.gp-find-hit--active`)
+        if (mark == null) return false
+        const box = scroller.getBoundingClientRect()
+        const hit = mark.getBoundingClientRect()
+        const painted = document.elementFromPoint((hit.left + hit.right) / 2, (hit.top + hit.bottom) / 2)
+        return hit.top >= box.top && hit.bottom <= box.top + scroller.clientHeight &&
+          hit.left >= box.left && hit.right <= box.left + scroller.clientWidth && mark.contains(painted)
+      }, { scrollSelector, markSelector })
+    },
+    // Hit-test an actual row, not an overscan row that merely exists in the DOM.
+    // Split probes at the viewport's mid-height in the right code column.
+    async atOffset(top, minRow, maxRow, { move = true } = {}) {
+      if (move) await scroll.evaluate((el, y) => { el.scrollTop = y }, top)
+      const result = await page.waitForFunction(({ scrollSelector, rowSelector, rowAttr, xFraction, top, minRow, maxRow }) => {
+        const el = document.querySelector(scrollSelector)
+        if (el === null || el.scrollTop !== top) return false
+        const rect = el.getBoundingClientRect()
+        const node = document.elementFromPoint(rect.left + el.clientWidth * xFraction, rect.top + el.clientHeight / 2)
+        const row = node?.closest(rowSelector)
+        if (!row || !el.contains(row)) return false
+        const centreRow = Number(row.getAttribute(rowAttr))
+        if (centreRow < minRow || centreRow > maxRow) return false
+        const mounted = new Set([...el.querySelectorAll(rowSelector)].map((r) => r.getAttribute(rowAttr))).size
+        return { centreRow, mounted, full: el.scrollHeight }
+      }, { scrollSelector, rowSelector, rowAttr, xFraction, top, minRow, maxRow })
+      const view = await result.jsonValue()
+      await result.dispose()
+      assert.ok(view.mounted > 0 && view.mounted < mountLimit, `at ${top}px in ${scrollSelector}, mounted ${view.mounted} rows (limit ${mountLimit})`)
+      return view
+    },
   }
-})
-
-const initial = await measure()
-assert.ok(initial.mounted > 0 && initial.mounted < 60, `the diff is windowed, not fully mounted (${initial.mounted})`)
-assert.ok(initial.full > 5000, `the scroller keeps its full height (${initial.full})`)
-
-// Ctrl/Cmd+F opens Find over the diff; the query matches lines spread across
-// the whole 300-line hunk.
-await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
-await page.waitForSelector('.gp-find__input')
-await page.locator('.gp-find__input').fill('whitelist')
-await page.waitForFunction(() => document.querySelector('.gp-find__count')?.textContent === '1/15')
-const afterFind = await measure()
-assert.ok(afterFind.top > 0, 'the first match was revealed by scrolling')
-
-/** Scroll to `top` and let the tracker + window settle. */
-const scrollTo = async (top) => {
-  await page.evaluate((value) => { document.querySelector('.gp-diff__scroll').scrollTop = value }, top)
-  await page.waitForTimeout(350)
-  return measure()
 }
 
-// The reported bug: scroll far away from the active match with Find open. The
-// window has to follow the viewport; pinning it to the match leaves an empty
-// spacer under the pointer.
-const far = await scrollTo(4200)
-assert.ok(far.rowMin > 150, `the window followed the scroll (mounted ${far.rowMin}..${far.rowMax})`)
-assert.ok(far.mounted < 60, `the window stays bounded (${far.mounted} rows)`)
-assert.match(far.centre, /gp-diff-cell/, 'the viewport centre paints a code row, not the spacer')
+const changesTab = panel.getByRole('tab', { name: '变更记录', exact: true })
+const filesTab = panel.getByRole('tab', { name: '文件浏览', exact: true })
+await changesTab.click()
+await panel.locator('.gp-changes .gp-file-row .gp-tree-name[title="a.txt"]').click()
+const diff = reader(panel.locator('.gp-changes .gp-diff__wrap'), '.gp-changes .gp-diff__scroll', '[data-r]', 'data-r', 60, 0.75)
+const initial = await diff.atOffset(0, 1, 35, { move: false })
+assert.ok(initial.full > 5000, `the diff scroller keeps its full height (${initial.full})`)
 
-// Closing Find must not leave the window tied to the old match either.
-await page.locator('.gp-find__input').press('Escape')
-await page.waitForFunction(() => document.querySelector('.gp-find') === null)
-const afterClose = await scrollTo(800)
-assert.ok(afterClose.rowMin < 60 && afterClose.rowMax > 40, `the window follows the viewport after closing Find (mounted ${afterClose.rowMin}..${afterClose.rowMax})`)
-assert.match(afterClose.centre, /gp-diff-cell/, 'the viewport centre still paints a code row after closing Find')
+// The original unified black screen: with Find open, scrolling away must put
+// a real row in the viewport centre and unmount the old hit, not paint spacer.
+const unifiedFirst = '.gp-diff__unified .gp-diff-cell[data-r="20"].gp-diff-row--del'
+await diff.openFind()
+await diff.revealed(1, `${unifiedFirst} > mark`)
+assert.ok(await diff.scroll.evaluate((el) => el.scrollTop) > 0, 'the first diff match was revealed by scrolling')
+await diff.atOffset(4200, 200, 250)
+assert.equal(await diff.scroll.locator(unifiedFirst).count(), 0, 'unified Find does not keep the old row mounted')
+await diff.closeFind()
+await diff.atOffset(800, 35, 75)
 
-// Reopening Find and stepping to the next match must still reveal it: the
-// active hit has to sit inside the scroller's visible box.
-await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
-await page.waitForSelector('.gp-find__input')
-await page.locator('.gp-find__input').fill('whitelist')
-await page.waitForFunction(() => document.querySelector('.gp-find__count')?.textContent === '1/15')
-await page.locator('.gp-find__input').press('Enter')
-await page.waitForFunction(() => document.querySelector('.gp-find__count')?.textContent === '2/15')
-await page.waitForTimeout(250)
-const revealed = await page.evaluate(() => {
-  const scroll = document.querySelector('.gp-diff__scroll')
-  const hit = document.querySelector('.gp-find-hit--active')
-  if (scroll === null || hit === null) return { hit: hit !== null, inside: false }
-  const box = scroll.getBoundingClientRect()
-  const r = hit.getBoundingClientRect()
-  return { hit: true, inside: r.top >= box.top && r.bottom <= box.bottom, top: r.top, boxTop: box.top, boxBottom: box.bottom }
-})
-assert.equal(revealed.hit, true, 'the active hit is mounted after stepping')
-assert.equal(revealed.inside, true, 'stepping to the next match scrolls the hit into view')
+await panel.getByRole('button', { name: '切换为左右对比', exact: true }).click()
+const diffFirst = '.gp-diff__side .gp-diff-cell[data-r="20"]'
+const diffDistant = '.gp-diff__side .gp-diff-cell[data-r="260"].gp-diff-row--add'
+await diff.openFind()
+await diff.revealed(1, `${diffFirst}.gp-diff-row--del > mark`)
 
-// The same contract in the Files preview (CodePreview), whose rows are a
-// uniform-height virtual grid: a search in a 5100-line file must not pin the
-// window to the hit once the reader scrolls away.
-await page.locator('.gp-find__input').press('Escape')
-await page.waitForFunction(() => document.querySelector('.gp-find') === null)
-await page.evaluate(() => {
-  const tabs = [...document.querySelectorAll('.gp-panel [role="tab"]')]
-  tabs.find((tab) => (tab.textContent || '').includes('files') || (tab.textContent || '').includes('文件'))?.click()
-})
-await page.waitForSelector('.gp-files__tree .gp-tree-row')
-await page.evaluate(() => {
-  const row = [...document.querySelectorAll('.gp-files__tree .gp-tree-row')]
-    .find((r) => (r.textContent || '').includes('big.js'))
-  row?.click()
-})
-await page.waitForSelector('.gp-files__code')
-await page.waitForTimeout(400)
+// The active row must unmount when the reader scrolls away with Find still open.
+await diff.atOffset(4200, 200, 250)
+assert.equal(await diff.scroll.locator(diffFirst).count(), 0, 'both split hits are offscreen before Enter')
+await diff.next()
+await diff.revealed(2, `${diffFirst}.gp-diff-row--add > mark`)
+assert.equal(await diff.scroll.locator(diffDistant).count(), 0, 'the distant diff hit is offscreen before Enter')
+await diff.next()
+await diff.revealed(3, `${diffDistant} > mark`)
+await diff.closeFind()
+await diff.atOffset(800, 35, 75)
 
-const preview = () => page.evaluate(() => {
-  const scroll = document.querySelector('.gp-files__code')
-  if (scroll === null) return { missing: true }
-  const rows = [...scroll.querySelectorAll('.gp-files__row')].map((n) => Number(n.dataset.line))
-  const rect = scroll.getBoundingClientRect()
-  const centre = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-  return {
-    top: scroll.scrollTop,
-    client: scroll.clientHeight,
-    full: scroll.scrollHeight,
-    mounted: rows.length,
-    rowMin: rows.length === 0 ? -1 : Math.min(...rows),
-    rowMax: rows.length === 0 ? -1 : Math.max(...rows),
-    centre: centre === null ? '' : `${centre.tagName}:${String(centre.className)}`,
-  }
-})
+// The same contract in Files, including two occurrences in the very same cell.
+await filesTab.click()
+await panel.locator('.gp-files__tree').getByRole('button', { name: FILE, exact: true }).click()
+const previewSelector = `.gp-files__code[aria-label="文件预览：${FILE}"]`
+const preview = reader(panel.locator(previewSelector), previewSelector, '.gp-files__row[data-line]', 'data-line', 80)
+const previewFirst = '.gp-files__row[data-line="1234"]'
+const previewDistant = '.gp-files__row[data-line="3800"]'
+await preview.atOffset(0, 1, 35, { move: false })
 
-const previewBefore = await preview()
-assert.ok(previewBefore.mounted > 0 && previewBefore.mounted < 80, `the preview is windowed (${previewBefore.mounted} rows)`)
-await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
-await page.waitForSelector('.gp-find__input')
-await page.locator('.gp-find__input').fill('line 1234')
-await page.waitForFunction(() => document.querySelector('.gp-find__count')?.textContent === '1/1')
-await page.waitForTimeout(300)
-const previewHit = await page.evaluate(() => {
-  const scroll = document.querySelector('.gp-files__code')
-  const hit = document.querySelector('.gp-find-hit--active')
-  if (scroll === null || hit === null) return { hit: hit !== null, inside: false }
-  const box = scroll.getBoundingClientRect()
-  const r = hit.getBoundingClientRect()
-  return { hit: true, inside: r.top >= box.top && r.bottom <= box.bottom }
-})
-assert.deepEqual(previewHit, { hit: true, inside: true }, 'the preview reveals the match it just found')
+await preview.openFind()
+await preview.revealed(1, `${previewFirst} mark:nth-of-type(1)`)
+const previewFar = await preview.atOffset(30000, 1500, 1540)
+assert.equal(await preview.scroll.locator(previewFirst).count(), 0, `the first preview hit is offscreen at centre row ${previewFar.centreRow}`)
 
-await page.evaluate(() => { document.querySelector('.gp-files__code').scrollTop = 30000 })
-await page.waitForTimeout(350)
-const previewFar = await preview()
-assert.ok(previewFar.rowMin > 800, `the preview window followed the scroll (mounted ${previewFar.rowMin}..${previewFar.rowMax})`)
-assert.ok(previewFar.mounted < 80, `the preview window stays bounded (${previewFar.mounted} rows)`)
-assert.match(previewFar.centre, /gp-files__row|gp-diff-cell/, 'the preview paints code rows, not the spacer')
+// The retained preview can hide and return with Find still open. A completed
+// reveal must not replay and jump the user back from their reading position.
+await changesTab.click()
+await preview.scroll.waitFor({ state: 'hidden' })
+await filesTab.click()
+const previewRestored = await preview.atOffset(30000, 1500, 1540, { move: false })
+assert.equal(previewRestored.centreRow, previewFar.centreRow, 'returning to Files preserves the same reading position')
+
+await preview.next()
+await preview.revealed(2, `${previewFirst} mark:nth-of-type(2)`)
+assert.equal(await preview.scroll.locator(previewDistant).count(), 0, 'the distant preview hit is offscreen before Enter')
+await preview.next()
+await preview.revealed(3, `${previewDistant} mark`)
+await preview.closeFind()
+await preview.atOffset(10000, 500, 540)
 
 assert.deepEqual(errors, [])
 await browser.close()

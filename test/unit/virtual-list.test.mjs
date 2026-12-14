@@ -58,32 +58,26 @@ test('windowRange handles mixed row heights (heads taller than rows)', () => {
   assert.equal(w.last, 6, 'item 5 starts at 136 <= 140, item 6 at 164 excluded')
 })
 
-test('findWindowRange snaps onto a far match instead of spanning the gap', () => {
-  const range = { first: 0, last: 40 }
-  // One reveal request only: callers pass the snapped result for the frame that
-  // scrolls to the match, never on every render (a permanent snap would pin the
-  // window off the viewport — issue #201).
-  // Inside the window: extend by the overscan margin only, keep the far edge.
-  assert.deepEqual(findWindowRange(range, 20, 600, 12), { first: 0, last: 40 })
-  // Far below: SNAP onto the match's neighbourhood. Mounting the span from the
-  // viewport to the match in one commit is the whole-file freeze virtualization
-  // exists to remove.
-  const below = findWindowRange(range, 540, 600, 12)
-  assert.deepEqual(below, { first: 528, last: 552 })
-  assert.ok(below.last - below.first <= 24, 'only the neighbourhood mounts')
-  // Far above: same, snapped upward and clamped at 0.
-  assert.deepEqual(findWindowRange({ first: 500, last: 540 }, 3, 600, 12), { first: 0, last: 15 })
-  // Clamped to the row count at the tail.
-  assert.deepEqual(findWindowRange(range, 599, 600, 12), { first: 587, last: 600 })
-  // No active match leaves the window untouched.
-  assert.deepEqual(findWindowRange(range, -1, 600, 12), range)
+test('a distant Find jump mounts a whole destination viewport, not the intervening rows', () => {
+  const tops = buildTops(Array(600).fill(20))
+  const height = 600, overscan = 240
+  const range = windowRange(tops, 0, height, overscan)
+  const target = findWindowRange(range, tops, 540, height, overscan)
+  assert.deepEqual(target, { first: 513, last: 568 })
+  assert.deepEqual(findWindowRange(target, tops, 3, height, overscan), range, 'clamps at the top')
+  assert.deepEqual(findWindowRange(range, tops, 599, height, overscan), { first: 558, last: 600 }, 'clamps at the end')
 })
 
-test('findWindowRange treats the window as half-open [first, last)', () => {
-  const range = { first: 100, last: 140 }
-  // activeRow === last is outside → snap (the last mounted row is last - 1).
-  assert.deepEqual(findWindowRange(range, 140, 600, 12), { first: 128, last: 152 })
-  assert.deepEqual(findWindowRange(range, 99, 600, 12), { first: 87, last: 111 })
-  // The last row actually inside keeps the viewport's own window.
-  assert.deepEqual(findWindowRange(range, 139, 600, 12), { first: 100, last: 151 })
+test('a mounted target preserves the viewport window; the last index is exclusive', () => {
+  const tops = buildTops(Array(600).fill(20))
+  const range = { first: 100, last: 155 }
+  assert.deepEqual(findWindowRange(range, tops, 154, 600, 240), { first: 100, last: 182 })
+  assert.deepEqual(findWindowRange(range, tops, 155, 600, 240), { first: 128, last: 183 })
+})
+
+test('invalid Find targets use the normal viewport, including after shrinking the projection', () => {
+  const tops = buildTops(Array(20).fill(20))
+  const range = windowRange(tops, 0, 200, 20)
+  for (const row of [-1, 20, 540, 0.5, NaN]) assert.equal(findWindowRange(range, tops, row, 200, 20), range)
+  assert.deepEqual(findWindowRange({ first: 0, last: 0 }, [0], 0, 200, 20), { first: 0, last: 0 })
 })
