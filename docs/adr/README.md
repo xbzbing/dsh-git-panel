@@ -62,6 +62,7 @@
 | [ADR-0044](0044-marker-appearances.md) | 输入框标记四档外观，外观只分 CSS 类，旧配置靠 schema 无默认值迁移 | UI |
 | [ADR-0045](0045-files-git-status-decoration.md) | 文件浏览的 Git 状态装饰只读共享快照，不新增状态查询 | UI |
 | [ADR-0046](0046-file-source-line-changes.md) | 文件源码行旁只读标记相对 HEAD 的净变更 | 数据流 |
+| [ADR-0047](0047-explicit-single-tag-push.md) | 从标签行显式推送单个标签，不依赖分支状态 | 安全 |
 
 ## 有效期
 
