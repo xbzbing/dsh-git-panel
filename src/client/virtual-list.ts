@@ -58,26 +58,25 @@ export function windowRange(
 }
 
 /**
- * Window to mount for one Find reveal, i.e. only while the match is being
- * scrolled to (see `useRevealRow`); the window follows the viewport at every
- * other time. Inside the current window the match is already mounted, so only
- * the overscan margin extends it; outside, SNAP onto the match's neighbourhood
- * instead of spanning the gap — a span would mount every row between the
- * viewport and the match in a single commit, which is the very freeze
- * virtualization exists to remove. `activeRow < 0` (no active match) leaves the
- * window as it is.
+ * During one Find jump, cover the destination viewport plus overscan. If the
+ * target is already mounted, keep the current rows too. Otherwise do not span
+ * intervening rows: the cost of a jump must not depend on its distance.
+ * A target outside the current projection leaves the viewport window unchanged.
  */
 export function findWindowRange(
   range: { first: number; last: number },
+  tops: readonly number[],
   activeRow: number,
-  count: number,
-  overscanRows: number,
+  height: number,
+  overscanPx: number,
 ): { first: number; last: number } {
-  if (activeRow < 0) return range
-  const inside = activeRow >= range.first && activeRow < range.last
-  if (!inside) return { first: Math.max(0, activeRow - overscanRows), last: Math.min(count, activeRow + overscanRows) }
+  if (!Number.isInteger(activeRow) || activeRow < 0 || activeRow >= tops.length - 1) return range
+  const center = (tops[activeRow]! + tops[activeRow + 1]!) / 2
+  const top = Math.max(0, Math.min(center - height / 2, tops[tops.length - 1]! - height))
+  const target = windowRange(tops, top, height, overscanPx)
+  if (activeRow < range.first || activeRow >= range.last) return target
   return {
-    first: Math.min(range.first, Math.max(0, activeRow - overscanRows)),
-    last: Math.max(range.last, Math.min(count, activeRow + overscanRows)),
+    first: Math.min(range.first, target.first),
+    last: Math.max(range.last, target.last),
   }
 }

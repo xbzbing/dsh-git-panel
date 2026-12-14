@@ -85,7 +85,7 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
 }
 
 export function renderPreview(
-  file: FileState, wrap: boolean, t: (key: GitKey, params?: Record<string, string | number>) => string,
+  file: FileState, wrap: boolean, visible: boolean, t: (key: GitKey, params?: Record<string, string | number>) => string,
   menuProps?: MenuTriggerHandlers, lineChanges?: readonly FileLineChange[],
 ): JSX.Element {
   switch (file.kind) {
@@ -99,7 +99,7 @@ export function renderPreview(
       // menu (absolute path included) rather than the diff panes' image target.
       return h(ZoomableImage, { src: file.dataUrl, alt: file.path, t, viewportClass: 'gp-files__image', menuProps })
     case 'text':
-      return h(CodePreview, { content: file.content, path: file.path, wrap, t, lineChanges })
+      return h(CodePreview, { content: file.content, path: file.path, wrap, visible, t, lineChanges })
   }
 }
 
@@ -132,7 +132,7 @@ function findMatches(hays: readonly string[], needle: string): Match[] {
  * This is the body behind both faces: a text file's preview, and the source face
  * of an SVG (markup that also renders as a picture), so the two behave alike.
  */
-export function CodePreview({ content, path, wrap, t, lineChanges }: { content: string; path: string; wrap: boolean; t: (key: GitKey, params?: Record<string, string | number>) => string; lineChanges?: readonly FileLineChange[] | undefined }): JSX.Element {
+export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { content: string; path: string; wrap: boolean; visible: boolean; t: (key: GitKey, params?: Record<string, string | number>) => string; lineChanges?: readonly FileLineChange[] | undefined }): JSX.Element {
   const lines = useMemo(() => {
     const arr = content.split('\n')
     if (arr.length > 0 && arr[arr.length - 1] === '') arr.pop()
@@ -147,7 +147,8 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
   const highlight = useCodeHighlighter(lang)
   const highlighted = useMemo(() => plain ? undefined : highlight(lines.join('\n')), [plain, highlight, lines])
 
-  const [findOpen, setFindOpen] = useState(false)
+  const [findPath, setFindPath] = useState<string | null>(null)
+  const findOpen = findPath === path
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -161,7 +162,7 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
   const [partialSelect, setPartialSelect] = useState(false)
 
   // Reset the find state when the previewed file changes.
-  useEffect(() => { setFindOpen(false); setQuery(''); setActiveIndex(0) }, [path])
+  useEffect(() => { setFindPath(null); setQuery(''); setActiveIndex(0) }, [path])
   // A partial-selection notice belongs to the body it was raised on and to the
   // render tier that produced it: a reloaded body, or one that is fully mounted
   // again, is no longer described by it. (Find state is separate — a refresh
@@ -197,14 +198,14 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
     const onKey = (e: KeyboardEvent): void => {
       if (!((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F'))) return
       const el = containerRef.current
-      if (el === null || el.offsetParent === null) return
+      if (!visible || el === null || el.offsetParent === null) return
       e.preventDefault()
-      setFindOpen(true)
+      setFindPath(path)
       requestAnimationFrame(() => inputRef.current?.select())
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [containerRef])
+  }, [containerRef, path, visible])
 
   // Virtualization: mount only the rows in (or near) the viewport. Uniform row
   // height, so the window math reuses the shared prefix-sum helpers. Wrap mode
@@ -218,20 +219,19 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
   const effHeight = viewport.height > 0 ? viewport.height : VIEWPORT_FALLBACK
   const { first, last } = windowRange(tops, viewport.top, effHeight, OVERSCAN * ROW_HEIGHT)
 
-  // A reveal is a one-shot request: only Find navigation may snap the window
-  // onto the active match (the snap mounts it so scrollIntoView has a node to
-  // hit), and it clears right after. A permanent snap would drag the window
-  // back to a match the reader scrolled away from, leaving the viewport on the
-  // spacer band — a blank pane (issue #201).
-  const activeLine = matches.length > 0 ? matches[safeActive].line : -1
-  const revealLine = useRevealRow(findOpen && needle !== '', activeLine, needle, () => {
-    activeRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
-  })
+  const active = matches[safeActive] ?? null
+  const matchLine = active?.line
+  const matchStart = active?.start
+  const matchEnd = active?.end
+  const revealRequest = useMemo(() => findOpen && matchLine !== undefined
+    ? { row: matchLine, needle, matchStart, matchEnd }
+    : null, [findOpen, matchLine, needle, matchStart, matchEnd])
+  const revealLine = useRevealRow(revealRequest, visible, activeRef)
   const { first: windowFirst, last: windowLast } = wrapActive
     ? { first: 0, last: total }
     : revealLine === null
       ? { first, last }
-      : findWindowRange({ first, last }, revealLine, total, OVERSCAN)
+      : findWindowRange({ first, last }, tops, revealLine, effHeight, OVERSCAN * ROW_HEIGHT)
 
   // A text selection must outlive scrolling. Windowed rows unmount as the code
   // view scrolls — and a touch selection auto-scrolls the box while the handles
@@ -271,11 +271,10 @@ export function CodePreview({ content, path, wrap, t, lineChanges }: { content: 
     })
   }, [matches.length])
 
-  const active = matches.length > 0 ? matches[safeActive] : null
   const findBox = findOpen ? h(FindBar, {
-    inputRef, query, matches: matches.length, active: safeActive, caseSensitive,
+    key: 'find', inputRef, query, matches: matches.length, active: safeActive, caseSensitive,
     onChange: setQuery, onToggleCase: () => setCaseSensitive((c) => !c),
-    onStep: step, onClose: () => setFindOpen(false), t,
+    onStep: step, onClose: () => setFindPath(null), t,
   }) : null
 
   const header = (plain || findOpen || partialSelect) ? h('div', { key: 'hd', className: 'gp-files__header' }, [

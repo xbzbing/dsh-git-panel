@@ -202,7 +202,7 @@ export function renderFileDiffModal(
     if (state.kind === 'idle' || state.kind === 'loading') return h('div', { className: 'gp-empty' }, t('common.loading'))
     if (state.kind === 'ready') {
       return h('div', { key: 'file', className: 'gp-modal__file' },
-        h(CodePreview, { content: state.content, path: fileDiff.path, wrap: true, t }))
+        h(CodePreview, { content: state.content, path: fileDiff.path, wrap: true, visible, t }))
     }
     if (state.kind === 'tooLarge' || state.kind === 'binary' || state.kind === 'absent') {
       return h('div', { className: 'gp-empty' }, issueText ?? t('files.loadFailed'))
@@ -231,5 +231,4 @@ export function renderFileDiffModal(
   ]))
   return createPortal(modal, document.body, 'file-diff-modal')
 }
-
 

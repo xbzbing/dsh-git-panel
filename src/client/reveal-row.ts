@@ -8,42 +8,39 @@
  * that mount and centre the match, then clears itself so later scrolling is
  * never pulled back.
  *
- * `revision` re-arms the request when the match set changes under the same row
- * (e.g. a longer query whose first hit sits on the already active line).
+ * The caller memoizes a request by exact match and view, not merely row. Its
+ * identity distinguishes new hits on the same row from viewport-only renders.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState, type RefObject } from 'react'
 
 export function useRevealRow(
-  active: boolean,
-  row: number,
-  revision: unknown,
-  reveal: () => void,
+  request: { readonly row: number } | null,
+  visible: boolean,
+  markRef: RefObject<HTMLElement | null>,
 ): number | null {
-  const [requested, setRequested] = useState<number | null>(null)
-  // The scroll action closes over the current viewport/window from the caller;
-  // the effect must not re-run (and re-scroll) just because that closure is new.
-  const revealRef = useRef(reveal)
-  revealRef.current = reveal
-  useEffect(() => {
-    if (!active || row < 0) { setRequested(null); return }
-    setRequested(row)
-  }, [active, row, revision])
-  useEffect(() => {
-    if (requested === null) return
-    const revealRow = requested
-    let clear = 0
+  const [finished, setFinished] = useState<typeof request>(null)
+  // Use only this render's target. Hiding pauses an unfinished request but
+  // showing the view again does not replay an already finished jump.
+  const pending = visible && request !== finished ? request : null
+  useLayoutEffect(() => {
+    if (pending === null) return
+    let cancelled = false
+    let release: number | undefined
     const id = requestAnimationFrame(() => {
-      revealRef.current()
-      // Keep the snapped window one more frame: the viewport tracker learns the
-      // new offset from the scroll event, which runs before the next frame's
-      // callbacks. Dropping the snap in this frame would paint the old window
-      // against the new offset.
-      clear = requestAnimationFrame(() => setRequested((cur) => (cur === revealRow ? null : cur)))
+      if (cancelled) return
+      const mark = markRef.current
+      if (mark !== null && mark.getClientRects().length > 0) {
+        mark.scrollIntoView({ block: 'center', inline: 'nearest' })
+      }
+      // Give the scroll event one frame to update the viewport tracker before
+      // releasing the temporary match window.
+      release = requestAnimationFrame(() => { if (!cancelled) setFinished(pending) })
     })
     return () => {
+      cancelled = true
       cancelAnimationFrame(id)
-      if (clear !== 0) cancelAnimationFrame(clear)
+      if (release !== undefined) cancelAnimationFrame(release)
     }
-  }, [requested])
-  return requested
+  }, [pending, markRef])
+  return pending?.row ?? null
 }
