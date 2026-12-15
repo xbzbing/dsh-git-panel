@@ -60,13 +60,37 @@ test('every tier fits the width that chose it, and its fixed tracks can give way
   }
 })
 
+/** The graph track's max parsed out of a template, and the subject it leaves. */
+const graphTrack = (template) => Number(/minmax\(0,([\d.]+)px\)/.exec(template)[1])
+const subjectWidth = (template, available) => available - graphTrack(template) - TIME - 2 * COMMIT_GAP - COMMIT_ROW_PAD
+
 test('the graph track shrinks instead of pushing the date out', () => {
   // A repo whose first page keeps a dozen lanes open wants more room than the
   // column has; a fixed graph track used to overflow the row (and clipped the
   // date once the list stopped scrolling sideways).
   const wideGraph = 12 * GRAPH
   const columns = commitColumns(150, wideGraph, TIME)
-  assert.match(columns.template, new RegExp(`minmax\\(0,${wideGraph}px\\)`), columns.template)
+  assert.ok(graphTrack(columns.template) <= wideGraph, columns.template)
+  assert.match(columns.template, /minmax\(0,1fr\)/, 'the subject still absorbs the remainder')
+})
+
+test('an oversized graph never collapses the subject to zero', () => {
+  // A many-branch repo can open 30+ lanes on an older page. Taking the graph's
+  // full max leaves the subject track at 0px: the commit message disappears
+  // while the graph and the date stay (observed on a 205-branch checkout). The
+  // three-column tier has no hash/author left to drop, so the graph must shrink
+  // and leave the subject at least its comfort width.
+  const wideGraph = 33 * GRAPH
+  for (const available of [561, 460, 400, 350, 300, 200]) {
+    const columns = commitColumns(available, wideGraph, TIME)
+    assert.equal(columns.showHash, false)
+    assert.equal(columns.showAuthor, false)
+    assert.equal(trackCount(columns.template), 3)
+    const floor = Math.min(COMMIT_SUBJECT_COMFORT, Math.max(0, available - TIME - 2 * COMMIT_GAP - COMMIT_ROW_PAD))
+    assert.ok(subjectWidth(columns.template, available) >= floor - 0.001,
+      `${available}: the subject keeps its floor (${subjectWidth(columns.template, available)} < ${floor})`)
+    assert.ok(graphTrack(columns.template) <= wideGraph, `${available}: the graph never grows past its lanes`)
+  }
 })
 
 test('the row floor fits the narrowest history column the layout allows', () => {

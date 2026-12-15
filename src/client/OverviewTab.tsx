@@ -15,7 +15,7 @@ import { renderBranchDrawer } from './overview-drawer.js'
 import type { GitAction, GitSnapshot, GraphCommit, ResetMode, DiffViewMode } from './types.js'
 import type { GitKey } from './locales.js'
 import { ArrowLeftIcon, ChevronIcon, CloseIcon, CommitIcon, FilterIcon, RefreshIcon, ResetIcon, RevertIcon, TagIcon } from './icons.js'
-import { layoutGraph, graphWidth, type GraphRow } from './git-graph.js'
+import { layoutGraph, graphColumnLanes, type GraphRow } from './git-graph.js'
 import { layoutFilteredGraph } from './filtered-graph.js'
 import { GRAPH_LANE_W } from './CommitGraph.js'
 import { HISTORY_PATH_SEARCH_MAX_LENGTH, isHistoryFiltered } from './types.js'
@@ -628,7 +628,10 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   const rows: GraphRow[] = useMemo(() => filtered
     ? layoutFilteredGraph(commits, topology ?? [], snapshot.graphStyle)
     : layoutGraph(commits, snapshot.graphStyle), [commits, topology, filtered, snapshot.graphStyle])
-  const laneCount = useMemo(() => graphWidth(rows), [rows])
+  // Cap the lanes the column reserves: a later page can open dozens of lanes
+  // on a many-branch repo, and letting all of them into the grid width would
+  // collapse the commit-message track (ADR-0033). Extra lanes clip in the cell.
+  const laneCount = useMemo(() => graphColumnLanes(rows), [rows])
   const graphW = Math.max(GRAPH_LANE_W, laneCount * GRAPH_LANE_W)
   const rowH = compact ? ROW_H_COMPACT : stacked ? ROW_H_STACKED : ROW_H
   // Wide: graph | subject | hash | author | date. Compact and stacked: graph |

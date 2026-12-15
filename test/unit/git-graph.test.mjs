@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { layoutGraph, graphWidth } from '../../lib/testkit.mjs'
+import { GRAPH_MAX_LANES, graphColumnLanes, graphWidth, layoutGraph } from '../../lib/testkit.mjs'
 
 function commit(hash, parents) {
   return { hash, shortHash: hash.slice(0, 7), subject: hash, author: 'A', dateIso: 'D', parents, refs: [] }
@@ -196,4 +196,18 @@ test('edge kinds anchor at the node: into targets the row lane, out originates f
   const tail = rows.find((r) => r.commit.hash === 'b')
   const conv = tail.edges.find((e) => e.fromLane === 1 && e.toLane === 0)
   assert.equal(conv?.kind, 'out')
+})
+
+test('the graph column reserves at most GRAPH_MAX_LANES lanes', () => {
+  // An octopus merge opens one lane per extra parent: 33 lanes is the shape a
+  // branch-heavy checkout produced on its second history page. The graph cell
+  // may clip those lanes, but the column must not reserve width for all of them.
+  const parents = Array.from({ length: 33 }, (_, i) => `p${i}`)
+  const rows = layoutGraph([commit('m', parents), ...parents.map((p) => commit(p, []))], 'parallel')
+  assert.equal(graphWidth(rows), 33, 'layout reports the real lane count')
+  assert.equal(graphColumnLanes(rows), GRAPH_MAX_LANES, 'the column budget is capped')
+  assert.ok(GRAPH_MAX_LANES > 0 && GRAPH_MAX_LANES < 33, 'the cap is a real bound')
+  // A graph within the budget keeps its real width.
+  const small = layoutGraph([commit('b', ['a']), commit('a', [])], 'compact')
+  assert.equal(graphColumnLanes(small), graphWidth(small))
 })
