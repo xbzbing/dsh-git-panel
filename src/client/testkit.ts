@@ -16,7 +16,7 @@ export { buildBranchTree, buildLocalBranchSection, primaryBranchName, pinPrimary
 export { flowRepoContext } from './flow-repo.js'
 export { splitInlineCode } from './inline-code.js'
 export { detectFlowBranch, flowBranchName, defaultTagName, flowBases, flowMainlines, finishTarget, finishTargets, startBase, flowMenuItems, parseFlowVersion, nextFlowVersion, flowLane, startFlowPreview, finishFlowPreview, flowPreviewChain, flowPreviewRemotes, flowWorktreePath, FLOW_WORKTREE_POOL, FLOW_KINDS, FLOW_PREFIX, DEVELOP_BRANCH } from './flow.js'
-export { layoutGraph, graphWidth } from './git-graph.js'
+export { layoutGraph, graphWidth, graphColumnLanes, GRAPH_MAX_LANES } from './git-graph.js'
 export { layoutFilteredGraph } from './filtered-graph.js'
 export { gitPanelRemoteOf, queryAs, hasSession } from './rpc.js'
 export { splitHighlightSpans } from './code-spans.js'

@@ -7,6 +7,8 @@
  *  - every track that is not the subject's `1fr` has a `minmax(0, …)` min, so the
  *    graph and the date can give way instead of pushing the row past its right
  *    edge (`.gp-graph-cell` clips the graph to whatever it gets);
+ *  - the subject keeps a readable floor: a graph too wide for the column shrinks
+ *    (and clips) instead of taking the subject track down to 0px;
  *  - the column set follows the measured width, shedding the author (in the
  *    detail pane and the hover card), then the hash (also there). The graph, the
  *    subject and the date are always present.
@@ -53,7 +55,14 @@ export function commitColumns(available: number, graphW: number, timeW: number):
   const graph = `minmax(0,${graphW}px)`
   const five = `${graph} minmax(0,1fr) ${COMMIT_HASH_W}px ${COMMIT_AUTHOR_W}px ${timeW}px`
   const four = `${graph} minmax(0,1fr) ${COMMIT_HASH_W}px ${timeW}px`
-  const three = `${graph} minmax(0,1fr) ${timeW}px`
+  // The three-column tier has no hash or author left to drop. A graph wider
+  // than the column can hold would otherwise take its full max and leave the
+  // subject track at 0px — the commit message vanishes while the graph and
+  // date stay. Let the graph give way so the subject keeps its comfort width
+  // (or whatever is left at the layout's narrowest column) and the SVG clips.
+  const subjectFloor = Math.min(COMMIT_SUBJECT_COMFORT, Math.max(0, available - timeW - chrome(3)))
+  const graphFit = Math.max(0, Math.min(graphW, available - timeW - subjectFloor - chrome(3)))
+  const three = `minmax(0,${graphFit}px) minmax(0,1fr) ${timeW}px`
   // A list that has not been measured yet (first paint, a hidden tab) keeps the
   // full set: every width degrades from it.
   if (!(available > 0)) return { template: five, showHash: true, showAuthor: true }

@@ -44,6 +44,9 @@ const RUNNERS = [
   // Search scopes, capability negotiation, deferred responses and responsive geometry.
   'history-path-search',
   'history-pagination',
+  // A branch-heavy later page must not let the graph column take the whole row:
+  // the commit message stays visible after the graph opens dozens of lanes.
+  'history-graph-width',
   // The date track follows the locale's labels: Chinese must lose the fixed
   // 96px band, German must widen without clipping, and the font zoom must not
   // re-break either.
