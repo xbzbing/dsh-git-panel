@@ -15,9 +15,8 @@ import { renderBranchDrawer } from './overview-drawer.js'
 import type { GitAction, GitSnapshot, GraphCommit, ResetMode, DiffViewMode } from './types.js'
 import type { GitKey } from './locales.js'
 import { ArrowLeftIcon, ChevronIcon, CloseIcon, CommitIcon, FilterIcon, RefreshIcon, ResetIcon, RevertIcon, TagIcon } from './icons.js'
-import { layoutGraph, graphColumnLanes, type GraphRow } from './git-graph.js'
+import { layoutGraph, graphWidth, GRAPH_LANE_W, type GraphRow } from './git-graph.js'
 import { layoutFilteredGraph } from './filtered-graph.js'
-import { GRAPH_LANE_W } from './CommitGraph.js'
 import { HISTORY_PATH_SEARCH_MAX_LENGTH, isHistoryFiltered } from './types.js'
 import { HistorySearch, type HistorySearchScope } from './HistorySearch.js'
 import { buildBranchTree, buildLocalBranchSection, pinPrimaryFirst, primaryBranchName, primaryRemoteRef } from './branch-tree.js'
@@ -52,7 +51,7 @@ import { ReposSection, type RepositoriesHost } from './ReposSection.js'
 import { useRowSlider } from './row-slider.js'
 import { useTimeColumnWidth } from './use-time-column.js'
 import { useElementWidth } from './use-element-width.js'
-import { commitColumns } from './commit-columns.js'
+import { commitColumns, compactGraphWidth } from './commit-columns.js'
 import { buildTops, windowRange, VIEWPORT_FALLBACK, VOVERSCAN } from './virtual-list.js'
 import { useViewportTracker } from './use-viewport.js'
 import { canPush, canSetUpstream, canSync, tagPushRemotes } from './push-policy.js'
@@ -628,10 +627,9 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   const rows: GraphRow[] = useMemo(() => filtered
     ? layoutFilteredGraph(commits, topology ?? [], snapshot.graphStyle)
     : layoutGraph(commits, snapshot.graphStyle), [commits, topology, filtered, snapshot.graphStyle])
-  // Cap the lanes the column reserves: a later page can open dozens of lanes
-  // on a many-branch repo, and letting all of them into the grid width would
-  // collapse the commit-message track (ADR-0033). Extra lanes clip in the cell.
-  const laneCount = useMemo(() => graphColumnLanes(rows), [rows])
+  // Keep the real lane count for the SVG: the column width is a budget decided
+  // from the measured row (commitColumns), not a cap on what the graph can draw.
+  const laneCount = useMemo(() => graphWidth(rows), [rows])
   const graphW = Math.max(GRAPH_LANE_W, laneCount * GRAPH_LANE_W)
   const rowH = compact ? ROW_H_COMPACT : stacked ? ROW_H_STACKED : ROW_H
   // Wide: graph | subject | hash | author | date. Compact and stacked: graph |
@@ -651,7 +649,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   // outside the selection fill, once the list could scroll sideways.
   const { setEl: trackWidth, width: listWidth } = useElementWidth()
   const columns = commitColumns(listWidth, graphW, timeW)
-  const gridTpl = compact || stacked ? `${graphW}px minmax(0,1fr)` : columns.template
+  const gridTpl = compact || stacked ? `${compactGraphWidth(listWidth, graphW)}px minmax(0,1fr)` : columns.template
 
   // Stable identity: it is handed to memoized rows as their click handler.
   const selectCommit = useCallback((commit: GraphCommit): void => {
