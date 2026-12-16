@@ -52,6 +52,9 @@ export interface GraphLink {
   readonly indirect: boolean
 }
 
+/** Width of one graph lane; shared with the history row's column budget. */
+export const GRAPH_LANE_W = 14
+
 /** Total lane count used across all rows (for width sizing). */
 export function graphWidth(rows: readonly GraphRow[]): number {
   let max = 0
@@ -60,21 +63,6 @@ export function graphWidth(rows: readonly GraphRow[]): number {
     for (const e of row.edges) max = Math.max(max, e.fromLane + 1, e.toLane + 1)
   }
   return max
-}
-
-/**
- * Most lanes the history graph column reserves. A repo with hundreds of
- * branches can open dozens of lanes on a later page; letting the graph track
- * grow to every one of them leaves no room for the commit message (the row's
- * primary content) at the widths the history column actually gets. The extra
- * lanes are clipped by `.gp-graph-cell`, exactly as a graph wider than a narrow
- * column already was (ADR-0033).
- */
-export const GRAPH_MAX_LANES = 15
-
-/** Lanes the history graph column should reserve for these rows. */
-export function graphColumnLanes(rows: readonly GraphRow[]): number {
-  return Math.min(graphWidth(rows), GRAPH_MAX_LANES)
 }
 
 /**
@@ -232,4 +220,3 @@ export function layoutGraph(commits: readonly GraphCommit[], style: GraphStyle, 
   }
   return rows
 }
-

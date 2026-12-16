@@ -1,6 +1,6 @@
 # ADR-0033：提交历史的列宽按 locale 与列表宽度实测决定
 
-- 状态：Accepted（2026-11-12；2026-12-15 修订图轨上限与标题下限）
+- 状态：Accepted（2026-11-12；2026-12-15 修订图轨上限与标题下限；2026-12-16 图轨预算改为随可用宽度）
 - 相关：`src/client/time-column.ts`、`src/client/use-time-column.ts`、`src/client/commit-columns.ts`、`src/client/use-element-width.ts`、`src/client/git-graph.ts`、`src/client/CommitGraph.tsx`、`src/client/OverviewTab.tsx`、`src/client/overview-rows.tsx`、`src/client/css/overview.ts`、ADR-0023
 
 ## Context
@@ -13,6 +13,8 @@ wide 档的提交行是五列网格：`graph | 标题 | 哈希 72px | 作者 120
 
 备选被否掉：**按 locale id 查表**（拿不到 id、新增语言要改代码）；**继续用固定 96px 只调小**（俄文会被裁）；**把五列改成两行**（wide 档的信息密度是有意的，stacked/compact 已经把两行式用掉了）；**允许横向滚动兜底**（正是错位的原因）。
 
+2026-12-15 的修复先以全局 15 lane 上限止血，但这在宽面板里也裁掉了第 16 条之后的 lane（实测 2600px 面板仍有 1100px 留给标题，44 lane 的图只显示 15 条）。上限应当是列宽预算，不是图能画出的 lane 数。
+
 ## Decision
 
 ### 日期列：量当前 locale 的实际输出
@@ -23,31 +25,31 @@ wide 档的提交行是五列网格：`graph | 标题 | 哈希 72px | 作者 120
 
 ### 列集：按列表实测宽度决定丢哪一列
 
-`commit-columns.ts` 是纯策略，`use-element-width.ts` 只用 ResizeObserver 量列表自身宽度。三档：
+`commit-columns.ts` 是纯策略，`use-element-width.ts` 只用 ResizeObserver 量列表自身宽度。`graphW` 是已加载历史的真实 lane 数 × 14px；`reserve = min(graphW, 15 × 14)` 是选列时的图轨舒适预算。三档：
 
 | 档位 | 模板 | 何时使用 |
 | --- | --- | --- |
-| 五列 | `graph 标题 哈希 作者 日期` | 列表宽 ≥ graph + 100 + 72 + 120 + 日期 + 52 |
-| 四列 | 丢作者 | ≥ graph + 100 + 72 + 日期 + 44 |
+| 五列 | `graph 标题 哈希 作者 日期` | 列表宽 ≥ reserve + 100 + 72 + 120 + 日期 + 52 |
+| 四列 | 丢作者 | ≥ reserve + 100 + 72 + 日期 + 44 |
 | 三列 | 丢哈希 | 其余 |
 
 - 先丢作者、再丢哈希：两者在提交详情页和 hover 卡片里都还有，标题与日期没有替代入口。
-- 阈值是**舒适线**（标题至少 100px），不是 fit 判定：真正保证不溢出的是下面两条轨道约束。
-- 图轨与标题轨都可收缩：图轨 `minmax(0, graphW)`，标题轨 `minmax(0,1fr)`；`.gp-graph-cell` 加 `overflow:hidden` 把 SVG 裁到实际宽度。固定图轨是最初修好「日期探出行外」后仍然溢出的原因。
-- **图轨 lane 预算封顶**：`git-graph.ts` 的 `GRAPH_MAX_LANES = 15`（首页常见 5–15 条并发 lane 的上界）与 `graphColumnLanes(rows)` 只把前 15 条 lane 计入列宽；`CommitGraph` 收到封顶后的 lane 数，超出的 lane 由 `.gp-graph-cell` / SVG 视口裁掉。这样后续分页即使打开 40+ lane，图轨也有确定性上界，不会把标题挤没。
-- **标题保底**：三列档已经没有哈希 / 作者可丢，`commitColumns` 先算标题下限 `min(100, 可用宽 − 日期 − 轨道间隙/内边距)`，再把图轨上限压到 `可用宽 − 日期 − 标题下限 − 间隙/内边距`。图轨因此先收缩、SVG 裁切，标题至少保住舒适宽度；在 150px 的列下界，图轨让到 0，标题拿走日期和间隙之外的全部空间（中文日期轨下约 56px），日期不被裁。
-- 首帧 `available = 0` 保留五列：所有宽度都从它降级，避免窄栏先闪一帧降级布局。
+- 阈值是**舒适线**（标题至少 100px），不是 fit 判定：真正保证不溢出的是下面的轨道约束。
+- 图轨与标题轨都可收缩：图轨是 `minmax(0, 图轨宽)`，标题轨 `minmax(0,1fr)`；`.gp-graph-cell` 加 `overflow:hidden` 把 SVG 裁到实际宽度。固定图轨是最初修好「日期探出行外」后仍然溢出的原因。
+- **图轨预算随可用宽度**：`COMMIT_GRAPH_COMFORT_LANES = 15` 只作为选列时的舒适预算（`reserve = min(graphW, 15 × 14)`）；选定档位后图轨实际宽度按「可用宽 − 其他列 − 标题保底 − 间隙/内边距」计算，夹在 `[0, graphW]`。`CommitGraph` 仍按真实 lane 数画 SVG，`.gp-graph-cell` 裁掉超出列宽的部分：窄列不会把标题挤没，宽面板在标题保底之外有空间时仍能显示全部 lane。compact / stacked 的两轨行同样按可用宽算图轨上限（`compactGraphWidth`）。
+- **标题保底**：每个档位先算标题下限 `min(100, 可用宽 − 固定列 − 间隙/内边距)`（宽档再扣日期轨），再把图轨上限压到剩余空间。三列档没有哈希 / 作者可丢，图轨让到 0 时标题拿走剩余；150px 列下界、中文日期轨下约 56px，日期不被裁。五列 / 四列档用 `reserve` 而不是真实 `graphW` 选列，因此分页后打开更多 lane 不会丢掉已有列。
+- 首帧 `available = 0` 保留五列（图轨用 `reserve` 宽度）：所有宽度都从它降级，避免窄栏先闪一帧降级布局。
 - `.gp-history__list` 的 `overflow-x:hidden` 是**兜底**，不承担拟合：轨道约束保证行不出框，禁止横向滚动保证底色不会与行错位。
 
 ## Consequences
 
 - 中文的日期列从 96px 收到 58px，那 38px 还给标题；俄文 88px 仍不裁切。没有 locale 触顶 96。
 - 窄历史列（面板 621–900）会丢掉作者列，更窄时再丢哈希列——这是可见的信息损失，但比日期被裁或底色错位好；hover 卡片与详情页仍有这两项。
-- 图轨在窄档会被裁（多 lane 仓库只看得到左侧部分 lane）；超过 15 条 lane 的历史页，第 16 条之后的节点与连线也会被裁。这是有意取舍：提交说明是行的主内容，图是辅助；不能再用标题消失换完整图宽。
-- 三列档的图轨最多占到「标题保底 100px」为止；150px 列下界时图轨为 0，标题拿到剩余宽度（约 56px，随日期轨宽度变化）。五列 / 四列档在阈值内仍按原样给图轨 `graphW`，因为阈值已经保证标题 ≥ 100px。
+- 图轨在窄档会被裁（多 lane 仓库只看得到左侧部分 lane）；宽面板在标题保底之外有空间时可显示全部 lane。提交说明是行的主内容，图是辅助：不再用标题消失换完整图宽，也不再用全局 lane 上限换窄列的完整图。
+- 图轨最多占到「标题保底 100px」为止；150px 列下界时图轨为 0，标题拿到剩余宽度（约 56px，随日期轨宽度变化）。五列 / 四列档的选列阈值只看 `reserve`（最多 15 lane），实际图轨可比 `reserve` 更宽，但不能压到标题保底以下。
 - 极端窄（低于 `.gp-col--mid` 的 150px 下界）无处可让，日期会被 `overflow:hidden` 裁掉；这个宽度布局自身已不可用，未再为它设兜底档。
 - 新增的常量与 CSS 是双源：`test/unit/commit-columns.test.mjs` 钉 `gap` / 横向 padding，`test/unit/time-column.test.mjs` 钉 `.gp-commit-date` 的 `font-size`。改 CSS 必须同步常量，否则所有阈值一起偏。
 - `test/e2e/history-time-column.mjs` 是这条契约的浏览器侧钉子：语言切换（zh↔de）、字号放大档、七个面板宽度（含 621 这个 150px 下界）下的「不溢出 / 日期在行内 / 底色与列表同宽 / 无横向滚动」。窄档用俄文（88px 日期轨）跑，保证回归能真的红。
-- `test/e2e/history-graph-width.mjs` 钉住这次回归：第一页 1 条 lane、第二页放一个 44 父合并提交；加载第二页再滚回顶部，标题仍 ≥ 100px、哈希仍在、图轨 ≤ 15 lane，且列表不横向溢出。`test/unit/git-graph.test.mjs` 钉 `graphColumnLanes` 的封顶，`test/unit/commit-columns.test.mjs` 钉超宽图在三列档下不给标题留 0px。
+- `test/e2e/history-graph-width.mjs` 钉住这次回归：第一页 1 条 lane、第二页放一个 44 父合并提交；用 deferred RPC 等第二页真正渲染后再滚回顶部，标题仍 ≥ 100px、哈希仍在、SVG 宽度覆盖全部 44 lane，且列表不横向溢出；再把面板加宽到 2600px，图轨能长到 44 lane 全宽。`test/unit/commit-columns.test.mjs` 钉 15 lane 舒适预算、各档标题保底、图轨随可用宽度增长与 compact / stacked 的图轨上限；`git-graph.ts` 只负责 lane 布局与 `graphWidth`。
 - 字号档（`data-font-delta` 的 `zoom`）不参与测量：canvas 与 grid 轨道都在未缩放坐标系，缩放同时作用于文字和轨道。
 - 未来若日期单位增加（例如「刚刚」之外的秒级、或带年份的绝对日期），必须同步 `time-column.ts` 的样本表，否则列会被量窄。

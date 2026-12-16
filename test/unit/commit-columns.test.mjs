@@ -9,11 +9,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  COMMIT_AUTHOR_W, COMMIT_GAP, COMMIT_HASH_W, COMMIT_ROW_PAD, COMMIT_SUBJECT_COMFORT, CSS_PARTS,
-  commitColumns,
+  COMMIT_AUTHOR_W, COMMIT_GRAPH_COMFORT_LANES, COMMIT_GAP, COMMIT_HASH_W, COMMIT_ROW_PAD, COMMIT_SUBJECT_COMFORT,
+  CSS_PARTS, GRAPH_LANE_W, commitColumns, compactGraphWidth,
 } from '../../lib/testkit.mjs'
 
-const GRAPH = 14
+const GRAPH = GRAPH_LANE_W
 const TIME = 58
 const five = GRAPH + COMMIT_SUBJECT_COMFORT + COMMIT_HASH_W + COMMIT_AUTHOR_W + TIME + 4 * COMMIT_GAP + COMMIT_ROW_PAD
 const four = GRAPH + COMMIT_SUBJECT_COMFORT + COMMIT_HASH_W + TIME + 3 * COMMIT_GAP + COMMIT_ROW_PAD
@@ -62,16 +62,22 @@ test('every tier fits the width that chose it, and its fixed tracks can give way
 
 /** The graph track's max parsed out of a template, and the subject it leaves. */
 const graphTrack = (template) => Number(/minmax\(0,([\d.]+)px\)/.exec(template)[1])
-const subjectWidth = (template, available) => available - graphTrack(template) - TIME - 2 * COMMIT_GAP - COMMIT_ROW_PAD
+const subjectWidth = (template, available, fixed = 0, count = 3) =>
+  available - graphTrack(template) - fixed - TIME - (count - 1) * COMMIT_GAP - COMMIT_ROW_PAD
 
-test('the graph track shrinks instead of pushing the date out', () => {
-  // A repo whose first page keeps a dozen lanes open wants more room than the
-  // column has; a fixed graph track used to overflow the row (and clipped the
-  // date once the list stopped scrolling sideways).
-  const wideGraph = 12 * GRAPH
-  const columns = commitColumns(150, wideGraph, TIME)
-  assert.ok(graphTrack(columns.template) <= wideGraph, columns.template)
-  assert.match(columns.template, /minmax\(0,1fr\)/, 'the subject still absorbs the remainder')
+test('the graph track yields the row to the subject floor and the date', () => {
+  // A graph wider than the column would take its full max and leave the subject
+  // track at 0px. In the three-column tier there is no column left to drop, so
+  // the graph gives way exactly down to the subject's comfort floor.
+  const wideGraph = 20 * GRAPH
+  const available = 460
+  const columns = commitColumns(available, wideGraph, TIME)
+  assert.equal(columns.showHash, false)
+  assert.equal(columns.showAuthor, false)
+  assert.equal(trackCount(columns.template), 3)
+  assert.equal(subjectWidth(columns.template, available), COMMIT_SUBJECT_COMFORT)
+  assert.equal(graphTrack(columns.template), available - TIME - COMMIT_SUBJECT_COMFORT - 2 * COMMIT_GAP - COMMIT_ROW_PAD)
+  assert.match(columns.template, new RegExp(`${TIME}px$`), 'the date track closes the tier')
 })
 
 test('an oversized graph never collapses the subject to zero', () => {
@@ -81,7 +87,7 @@ test('an oversized graph never collapses the subject to zero', () => {
   // three-column tier has no hash/author left to drop, so the graph must shrink
   // and leave the subject at least its comfort width.
   const wideGraph = 33 * GRAPH
-  for (const available of [561, 460, 400, 350, 300, 200]) {
+  for (const available of [460, 400, 350, 300, 200, 150]) {
     const columns = commitColumns(available, wideGraph, TIME)
     assert.equal(columns.showHash, false)
     assert.equal(columns.showAuthor, false)
@@ -91,6 +97,35 @@ test('an oversized graph never collapses the subject to zero', () => {
       `${available}: the subject keeps its floor (${subjectWidth(columns.template, available)} < ${floor})`)
     assert.ok(graphTrack(columns.template) <= wideGraph, `${available}: the graph never grows past its lanes`)
   }
+})
+
+test('a huge graph keeps the columns its comfort reserve allows, then grows with the row', () => {
+  const wideGraph = 44 * GRAPH
+  const columns = commitColumns(650, wideGraph, TIME)
+  assert.equal(columns.showHash, true)
+  assert.equal(columns.showAuthor, true)
+  assert.equal(trackCount(columns.template), 5)
+  const fixed = COMMIT_HASH_W + COMMIT_AUTHOR_W
+  assert.equal(subjectWidth(columns.template, 650, fixed, 5), COMMIT_SUBJECT_COMFORT)
+  assert.equal(graphTrack(columns.template), 650 - TIME - fixed - COMMIT_SUBJECT_COMFORT - 4 * COMMIT_GAP - COMMIT_ROW_PAD)
+  assert.ok(graphTrack(columns.template) > COMMIT_GRAPH_COMFORT_LANES * GRAPH,
+    'the track uses room beyond the 15-lane tier reserve')
+
+  const full = commitColumns(1200, wideGraph, TIME)
+  assert.equal(trackCount(full.template), 5)
+  assert.equal(graphTrack(full.template), wideGraph, 'a wide row shows every loaded lane')
+  assert.equal(subjectWidth(full.template, 1200, fixed, 5),
+    1200 - wideGraph - fixed - TIME - 4 * COMMIT_GAP - COMMIT_ROW_PAD)
+})
+
+test('compact rows give the graph a width-aware track and keep the text floor', () => {
+  const wideGraph = 44 * GRAPH
+  const chrome = COMMIT_GAP + COMMIT_ROW_PAD
+  assert.equal(compactGraphWidth(1200, wideGraph), wideGraph)
+  assert.equal(compactGraphWidth(300, wideGraph), 300 - COMMIT_SUBJECT_COMFORT - chrome)
+  assert.equal(compactGraphWidth(150, wideGraph), 150 - COMMIT_SUBJECT_COMFORT - chrome)
+  assert.equal(compactGraphWidth(120, wideGraph), 0)
+  assert.equal(compactGraphWidth(0, wideGraph), COMMIT_GRAPH_COMFORT_LANES * GRAPH)
 })
 
 test('the row floor fits the narrowest history column the layout allows', () => {

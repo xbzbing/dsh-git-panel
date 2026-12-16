@@ -1,9 +1,8 @@
 /** SVG row renderer shared by wide and compact commit lists. */
 import { createElement as h, useId } from 'react'
 import type { JSX } from 'react'
-import type { GraphRow } from './git-graph.js'
+import { GRAPH_LANE_W, type GraphRow } from './git-graph.js'
 
-export const GRAPH_LANE_W = 14
 const PALETTE = ['#4e9bff', '#3fb950', '#e0982e', '#d05ce3', '#e5534b', '#2dc6c6', '#d29922', '#8b949e']
 
 export function CommitGraph({ row, laneCount, rowH, current }: {
