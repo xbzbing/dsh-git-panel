@@ -37,6 +37,9 @@ const RUNNERS = [
   'tooltip-primitives',
   // run2 / run4 are scenario modules now, merged into run and run3.
   'run', 'run3', 'run5',
+  // A branch/tag row filters the history: a tag pick must stay applied (the
+  // post-switch ref prune counts tags) in the wide tree and the compact sheet.
+  'tag-filter',
   'branch-tree-review', 'filtered-graph', 'graph-filter-transition',
   // The split commit button (issue #152): the caret menu, the session-scoped
   // choice, the accelerator and the commit/push chain's skip-and-report paths.

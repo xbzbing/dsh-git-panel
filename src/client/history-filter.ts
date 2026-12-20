@@ -8,7 +8,7 @@
  * tick after a mount publishes the same empty text, and it must not take a chip
  * down with it.
  */
-import type { HistoryFilter } from './overview-hooks.js'
+import type { BranchTree, HistoryFilter } from './overview-hooks.js'
 
 /** What one debounced publish should do, or null when there is nothing to say. */
 export interface SearchPublish {
@@ -16,6 +16,18 @@ export interface SearchPublish {
   readonly pathSearch: string
   /** The write replaces the chip: any other filter is exclusive with it. */
   readonly dropsChip: boolean
+}
+
+/**
+ * Whether the branch/tag list can still offer the ref a history filter names.
+ * The filter is a ref name from that list (branch, remote-tracking branch or
+ * tag), so all three sections count; a ref the new tree no longer lists would
+ * leave the history on a ref with no row to click off.
+ */
+export function refFilterAvailable(tree: Pick<BranchTree, 'local' | 'remote' | 'tags'>, ref: string): boolean {
+  return tree.local.some((b) => b.name === ref)
+    || tree.remote.some((b) => b.name === ref)
+    || tree.tags.some((b) => b.name === ref)
 }
 
 /**
