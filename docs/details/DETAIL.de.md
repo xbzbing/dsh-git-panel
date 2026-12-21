@@ -8,7 +8,7 @@ Quellcode, Berechtigungen und Datengrenzen sowie Fehlermeldungen: <https://githu
 
 ## Funktionen
 
-- **Übersicht**: Branch- und Tag-Liste, Commit-Verlaufsgraph und Commit-Details; ein Klick auf eine Datei zeigt ihren Diff. Die Historie lässt sich nach „Nachricht / Hash“ oder „Datei / Pfad“ durchsuchen, zusammen mit Autor-, Datums- und Branch-Filtern. Die Spalte für die relative Zeit richtet sich nach der Oberflächensprache, und ein schmales Panel blendet zuerst den Autor, dann den Hash aus.
+- **Übersicht**: Branch- und Tag-Liste, Commit-Verlaufsgraph und Commit-Details; ein Klick auf eine Datei zeigt ihren Diff. Die Historie lässt sich nach „Nachricht / Hash“ oder „Datei / Pfad“ durchsuchen, zusammen mit Autor-, Datums- und Branch- / Tag-Filtern. Die Spalte für die relative Zeit richtet sich nach der Oberflächensprache, und ein schmales Panel blendet zuerst den Autor, dann den Hash aus.
 - **Änderungen**: einzeln oder gesammelt stagen und verwerfen, Commit und **Amend**, Stash, Statistik hinzugefügter·gelöschter Zeilen; die Liste wechselt zwischen flacher Ansicht und Ordnerbaum, inklusive Stagen und Verwerfen je Ordner.
 - **Häufige Git-Aktionen**: Branch wechseln, Tags anlegen und löschen, revert / reset; destruktive Aktionen verlangen eine Bestätigung, und nichts wird automatisch gepusht.
 - **Git Flow**: Feature-, Release- und Hotfix-Branches nach der Konvention mit `develop` und `main` / `master` starten, integrieren und abschließen.

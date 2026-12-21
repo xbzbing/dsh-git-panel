@@ -8,7 +8,7 @@ Source code, permissions and data boundaries, and issue reports: <https://github
 
 ## Features
 
-- **Overview**: branch / tag list, commit history graph and commit details; click a file to see its diff. History searches by “message / hash” or “file / path”, combined with author, date and branch filters. The relative-time column sizes itself to the UI language, and a narrow panel drops the author and then the hash.
+- **Overview**: branch / tag list, commit history graph and commit details; click a file to see its diff. History searches by “message / hash” or “file / path”, combined with author, date and branch / tag filters. The relative-time column sizes itself to the UI language, and a narrow panel drops the author and then the hash.
 - **Changes**: stage and discard per file or in batches, commit and **Amend**, stash, added·deleted statistics; the list switches between flat and folder-tree views, with folder-level stage and discard.
 - **Common Git actions**: switch branches, create and delete tags, revert / reset; destructive actions ask for confirmation, and nothing is pushed automatically.
 - **Git Flow**: start, integrate and finish Feature, Release and Hotfix branches using the `develop`, `main` / `master` conventions.

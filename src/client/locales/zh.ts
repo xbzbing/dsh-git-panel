@@ -195,7 +195,7 @@ export const zh = {
   'version.noRepo': '未配置仓库地址',
   'version.openRepo': '访问 GitHub 查看 @xbzbing/dsh-git-panel 项目，请为项目点亮一颗小星星吧 ⭐',
   // overview
-  'overview.head': '全部分支',
+  'overview.head': '全部分支 / 标签',
   'overview.local': '本地',
   'overview.currentBranch': '当前分支',
   'overview.primaryBranch': '主分支',
@@ -234,7 +234,7 @@ export const zh = {
   'overview.collapseDir': '折叠目录',
   'overview.fetch': '拉取远程',
   'overview.branchesError': '分支加载失败',
-  'overview.filterBranch': '按分支筛选',
+  'overview.filterBranch': '按分支 / 标签筛选',
   'overview.moreFilters': '更多筛选',
   'overview.backToList': '返回',
   'overview.createTag': '创建标签',

@@ -8,7 +8,7 @@ Código-fonte, permissões e limites de dados, e relato de problemas: <https://g
 
 ## Recursos
 
-- **Visão geral**: lista de branches e tags, gráfico do histórico de commits e detalhes do commit; clique em um arquivo para ver a diferença dele. O histórico pesquisa por “mensagem / hash” ou “arquivo / caminho”, junto com filtros de autor, data e branch. A coluna de tempo relativo se ajusta ao idioma da interface e, em um painel estreito, o autor e depois o hash são recolhidos.
+- **Visão geral**: lista de branches e tags, gráfico do histórico de commits e detalhes do commit; clique em um arquivo para ver a diferença dele. O histórico pesquisa por “mensagem / hash” ou “arquivo / caminho”, junto com filtros de autor, data e branch / tag. A coluna de tempo relativo se ajusta ao idioma da interface e, em um painel estreito, o autor e depois o hash são recolhidos.
 - **Alterações**: preparar e descartar por arquivo ou em lote, commit e **Amend**, stash e estatísticas de linhas adicionadas·removidas; a lista alterna entre visão plana e árvore de pastas, com preparação e descarte por pasta.
 - **Ações Git comuns**: trocar de branch, criar e excluir tags, revert / reset; ações destrutivas pedem confirmação e nada é enviado automaticamente.
 - **Git Flow**: iniciar, integrar e concluir branches Feature, Release e Hotfix seguindo as convenções `develop` e `main` / `master`.
