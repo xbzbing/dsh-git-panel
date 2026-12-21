@@ -11,8 +11,8 @@ import { chromium } from 'playwright-core'
 import { fileURLToPath } from 'node:url'
 
 const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   const errors = []
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
   page.on('pageerror', (error) => errors.push('PAGEERROR ' + error.message))
@@ -64,7 +64,6 @@ try {
     const root = window.ReactDOM.createRoot(document.getElementById('panel'))
     root.render(view.component({ sessionId: 'tag-filter' }))
     window.__tagFilterRoot = root
-    await new Promise((r) => setTimeout(r, 800))
   }, {
     root: 'fixture-repo', branch: 'main', head: 'aaaaaaa', unborn: false, dirty: false,
     staged: 0, modified: 0, untracked: 0, ahead: 0, behind: 0, hasUpstream: true,
@@ -90,6 +89,20 @@ try {
     }
   })
   const waitFor = (check, timeout = 3000) => page.waitForFunction(check, undefined, { timeout })
+  const flush = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  // A history query is not settled just because the newest one was recorded:
+  // wait until two animation frames pass without another query. That is the
+  // negative criterion for the tag pick (no ref-less follow-up) and for every
+  // other filter change below.
+  const settledQueries = async () => {
+    const deadline = Date.now() + 3000
+    for (;;) {
+      const count = await page.evaluate(() => window.__historyQueries.length)
+      await flush()
+      if (await page.evaluate(() => window.__historyQueries.length) === count) return count
+      if (Date.now() > deadline) throw new Error('history queries did not settle: ' + JSON.stringify(await state()))
+    }
+  }
 
   // ── wide: the tag row applies its filter and keeps it ────────────────────
   let before = await state()
@@ -101,8 +114,9 @@ try {
   const tagRow = page.locator('.gp-panel .gp-branch-row[title="v1.0"]')
   await tagRow.waitFor()
   await tagRow.click()
-  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') !== null)
-  await page.waitForTimeout(500)
+  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') !== null
+    && window.__historyQueries.at(-1)?.ref === 'v1.0')
+  await settledQueries()
   const afterTag = await state()
   assert.deepEqual(afterTag.active, ['v1.0'], 'the tag row stays the active filter')
   assert.equal(afterTag.allBranchesPressed, 'false', 'the all-branches row is no longer pressed')
@@ -113,7 +127,9 @@ try {
 
   // Toggling the same row off clears the filter.
   await tagRow.click()
-  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') === null)
+  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') === null
+    && window.__historyQueries.at(-1)?.ref === undefined)
+  await settledQueries()
   const cleared = await state()
   assert.deepEqual(cleared.active, [], 'clicking the active tag clears the filter')
   assert.equal(cleared.allBranchesPressed, 'true')
@@ -122,9 +138,12 @@ try {
   // A tag replaces a branch filter just like another branch would.
   const featureRow = page.locator('.gp-panel .gp-branch-row[title="feature"]')
   await featureRow.click()
-  await waitFor(() => document.querySelector('.gp-branch-row--active[title="feature"]') !== null)
+  await waitFor(() => document.querySelector('.gp-branch-row--active[title="feature"]') !== null
+    && window.__historyQueries.at(-1)?.ref === 'feature')
   await tagRow.click()
-  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') !== null)
+  await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') !== null
+    && window.__historyQueries.at(-1)?.ref === 'v1.0')
+  await settledQueries()
   const switched = await state()
   assert.deepEqual(switched.active, ['v1.0'], 'the tag replaces the branch filter')
   assert.equal(switched.historyQueries.at(-1).ref, 'v1.0')
@@ -134,6 +153,7 @@ try {
   await tagRow.click()
   await waitFor(() => document.querySelector('.gp-branch-row--active[title="v1.0"]') === null)
   await waitFor(() => window.__historyQueries.at(-1).ref === undefined)
+  await settledQueries()
 
   // ── compact: the same row through the branch sheet ───────────────────────
   await page.evaluate(() => {
@@ -146,6 +166,7 @@ try {
     const button = page.locator('.gp-panel .gp-overview--compact .gp-toolbar button[title="overview.filterBranch"]')
     await button.click()
     await page.locator('.gp-sheet').waitFor()
+    assert.equal((await state()).sheetOpen, true, 'the compact filter opens the tag sheet')
   }
   await openSheet()
   const sheetTag = page.locator('.gp-sheet .gp-branch-row[title="v1.0"]')
@@ -156,8 +177,11 @@ try {
   await waitFor(() => {
     const button = document.querySelector('.gp-panel .gp-overview--compact .gp-toolbar button[title="overview.filterBranch"]')
     return button !== null && (button.textContent || '').includes('v1.0')
+      && window.__historyQueries.at(-1)?.ref === 'v1.0'
   })
+  await settledQueries()
   const compactOn = await state()
+  assert.equal(compactOn.sheetOpen, false, 'picking the tag in the sheet closes it')
   assert.equal(compactOn.filterButtonLabel.includes('v1.0'), true, 'the compact filter button names the active tag')
   assert.equal(compactOn.historyQueries.at(-1).ref, 'v1.0', 'the sheet applies the tag filter')
 
@@ -167,7 +191,9 @@ try {
   await waitFor(() => {
     const button = document.querySelector('.gp-panel .gp-overview--compact .gp-toolbar button[title="overview.filterBranch"]')
     return button !== null && !(button.textContent || '').includes('v1.0')
+      && window.__historyQueries.at(-1)?.ref === undefined
   })
+  await settledQueries()
   const compactOff = await state()
   assert.equal(compactOff.filterButtonLabel.includes('v1.0'), false, 'clicking the tag again in the sheet clears the filter')
   assert.equal(compactOff.historyQueries.at(-1).ref, null)
@@ -175,5 +201,6 @@ try {
   assert.deepEqual(errors, [], 'no console errors')
   console.log('e2e tag-filter: PASS')
 } finally {
+  await page.evaluate(() => window.__tagFilterRoot?.unmount()).catch(() => {})
   await browser.close()
 }
