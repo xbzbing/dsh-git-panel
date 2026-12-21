@@ -78,6 +78,10 @@ export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKe
   const [treeError, setTreeError] = useState(false)
   const [authors, setAuthors] = useState<readonly string[]>([])
 
+  // The previous list stays visible while the new checkout loads, but it
+  // cannot authorize an isolated write against the newly selected checkout.
+  const tagsCurrent = tagSource?.remote === remote && tagSource.sessionId === sessionId && tagSource.root === root
+
   const reload = useVisibleRequest([sessionId, ...queryKey], visible, async (isCurrent, canContinue) => {
     setTreeError(false)
     const [branchesRes, tagsRes] = await Promise.all([
@@ -94,7 +98,11 @@ export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKe
       defaultBranch: branches.defaultBranch,
       local: branches.local,
       remote: branches.remote,
-      tags: tags?.tags ?? tree?.tags ?? [],
+      // Keep a loaded tag list across a failed secondary read only while that
+      // list belongs to this checkout. Otherwise a ref filter chosen from the
+      // previous checkout's tags would survive pruning here and keep asking
+      // the new checkout for a tag it never listed.
+      tags: tags?.tags ?? (tagsCurrent ? tree?.tags : undefined) ?? [],
     })
     // Secondary queries must not hide successful branches; authors cannot start
     // after a hide while refs load.
@@ -105,9 +113,6 @@ export function useBranchTree(remote: GitPanelRemote, sessionId: string, queryKe
     setAuthors(result?.authors ?? [])
   }, () => setTreeError(true))
 
-  // The previous list stays visible while the new checkout loads, but it
-  // cannot authorize an isolated write against the newly selected checkout.
-  const tagsCurrent = tagSource?.remote === remote && tagSource.sessionId === sessionId && tagSource.root === root
   return { tree, tagsCurrent, treeError, authors, reload }
 }
 
