@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { searchPublish } from '../../lib/testkit.mjs'
+import { searchPublish, refFilterAvailable } from '../../lib/testkit.mjs'
 
 const filter = (overrides = {}) => ({ ref: null, search: '', author: '', since: '', ...overrides })
 
@@ -36,4 +36,16 @@ test('switching scope is a real change even with the same characters', () => {
 test('a missing pathSearch reads as empty, not as a change', () => {
   assert.equal(searchPublish({ search: '', exactPath: undefined }, '', ''), null)
   assert.deepEqual(searchPublish({ search: '', pathSearch: 'x', exactPath: undefined }, '', ''), { search: '', pathSearch: '', dropsChip: false })
+})
+
+test('a ref filter survives while the tree lists it as a local, remote or tag', () => {
+  const tree = {
+    local: [{ name: 'main', shortHash: null }],
+    remote: [{ name: 'origin/main', shortHash: null }],
+    tags: [{ name: 'v1.0', shortHash: null }],
+  }
+  assert.equal(refFilterAvailable(tree, 'main'), true)
+  assert.equal(refFilterAvailable(tree, 'origin/main'), true)
+  assert.equal(refFilterAvailable(tree, 'v1.0'), true, 'a tag is a selectable ref filter, not an unknown branch')
+  assert.equal(refFilterAvailable(tree, 'gone'), false, 'a ref no section lists is pruned')
 })

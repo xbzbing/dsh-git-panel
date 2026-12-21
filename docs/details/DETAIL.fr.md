@@ -8,7 +8,7 @@ Code source, permissions et limites des données, signalement de problèmes : <h
 
 ## Fonctionnalités
 
-- **Vue d’ensemble** : liste des branches et des tags, graphe de l’historique des commits et détails du commit ; un clic sur un fichier affiche sa différence. L’historique se recherche par « message / hash » ou « fichier / chemin », avec les filtres d’auteur, de date et de branche. La colonne du temps relatif s’ajuste à la langue de l’interface et, dans un panneau étroit, l’auteur puis le hash sont retirés.
+- **Vue d’ensemble** : liste des branches et des tags, graphe de l’historique des commits et détails du commit ; un clic sur un fichier affiche sa différence. L’historique se recherche par « message / hash » ou « fichier / chemin », avec les filtres d’auteur, de date et de branche / d’étiquette. La colonne du temps relatif s’ajuste à la langue de l’interface et, dans un panneau étroit, l’auteur puis le hash sont retirés.
 - **Modifications** : indexer et abandonner fichier par fichier ou en lot, commit et **Amend**, remisage (stash), statistiques de lignes ajoutées·supprimées ; la liste bascule entre vue à plat et arborescence, avec indexation et abandon par dossier.
 - **Actions Git courantes** : changer de branche, créer et supprimer des tags, revert / reset ; les actions destructives demandent une confirmation et rien n’est poussé automatiquement.
 - **Git Flow** : démarrer, intégrer et terminer les branches Feature, Release et Hotfix selon les conventions `develop` et `main` / `master`.

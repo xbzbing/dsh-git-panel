@@ -25,7 +25,7 @@ import { absoluteDateTime } from './time.js'
 import { useBranchTree, useCommitDetail, useHistory, type HistoryFilter } from './overview-hooks.js'
 import { useMenuActive } from './use-menu-active.js'
 import { TipSuppressedContext } from './tip-context.js'
-import { searchPublish } from './history-filter.js'
+import { refFilterAvailable, searchPublish } from './history-filter.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import { fileVersionKey, type FileVersionTarget } from './file-version.js'
 import { useFileVersion } from './use-file-version.js'
@@ -587,15 +587,14 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
   }, [opScope, opDialogOpen, opInFlight, opError])
 
   // Switching repositories keeps the page (the panes are not rebuilt), but a
-  // branch filter belongs to the checkout it was picked in: in an unrelated
-  // nested repository that name usually does not exist, so the history would
-  // ask for a ref the branch list cannot even offer to clear. Carry the filter
-  // over only when the new tree still has that branch; the selection goes with
-  // it, since it was a row of the filtered page.
+  // ref filter belongs to the checkout it was picked in: in an unrelated nested
+  // repository that name usually does not exist, so the history would ask for a
+  // ref the branch/tag list cannot even offer to clear. Carry the filter over
+  // only when the new tree still lists it; the selection goes with it, since it
+  // was a row of the filtered page.
   useEffect(() => {
     if (tree === null || filter.ref === null) return
-    const names = new Set([...tree.local, ...tree.remote].map((b) => b.name))
-    if (names.has(filter.ref)) return
+    if (refFilterAvailable(tree, filter.ref)) return
     setFilter((prev) => ({ ...prev, ref: null }))
     detail.clearSelection()
     // `detail.clearSelection` is stable for the life of the hook.

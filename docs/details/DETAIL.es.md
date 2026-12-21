@@ -8,7 +8,7 @@ Código fuente, permisos y límites de datos, y reporte de problemas: <https://g
 
 ## Funciones
 
-- **Resumen**: lista de ramas y etiquetas, gráfico del historial de commits y detalles del commit; haz clic en un archivo para ver su diferencia. El historial se busca por «mensaje / hash» o «archivo / ruta», junto con filtros de autor, fecha y rama. La columna de tiempo relativo se ajusta al idioma de la interfaz y, en un panel estrecho, primero se retira el autor y luego el hash.
+- **Resumen**: lista de ramas y etiquetas, gráfico del historial de commits y detalles del commit; haz clic en un archivo para ver su diferencia. El historial se busca por «mensaje / hash» o «archivo / ruta», junto con filtros de autor, fecha y rama / etiqueta. La columna de tiempo relativo se ajusta al idioma de la interfaz y, en un panel estrecho, primero se retira el autor y luego el hash.
 - **Cambios**: preparar y descartar por archivo o en lote, commit y **Amend**, stash y estadísticas de líneas añadidas·eliminadas; la lista alterna entre vista plana y de carpetas, con preparación y descarte por carpeta.
 - **Acciones Git habituales**: cambiar de rama, crear y eliminar etiquetas, revert / reset; las acciones destructivas piden confirmación y nada se envía automáticamente.
 - **Git Flow**: iniciar, integrar y finalizar ramas Feature, Release y Hotfix con las convenciones `develop` y `main` / `master`.

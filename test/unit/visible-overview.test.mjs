@@ -127,6 +127,34 @@ test('secondary refresh failures preserve loaded tags without hiding fresh branc
   assert.deepEqual(h.value.authors, ['Tester'])
 })
 
+test('a failed tags read after switching checkouts does not keep the previous checkout tags', async (t) => {
+  let root = 'repo-a', tick = 0, fail = false
+  const tags = [{ name: 'old-tag' }]
+  const remote = { query: async ({ query: q }) => {
+    if (q.kind === 'tags' && fail) return { ok: false, error: { code: 'git-error' } }
+    return q.kind === 'tags'
+      ? { ok: true, value: { kind: 'tags', tags } }
+      : refResult(q.kind, root)
+  } }
+  const h = mount(() => useBranchTree(remote, 's', [root, tick], true, root))
+  t.after(() => h.unmount())
+  await h.settle()
+  assert.deepEqual(h.value.tree.tags, tags)
+  assert.equal(h.value.tagsCurrent, true)
+  fail = true; root = 'repo-b'; tick++; h.rerender(); await h.settle()
+  assert.equal(h.value.tree.current, 'repo-b')
+  assert.deepEqual(h.value.tree.tags, [], 'old-checkout tags do not survive a switched checkout')
+  assert.equal(h.value.tagsCurrent, false)
+  fail = false; tick++; h.rerender(); await h.settle()
+  assert.equal(h.value.tagsCurrent, true)
+  assert.deepEqual(h.value.tree.tags, tags)
+  // Same checkout, secondary read fails: the loaded tags may stay because
+  // pruning against them cannot name a ref from a different checkout.
+  fail = true; tick++; h.rerender(); await h.settle()
+  assert.deepEqual(h.value.tree.tags, tags)
+  assert.equal(h.value.tagsCurrent, true)
+})
+
 for (const rejected of [false, true]) {
   test(`branches ${rejected ? 'rejection' : 'failure'} still shows the retry error and manual retry recovers`, async (t) => {
     let fail = true
