@@ -4,8 +4,8 @@
  * tab keeps per selected file. Split out of FilesTab so the tab itself stays a
  * tree + toolbar + pane assembly.
  */
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import { createElement as h, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { GitKey } from './locales.js'
 import type { FileEditInfo, FileLineChange, GitQueryResult } from './types.js'
 import { languageForPath, useCodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -19,6 +19,18 @@ import { useViewportTracker } from './use-viewport.js'
 import { wrapCapOk } from './wrap-cap.js'
 import { gutterWidth } from './diff.js'
 import { fileLineChanges, indexLineChanges, type FileLineComparison } from './files-line-changes.js'
+import type { FileBlameRange } from './types.js'
+import type { GitPanelRemote } from './rpc.js'
+import { blameAgeText, blameAgeTone, blameAt, blameShortHash, blameWindow, type BlameIndex } from './blame-model.js'
+import { createBlameHover } from './blame-hover.js'
+import { useFileBlame } from './use-file-blame.js'
+import { BlameCard } from './files-blame-view.js'
+import { BLAME_COLUMN_MAX_SHARE, blameColumnNarrow } from './blame-column.js'
+import { blameEscapeAction } from './blame-escape.js'
+import { KEYS_OWNER_ATTR } from './dialog-focus.js'
+import { useBlameColumnWidth } from './resizable.js'
+import { pointOnContent } from './text-hit.js'
+import { absoluteDate } from './time.js'
 
 // Source-view performance guards. Syntax highlighting is synchronous and DOM
 // cost scales with line count, so above these limits the code preview degrades
@@ -47,8 +59,10 @@ export type FileState =
   | { readonly kind: 'loading'; readonly path: string }
   // `sha256` / `edit` come from the host only for allow-listed files while
   // editing is enabled (file-content.edit); absent = no edit feature.
-  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly edit?: FileEditInfo; readonly lineComparison?: FileLineComparison }
-  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number; readonly lineComparison?: FileLineComparison }
+  // `contentSha256` names the text a preview shows (`file-content.contentSha256`):
+  // a blame answer is requested for exactly that text. Absent on older hosts.
+  | { readonly kind: 'text'; readonly path: string; readonly root?: string; readonly content: string; readonly lines: number; readonly absolutePath?: string; readonly size?: number; readonly mtimeMs?: number; readonly sha256?: string; readonly contentSha256?: string; readonly edit?: FileEditInfo; readonly lineComparison?: FileLineComparison }
+  | { readonly kind: 'image'; readonly path: string; readonly dataUrl: string; readonly content?: string; readonly lines?: number; readonly size?: number; readonly mtimeMs?: number; readonly contentSha256?: string; readonly lineComparison?: FileLineComparison }
   | { readonly kind: 'binary'; readonly path: string; readonly size?: number; readonly mtimeMs?: number }
   | { readonly kind: 'tooLarge'; readonly path: string; readonly size?: number; readonly mtimeMs?: number; readonly edit?: FileEditInfo }
   | { readonly kind: 'error'; readonly path: string; readonly code?: string }
@@ -71,12 +85,14 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
       kind: 'image', path, dataUrl: fc.dataUrl,
       ...(fc.content !== undefined ? { content: fc.content } : {}),
       ...(fc.lines !== undefined ? { lines: fc.lines } : {}),
+      ...(fc.content !== undefined && fc.contentSha256 !== undefined ? { contentSha256: fc.contentSha256 } : {}),
       ...stat, ...source,
     }
   }
   if (fc.variant === 'text') {
     return {
       kind: 'text', path, content: fc.content ?? '', lines: fc.lines ?? 0, ...stat, ...edit, ...source,
+      ...(fc.contentSha256 !== undefined ? { contentSha256: fc.contentSha256 } : {}),
       ...(fc.root !== undefined ? { root: fc.root } : {}),
       ...(fc.absolutePath !== undefined ? { absolutePath: fc.absolutePath } : {}),
     }
@@ -86,7 +102,7 @@ export function fileStateOf(path: string, fc: Extract<GitQueryResult, { kind: 'f
 
 export function renderPreview(
   file: FileState, wrap: boolean, visible: boolean, t: (key: GitKey, params?: Record<string, string | number>) => string,
-  menuProps?: MenuTriggerHandlers, lineChanges?: readonly FileLineChange[],
+  menuProps?: MenuTriggerHandlers, lineChanges?: readonly FileLineChange[], blame?: BlameSourceViewProps | null,
 ): JSX.Element {
   switch (file.kind) {
     case 'idle': return h('div', { className: 'gp-empty' }, t('files.selectFile'))
@@ -99,7 +115,7 @@ export function renderPreview(
       // menu (absolute path included) rather than the diff panes' image target.
       return h(ZoomableImage, { src: file.dataUrl, alt: file.path, t, viewportClass: 'gp-files__image', menuProps })
     case 'text':
-      return h(CodePreview, { content: file.content, path: file.path, wrap, visible, t, lineChanges })
+      return renderSourceView({ content: file.content, path: file.path, wrap, visible, t, lineChanges }, blame ?? null, t)
   }
 }
 
@@ -132,7 +148,48 @@ function findMatches(hays: readonly string[], needle: string): Match[] {
  * This is the body behind both faces: a text file's preview, and the source face
  * of an SVG (markup that also renders as a picture), so the two behave alike.
  */
-export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { content: string; path: string; wrap: boolean; visible: boolean; t: (key: GitKey, params?: Record<string, string | number>) => string; lineChanges?: readonly FileLineChange[] | undefined }): JSX.Element {
+export interface CodePreviewProps {
+  readonly content: string
+  readonly path: string
+  readonly wrap: boolean
+  readonly visible: boolean
+  readonly t: (key: GitKey, params?: Record<string, string | number>) => string
+  readonly lineChanges?: readonly FileLineChange[] | undefined
+}
+
+/**
+ * The blame surface of a source view. The rows carry the standing column, and
+ * the view reports where the pointer rests, so the card outside it can be
+ * placed beside it.
+ * Absent for a view with no blame — a file shown from a commit, where the
+ * working tree's blame would name the wrong lines.
+ */
+export interface BlameGutter {
+  /** Show the standing column beside the line numbers. */
+  readonly column: boolean
+  /** Blame of the shown text; null until it arrives, or when there is none. */
+  readonly index: BlameIndex | null
+  /** The blame of this text is being read. */
+  readonly pending: boolean
+  /** The cells keep to the date: at the default width, or one dragged under
+   * the full text's. Wide, a cell also shows the hash and the author. */
+  readonly narrow: boolean
+  /** The commit every highlighted run belongs to, and the line that picked it. */
+  readonly pinned: { readonly commit: string | null; readonly line: number } | null
+  /** The pointer rests on the characters of source line `line` (1-based); or
+   * it is elsewhere — off the code, or on the blank part of a row (`line` is
+   * null). */
+  readonly onDwell: (line: number | null) => void
+  /** The view scrolled: it now shows `top` px down and `left` px across. The
+   * card is out of date, and the column's edge moved with the code. */
+  readonly onScroll: (top: number, left: number) => void
+  /** A press started inside the view: the card is out of date. */
+  readonly onDismiss: () => void
+  /** A blame cell was activated. */
+  readonly onPick: (line: number) => void
+}
+
+export const CodePreview = memo(function CodePreview({ content, path, wrap, visible, t, lineChanges, blame }: CodePreviewProps & { readonly blame?: BlameGutter | undefined }): JSX.Element {
   const lines = useMemo(() => {
     const arr = content.split('\n')
     if (arr.length > 0 && arr[arr.length - 1] === '') arr.pop()
@@ -307,9 +364,20 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
   })
   const firstGap = gutter?.gaps.get(0)
   const emptyGapLabel = total === 0 && firstGap !== undefined ? gapLabel(0, firstGap) : undefined
+  // The column keeps its width while the blame is read, so the code does not
+  // jump when the answer arrives; with no answer to show it takes no space.
+  const columnOn = blame !== undefined && blame.column && (blame.index !== null || blame.pending)
+  // With the column on, each mounted row needs the run its line belongs to;
+  // one lookup per span lines them up with the rows.
+  const runsOf = (from: number, to: number): ReadonlyArray<FileBlameRange | undefined> | null =>
+    !columnOn || blame?.index === null || blame?.index === undefined ? null : blameWindow(blame.index, from, to)
+  const now = Date.now()
   for (const [from, to] of spans) {
+    const runs = runsOf(from, to)
     for (let i = from; i < to; i++) {
       const line = i + 1
+      const run = runs?.[i - from]
+      const same = blame !== undefined && blame.pinned !== null && run !== undefined && run.commit === blame.pinned.commit
       const change = gutter?.rows.get(line)
       const deleted = gutter?.gaps.get(line)
       const changeLabel = change === undefined ? undefined : t(change === 'added' ? 'files.lineAdded' : 'files.lineModified', { line })
@@ -317,9 +385,12 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
       const after = deleted === undefined ? undefined : gapLabel(line, deleted)
       const title = [before, changeLabel, after].filter((label) => label !== undefined).join('\n') || undefined
       windowRows.push(h('div', {
-        key: i, className: 'gp-files__row', 'data-line': i, 'data-line-change': change,
+        key: i, className: columnOn ? 'gp-files__row gp-files__row--blame' : 'gp-files__row',
+        'data-line': i, 'data-line-change': change,
+        ...(same ? { 'data-blame-same': '' } : {}),
         style: wrapActive ? undefined : { top: i * ROW_HEIGHT },
       }, [
+        columnOn && blame !== undefined ? blameCell(i, run, runs?.[i - 1 - from], blame, same, now, t) : null,
         h('div', { key: 'n', className: 'gp-diff-no', title }, [
           before === undefined ? null : gapMarker('start', before),
           change === undefined ? null : h('span', {
@@ -352,9 +423,9 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
   const onPreviewKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
     // `code` as well as `key`: a non-Latin layout (the panel ships a Russian
     // dictionary) reports the physical A as a different character.
-    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+  const target = e.target instanceof Element ? e.target : null
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
     if (e.key !== 'a' && e.key !== 'A' && e.code !== 'KeyA') return
-    const target = e.target instanceof Element ? e.target : null
     if (target !== null && target.closest('input, textarea, select, button, [contenteditable="true"]') !== null) return
     e.preventDefault()
     selectAll()
@@ -362,6 +433,8 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
   const onPreviewMouseDown = (e: ReactMouseEvent<HTMLDivElement>): void => {
     const target = e.target instanceof Element ? e.target : null
     if (target !== null && target.closest('.gp-find, input, textarea, select, button') !== null) return
+    // A press begins a selection: the card no longer describes what is read.
+    blame?.onDismiss()
     // Focus without scrolling: the container is the code area itself, and
     // revealing it would jump a preview that is already in view.
     containerRef.current?.focus({ preventScroll: true })
@@ -376,12 +449,38 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
   return h('div', {
     className: `gp-files__code gp-diff__scroll${wrapActive ? ' gp-files__code--wrap' : ' gp-files__code--nowrap'}`,
     ref: setContainerEl,
+    // The blame column's width is the frame's (`--gp-blame-w`), so that the
+    // drag handle beside the code can sit at the column's edge.
     style: { '--gp-gutter-w': gutterWidth(lines.length) },
     tabIndex: 0,
     role: 'region',
     'aria-label': t('files.previewLabel', { path }),
     onKeyDown: onPreviewKeyDown,
     onMouseDown: onPreviewMouseDown,
+    ...(blame === undefined ? {} : {
+      // Only a mouse rests on a line. A finger or a pen reports its position
+      // while dragging, which is a scroll or a selection, never a hover.
+      onPointerMove: (e: ReactPointerEvent<HTMLDivElement>): void => {
+        if (e.pointerType !== 'mouse') return
+        const row = e.target instanceof Element ? e.target.closest('.gp-files__row') : null
+        // Only where the line shows something is the pointer resting on it:
+        // the row's blank parts raise no card.
+        const cell = row === null ? null : row.querySelector('.gp-diff-cell')
+        blame.onDwell(row === null || cell === null || !pointOnContent(cell, e.clientX, e.clientY)
+          ? null
+          : Number(row.getAttribute('data-line')) + 1)
+      },
+      onPointerLeave: (): void => blame.onDwell(null),
+      onScroll: (e: { currentTarget: HTMLDivElement }): void => blame.onScroll(e.currentTarget.scrollTop, e.currentTarget.scrollLeft),
+      onClick: (e: ReactMouseEvent<HTMLDivElement>): void => {
+        const cell = e.target instanceof Element ? e.target.closest('[data-blame-line]') : null
+        if (cell === null) return
+        // The press on a cell starts no selection and so moves no focus: give
+        // it to the view here, as a press anywhere else in the code would.
+        containerRef.current?.focus({ preventScroll: true })
+        blame.onPick(Number(cell.getAttribute('data-blame-line')))
+      },
+    }),
   }, [
     header,
     h('div', {
@@ -392,7 +491,293 @@ export function CodePreview({ content, path, wrap, visible, t, lineChanges }: { 
       title: emptyGapLabel,
     }, emptyGapLabel === undefined ? windowRows : gapMarker('start', emptyGapLabel)),
   ])
+})
+
+/**
+ * The standing column's cell of one row. Every row of a run draws its share of
+ * the run's age bar; the row that opens the run also carries its text and is
+ * the control that pins the run. The cells of the other rows are not
+ * controls: a file holds hundreds of runs, and that many tab stops would
+ * bury everything after the code.
+ */
+function blameCell(line: number, run: FileBlameRange | undefined, previous: FileBlameRange | undefined, blame: BlameGutter, same: boolean, now: number, t: CodePreviewProps['t']): JSX.Element {
+  const opens = run === undefined || run !== previous
+  const className = 'gp-files__blame'
+    + (opens ? ' gp-files__blame--open' : '')
+    + (run !== undefined && run.commit === null ? ' gp-files__blame--uncommitted' : '')
+    + (same ? ' gp-files__blame--pinned' : '')
+    + (blame.narrow ? '' : ' gp-files__blame--full')
+  const age = run === undefined || run.commit === null ? 0 : blame.index?.ages.get(run.commit) ?? 0
+  const style = run === undefined || run.commit === null
+    ? undefined
+    : { '--gp-blame-age': `color-mix(in srgb, var(--dsw-alias-state-business-primary) ${blameAgeTone(age)}%, transparent)` }
+  if (run === undefined) return h('div', { key: 'b', className, style, 'aria-hidden': 'true' })
+  const commit = run.commit === null ? undefined : blame.index?.commits.get(run.commit)
+  const label = commit === undefined
+    ? t('files.blameUncommitted')
+    : t('files.blameCellLabel', { author: commit.author, age: blameAgeText(commit.time * 1000, now, t), subject: commit.subject })
+  if (!opens) return h('div', { key: 'b', className, style, 'aria-hidden': 'true', title: label })
+  // The date is what a cell says at any width; the hash and the author join
+  // it only while the column is wide enough for them.
+  const date = commit === undefined ? null : h('span', { key: 'd', className: 'gp-files__blame-date' }, absoluteDate(commit.time * 1000))
+  const text = commit === undefined
+    ? blame.narrow ? '' : t('files.blameUncommittedCell')
+    : blame.narrow ? date : [
+        h('span', { key: 'h', className: 'gp-files__blame-hash' }, blameShortHash(run.commit as string)),
+        h('span', { key: 'a', className: 'gp-files__blame-author' }, commit.author),
+        date,
+      ]
+  return h('button', {
+    key: 'b', type: 'button', tabIndex: -1, className, style, 'data-blame-line': line + 1,
+    'aria-label': label, title: label,
+    // A click is a pick, never the start of a text selection.
+    onMouseDown: (e: ReactMouseEvent<HTMLButtonElement>): void => e.preventDefault(),
+  }, text)
 }
+
+/**
+ * What the source view needs from the file browser to show blame for one
+ * file. `enabled` is false for a file there is no blame to get (an untracked
+ * file, one past the line limit): nothing is then requested or drawn.
+ */
+export interface BlameSourceViewProps {
+  readonly remote: GitPanelRemote
+  readonly sessionId: string
+  /** `file-content.contentSha256` of the text on screen; undefined until the
+   * host has named the text (an older host never does). */
+  readonly contentSha256: string | undefined
+  /** The browse root the browser resolved, handed back to the host as
+   * `expectedRoot`. */
+  readonly root: string | null
+  /** The checkout state an answer holds for (root and HEAD); undefined when
+  * the browser cannot tell, which keeps answers from being reused later. */
+  readonly scope: string | undefined
+  readonly enabled: boolean
+  readonly column: boolean
+  readonly onColumnChange: (on: boolean) => void
+  /** The host found the file changed since it was read: read it again. */
+  readonly onStale: () => void
+  readonly onOpenDiff: (commit: string, path: string) => void
+  readonly onLocate: (commit: string) => void
+}
+
+/**
+ * The source view of the file browser: the code preview, and around it the
+ * blame surface — the standing column inside the code with its drag handle,
+ * and the card floating over the code. The card is a child of this frame
+ * rather than of the scrolling code, so it stays by its line without
+ * scrolling away, and it is not portaled: inside the full-screen reader it
+ * must remain in the element the browser put on top.
+ */
+export function BlameSourceView({ code, blame, t }: { readonly code: CodePreviewProps; readonly blame: BlameSourceViewProps | null; readonly t: CodePreviewProps['t'] }): JSX.Element {
+  const on = blame !== null && blame.enabled
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const [hoverLine, setHoverLine] = useState<number | null>(null)
+  const [pinned, setPinned] = useState<{ readonly commit: string | null; readonly line: number } | null>(null)
+  const [hover] = useState(() => createBlameHover((line: number): void => setHoverLine(line), (): void => setHoverLine(null)))
+  const column = useBlameColumnWidth(frameRef, t('files.blameResize'))
+  const file = useFileBlame({
+    remote: blame?.remote, sessionId: blame?.sessionId ?? '', path: code.path, contentSha256: blame?.contentSha256,
+    root: blame?.root ?? null,
+    scope: blame?.scope, enabled: on, wanted: on && (hoverLine !== null || pinned !== null || blame?.column === true),
+    onStale: blame?.onStale,
+  })
+  // Another text on screen, the view hidden, or the feature turned off:
+  // what the card described is gone, or the pointer is no longer on it.
+  useEffect(() => { hover.dismiss(); setPinned(null) }, [code.path, code.content, code.visible, on, hover])
+  useEffect(() => () => hover.dismiss(), [hover])
+
+  const dismiss = useCallback((): void => { hover.dismiss(); setPinned(null) }, [hover])
+  const cardLine = pinned?.line ?? hoverLine
+  const index = file.state.kind === 'ready' ? file.state.index : null
+  const run = cardLine === null ? undefined : blameAt(index, cardLine)
+  const shown = on && cardLine !== null && (file.state.kind !== 'ready' || run !== undefined)
+  const columnShown = on && blame?.column === true && (index !== null || file.state.kind === 'loading')
+
+  // A press outside the card, the column and its drag handle lets a pinned
+  // card go; a resized view moves the row the card was placed by.
+  useEffect(() => {
+    if (!shown) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target
+      if (pinned !== null && !(target instanceof Element && target.closest('.gp-blame-card, [data-blame-line], .gp-files__blame-resize') !== null)) setPinned(null)
+    }
+    const onResize = (): void => dismiss()
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [shown, pinned, dismiss])
+
+  // A stale answer gets the time it takes to read the file again before it is
+  // stated: most often the next answer arrives and there is nothing to say.
+  const stale = file.state.kind === 'stale'
+  const [staleStated, setStaleStated] = useState(false)
+  useEffect(() => {
+    if (!stale) { setStaleStated(false); return }
+    const timer = setTimeout(() => setStaleStated(true), BLAME_STALE_QUIET_MS)
+    return () => clearTimeout(timer)
+  }, [stale, cardLine])
+
+  // The card sits at the head of its row — where the line's text begins, a
+  // code cell's padding clear of the columns in front of it, so that it does
+  // not stand flush against the line numbers — and above the row, so that the
+  // line being read stays visible. A row too close to the top of the view gets
+  // the card below. The card keeps clear of the columns in front of the code
+  // while they leave it room; in a frame too narrow for that it takes the
+  // frame's width instead.
+  const [spot, setSpot] = useState<{ readonly top: number; readonly bottom: number; readonly left: number; readonly width: number; readonly above: number } | null>(null)
+  useLayoutEffect(() => {
+    const frame = frameRef.current
+    const row = (cardLine === null ? null : frame?.querySelector<HTMLElement>(`.gp-files__row[data-line="${cardLine - 1}"]`)) ?? null
+    const cell = row?.querySelector<HTMLElement>('.gp-diff-cell') ?? null
+    if (frame === null || row === null || cell === null) { setSpot(null); return }
+    const box = frame.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    const head = Math.max(0, cell.getBoundingClientRect().left - box.left + (parseFloat(getComputedStyle(cell).paddingLeft) || 0))
+    // Room to the right of the columns in front of the code; less than a
+    // usable card, and the card spans the frame instead.
+    const room = box.width - head - BLAME_CARD_EDGE
+    const beside = room >= BLAME_CARD_MIN_WIDTH
+    setSpot({
+      top: rect.top - box.top,
+      bottom: rect.bottom - box.top,
+      left: beside ? head : BLAME_CARD_EDGE,
+      width: Math.min(BLAME_CARD_WIDTH, room >= BLAME_CARD_MIN_WIDTH ? room : box.width - 2 * BLAME_CARD_EDGE),
+      above: rect.top - box.top,
+    })
+  }, [cardLine, file.state.kind, code.wrap, blame?.column])
+  const upward = spot !== null && spot.above >= BLAME_CARD_ROOM
+
+  // Escape is read at the document rather than at the code view: the card is
+  // raised by the pointer, and the focus may be anywhere — on the toolbar
+  // button that switched the column on, or on nothing. It answers only for a
+  // key typed in this view's panel while the view is on screen, and only when
+  // no handler nearer the key took it. An overlay above (a dialog, the
+  // full-screen reader) stops the key before it comes this far — unless a
+  // card is up: the frame then carries the key-owner mark, the card takes
+  // this Escape, and the reader closes on the next one.
+  const escape = useRef({ pinned, shown, visible: code.visible })
+  escape.current = { pinned, shown, visible: code.visible }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const frame = frameRef.current
+      if (frame === null) return
+      const element = event.target instanceof Element ? event.target : null
+      const panel = frame.closest('.gp-panel') ?? frame
+      const action = blameEscapeAction({
+        key: event.key, composing: event.isComposing, defaultPrevented: event.defaultPrevented,
+        inField: element !== null && element.closest('input, textarea, select, [contenteditable="true"], .gp-find') !== null,
+        inScope: escape.current.visible && (event.target === document.body || (element !== null && panel.contains(element))),
+        pinned: escape.current.pinned !== null, card: escape.current.shown,
+      })
+      if (action === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      dismiss()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [dismiss])
+
+  // The code view is memoized: opening and closing the card re-renders this
+  // frame only. That holds only while the handlers below keep one identity,
+  // so they read what they need through a ref instead of closing over state.
+  const latest = useRef({ index, pinned })
+  latest.current = { index, pinned }
+  const onDwell = useCallback((line: number | null): void => {
+    if (latest.current.pinned === null) hover.move(line)
+  }, [hover])
+  // A scroll event says the card is out of date only once the view has really
+  // moved: one that leaves the offsets as they were (a scrollIntoView that had
+  // nothing to do) would close the card under a pointer that has not moved —
+  // and nothing would raise it again.
+  const scrollAt = useRef<{ readonly top: number; readonly left: number } | null>(null)
+  const onScroll = useCallback((top: number, left: number): void => {
+    frameRef.current?.style.setProperty('--gp-blame-scroll', `${left}px`)
+    const before = scrollAt.current
+    scrollAt.current = { top, left }
+    if (before !== null && before.top === top && before.left === left) return
+    dismiss()
+  }, [dismiss])
+  const onPick = useCallback((line: number): void => {
+    const picked = blameAt(latest.current.index, line)
+    if (picked === undefined) return
+    hover.dismiss()
+    // Picking the pinned run again lets it go; any other run takes its place.
+    setPinned((current) => current !== null && current.line >= picked.start && current.line < picked.start + picked.count
+      ? null
+      : { commit: picked.commit, line })
+  }, [hover])
+  // A cell keeps to the date while the column is narrower than its full text:
+  // at the default, or anywhere the column was dragged below that.
+  const narrow = blameColumnNarrow(column.width)
+  const gutter = useMemo<BlameGutter | undefined>(() => on && blame !== null ? {
+    column: blame.column, index, narrow, pinned, pending: file.state.kind === 'loading',
+    onDwell, onScroll, onDismiss: dismiss, onPick,
+  } : undefined, [on, blame, index, narrow, pinned, file.state.kind, onDwell, onScroll, dismiss, onPick])
+
+  const card = shown
+    ? h('div', {
+      key: 'card', className: 'gp-blame-card', 'data-blame-card': '',
+      style: spot === null ? undefined : {
+        top: (upward ? spot.top - BLAME_CARD_GAP : spot.bottom + BLAME_CARD_GAP),
+        left: `${Math.round(spot.left)}px`,
+        width: `${Math.round(spot.width)}px`,
+        transform: upward ? 'translateY(-100%)' : undefined,
+      },
+      onPointerEnter: hover.enterCard, onPointerLeave: hover.leaveCard,
+      // The card floats over the code: a press inside it is not the code's,
+      // and must not dismiss it.
+      onPointerDown: (e: ReactPointerEvent<HTMLDivElement>): void => e.stopPropagation(),
+    }, h(BlameCard, {
+      state: file.state, run, index, now: Date.now(), staleQuiet: !staleStated,
+      onOpenDiff: (commit, path): void => { dismiss(); blame?.onOpenDiff(commit, path) },
+      onLocate: (commit): void => { dismiss(); blame?.onLocate(commit) },
+      onRetry: file.retry, onClose: dismiss, t,
+    }))
+    : null
+
+  return h('div', {
+    key: 'frame', ref: frameRef,
+    className: 'gp-files__codewrap',
+    // The column's width once it has been dragged; until then the default —
+    // the date's width — comes from the style sheet, which also keeps the
+    // column from getting narrower than that. The share keeps the code its
+    // room however narrow the frame has become since.
+    style: column.width === null ? undefined : { '--gp-blame-w': `min(${column.width}px, ${BLAME_COLUMN_MAX_SHARE * 100}%)` },
+    ...(shown ? { [KEYS_OWNER_ATTR]: '' } : {}),
+  }, [
+    h(CodePreview, {
+      content: code.content, path: code.path, wrap: code.wrap, visible: code.visible, t, lineChanges: code.lineChanges,
+      ...(gutter === undefined ? {} : { blame: gutter }),
+    }),
+    // The column's edge, wherever the code has been scrolled to.
+    columnShown ? h('div', {
+      key: 'resize', className: 'gp-files__blame-resize', role: 'separator', 'aria-orientation': 'vertical',
+      'aria-label': t('files.blameResize'), ...column.handleProps,
+    }) : null,
+    card,
+  ])
+}
+
+export function renderSourceView(code: CodePreviewProps, blame: BlameSourceViewProps | null, t: CodePreviewProps['t']): JSX.Element {
+  return blame === null ? h(CodePreview, code) : h(BlameSourceView, { code, blame, t })
+}
+
+/** How long a stale answer stays quiet while the file is read again. */
+const BLAME_STALE_QUIET_MS = 400
+/** Room a card needs above its row; with less, it goes below. */
+const BLAME_CARD_ROOM = 104
+/** Space between a row and the card beside it. */
+const BLAME_CARD_GAP = 4
+/** The card's width, and what it needs to keep clear of the columns in front of the code. */
+const BLAME_CARD_WIDTH = 420
+const BLAME_CARD_MIN_WIDTH = 180
+/** Space the card keeps from the frame's edges. */
+const BLAME_CARD_EDGE = 6
 
 /**
  * One code cell. A giant line (e.g. minified/inlined content) renders in full

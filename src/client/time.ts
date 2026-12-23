@@ -3,6 +3,16 @@ import type { GitKey } from './locales.js'
 /** Relative-time formatting bound to the locale dictionary. */
 type T = (key: GitKey, params?: Record<string, string | number>) => string
 
+/** The moment an ISO string or a number of milliseconds names, in the local
+ * zone; null for what is not a moment. */
+function localDate(iso: string | number | null): Date | null {
+  if (iso === null) return null
+  const d = new Date(typeof iso === 'number' ? iso : Date.parse(iso))
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
 export function timeAgo(iso: string | number | null, now: number, t: T): string {
   if (iso === null) return ''
   const ms = typeof iso === 'number' ? iso : Date.parse(iso)
@@ -17,20 +27,21 @@ export function timeAgo(iso: string | number | null, now: number, t: T): string 
   return t('time.daysAgo', { n: days })
 }
 
+/** The local calendar date (YYYY-MM-DD). */
+export function absoluteDate(iso: string | number | null): string {
+  const d = localDate(iso)
+  return d === null ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 /** Absolute local time (YYYY-MM-DD HH:mm) for hover titles. */
 export function absoluteTime(iso: string | number | null): string {
-  if (iso === null) return ''
-  const d = new Date(typeof iso === 'number' ? iso : Date.parse(iso))
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const d = localDate(iso)
+  return d === null ? '' : `${absoluteDate(d.getTime())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /** Absolute local time with seconds (YYYY-MM-DD HH:mm:ss) for detail views. */
 export function absoluteDateTime(iso: string | number | null): string {
-  if (iso === null) return ''
-  const d = new Date(typeof iso === 'number' ? iso : Date.parse(iso))
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number): string => String(n).padStart(2, '0')
+  const d = localDate(iso)
+  if (d === null) return ''
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }

@@ -125,6 +125,14 @@ interface OverviewProps {
   readonly exactPathSeq?: number
   /** The panel drops its request when another filter takes over. */
   readonly onClearExactPath?: () => void | null
+  /** A commit to bring into view (the file browser's blame card). The history
+   * narrows to it by its hash; with `path`, that file's change in the commit
+   * opens on top. Undefined once the panel drops the request. */
+  readonly commitFocus?: { readonly commit: string; readonly path?: string }
+  /** Changes on every request, including a repeat of the same commit. */
+  readonly commitFocusSeq?: number
+  /** The panel drops its request once the commit is on screen. */
+  readonly onClearCommitFocus?: () => void | null
   /** The panel's menu face; branch and commit rows bind through it. */
   readonly panelMenu?: PanelMenu
   /** Refs the panel owns: the tab publishes its runs and busy flag into them
@@ -185,7 +193,7 @@ function useNarrow(el: HTMLElement | null, min: number): boolean {
   return narrow
 }
 
-export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, currentSnapshot, tagMenuAvailable, onAction, onRefresh, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
+export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView, snapshot, currentSnapshot, tagMenuAvailable, onAction, onRefresh, onResync, compact, stacked, tight = false, phone = false, repositories, flowRepo, exactPath, exactPathSeq, onClearExactPath, commitFocus, commitFocusSeq, onClearCommitFocus, panelMenu, menuCommandsRef, menuFactsRef, onQuote, onDisableFlow, review, t }: OverviewProps): JSX.Element {
   const { signal: querySignal, queryVisible, queryKey } = useGitQuerySignal(sessionId, visible, snapshot.root)
   // Latest snapshot for late replies: a direct status-bar write (pull / push /
   // clean switch) has no dialog, so nothing else would stop its failure from
@@ -618,6 +626,35 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
     }, 300)
     return () => clearTimeout(timer)
   }, [searchInput, searchScope, clearChip])
+
+  // A commit sent from elsewhere (the file browser's blame card) is looked up
+  // the way any commit is: as the search text, which a hash turns into a jump.
+  // Like the file-history chip this is one request per sequence number.
+  const appliedFocusSeq = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (commitFocus === undefined || commitFocusSeq === undefined || appliedFocusSeq.current === commitFocusSeq) return
+    appliedFocusSeq.current = commitFocusSeq
+    // The hash replaces the other filters: with one of them left in place, the
+    // commit could be outside what the list is allowed to show.
+    if (filterRef.current.exactPath !== undefined) clearChip()
+    setFilter((prev) => ({ ...prev, exactPath: undefined, ref: null, author: '', since: '' }))
+    setSearchScope('message')
+    setSearchInput(commitFocus.commit)
+  }, [commitFocus, commitFocusSeq, clearChip])
+  // Once the list carries the commit, it is selected — and the file's change
+  // opened, when one was asked for — and the request is handed back.
+  const focused = commitFocus !== undefined && appliedFilter.search === commitFocus.commit
+    ? commits.find((commit) => commit.hash === commitFocus.commit) ?? null
+    : null
+  useEffect(() => {
+    if (focused === null || commitFocus === undefined) return
+    void detail.select(focused)
+    if (compact) setPane('detail')
+    if (commitFocus.path !== undefined) detail.openFileDiff(commitFocus.path, focused.hash, focused.shortHash)
+    onClearCommitFocus?.()
+    // The request is consumed by its sequence; the handlers are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focused, commitFocus, commitFocusSeq])
 
   // The published topology signals projection mode. An older host may omit it;
   // use the shared query predicate as a conservative fallback for those rows.

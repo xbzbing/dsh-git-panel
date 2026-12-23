@@ -93,6 +93,20 @@ function tagGlyph(size: number | undefined, hidden = false): JSX.Element {
   return svg([h('path', { key: 'a', d: TAG_PATH }), h('circle', { key: 'b', cx: 4.5, cy: 5.5, r: 0.8, fill: 'currentColor' })], size, hidden)
 }
 
+/** Crosshair on a point: take this thing to where it can be found — the
+ * commit in the Git overview. Decorative: the button that carries it owns
+ * the label. */
+export function LocateIcon({ size }: IconProps): JSX.Element {
+  return svg([
+    h('circle', { key: 'ring', cx: 8, cy: 8, r: 4.2 }),
+    h('circle', { key: 'dot', cx: 8, cy: 8, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+    h('path', { key: 'n', d: 'M8 1.2v2.2' }),
+    h('path', { key: 's', d: 'M8 12.6v2.2' }),
+    h('path', { key: 'w', d: 'M1.2 8h2.2' }),
+    h('path', { key: 'e', d: 'M12.6 8h2.2' }),
+  ], size, true)
+}
+
 export function TagIcon({ size }: IconProps): JSX.Element {
   return tagGlyph(size)
 }
@@ -165,6 +179,16 @@ export function WrapIcon({ size }: IconProps): JSX.Element {
     h('path', { key: 'b', d: 'M2 7.5h12' }),
     h('path', { key: 'c', d: 'M2 11.5h7' }),
     h('path', { key: 'd', d: 'M2 11.5c0 2 1.5 3 3.5 3H10' }),
+  ], size)
+}
+
+/** Line history: a chain of commits beside the lines of a file. */
+export function BlameIcon({ size }: IconProps): JSX.Element {
+  return svg([
+    h('circle', { key: 'a', cx: 3.5, cy: 3.5, r: 1.5 }),
+    h('circle', { key: 'b', cx: 3.5, cy: 12.5, r: 1.5 }),
+    h('path', { key: 'c', d: 'M3.5 5v6' }),
+    h('path', { key: 'd', d: 'M8 3.5h5.5M8 8h5.5M8 12.5h5.5' }),
   ], size)
 }
 
