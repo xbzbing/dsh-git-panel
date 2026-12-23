@@ -893,7 +893,7 @@ const out = await page.evaluate(async (snap) => {
   // the row captured earlier.
   // The version body carries a line the diff's new side does not: rendering the
   // diff (or its "after" rows) instead of the version read would show two lines.
-  fixture.versionText = 'line0\nline1\nline2\n'
+  fixture.versionText = 'line0\nline1\n\nline2\n'
   const freshFileRow = document.querySelector('.gp-detail__files .gp-tree-row .gp-status-badge')?.closest('.gp-tree-row') ?? null
   if (freshFileRow) { freshFileRow.click(); await settle() }
   result.hasModal = document.querySelector('.gp-modal') !== null
@@ -908,6 +908,15 @@ const out = await page.evaluate(async (snap) => {
   if (viewBtn) { viewBtn.click(); await settle() }
   result.modalFileView = document.querySelector('.gp-modal .gp-modal__file .gp-files__code') !== null
   result.modalFileLines = [...document.querySelectorAll('.gp-modal .gp-modal__file .gp-files__row .gp-diff-cell')].map((n) => n.textContent)
+  {
+    // The file view shares CodePreview, so a blank line stays in its select-all.
+    const code = document.querySelector('.gp-modal .gp-modal__file .gp-files__code')
+    code?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    code?.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }))
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    result.modalFileSelectAll = window.getSelection()?.toString() ?? ''
+    window.getSelection()?.removeAllRanges()
+  }
   result.modalVersionQuery = fixture.versionQueries[0] ?? null
   // The diff controls stay in the file view; the mode switches are usable there.
   result.modalFileViewControls = {
@@ -1926,7 +1935,9 @@ const out = await page.evaluate(async (snap) => {
     code?.focus()
     code?.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }))
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    result.selectAllVirtualText = (window.getSelection()?.toString() ?? '').length
+    const selectedVirtual = window.getSelection()?.toString() ?? ''
+    result.selectAllVirtualText = selectedVirtual.length
+    result.selectAllVirtualTextLines = selectedVirtual.split('\n').length
     result.selectAllVirtualNotes = [...document.querySelectorAll('.gp-files__note')].map((n) => n.textContent)
     result.selectAllVirtualRows = document.querySelectorAll('.gp-files__row').length
     result.selectAllVirtualDidNotMountAll = result.selectAllVirtualRows <= before

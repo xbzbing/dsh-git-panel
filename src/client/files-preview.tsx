@@ -804,10 +804,11 @@ function renderCodeLine(
   active: Match | null,
   activeRef: { current: HTMLElement | null },
 ): JSX.Element {
-  // The NBSP keeps an empty line's row height; excluding it from selection keeps
-  // Ctrl/⌘+A (and a manual drag) faithful — a copied blank line stays blank
-  // instead of becoming U+00A0.
-  if (line === '') return h('div', { key: `c${i}`, className: 'gp-diff-cell' }, h('span', { className: 'gp-files__blank' }, '\u00a0'))
+  // An empty line is a <br>, not a text placeholder: it keeps the row's line
+  // box and serializes as a line break, so a copied blank line stays blank. A
+  // non-selectable NBSP spacer holds the height but leaves the line no text to
+  // copy; a selectable one would leak U+00A0 into the copied text.
+  if (line === '') return h('div', { key: `c${i}`, className: 'gp-diff-cell' }, h('br'))
   const cellSpans = line.length > MAX_LINE_CHARS ? undefined : spans
   if (ranges === undefined || ranges.length === 0) {
     return h('div', { key: `c${i}`, className: 'gp-diff-cell' }, cellSpans !== undefined

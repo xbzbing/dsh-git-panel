@@ -230,7 +230,9 @@ window.createGitPanelMock = function createGitPanelMock(snap) {
             // (highlight off) with one >5000-char line (truncation).
             if (q.path.endsWith('big.js')) {
               const huge = 'x'.repeat(6000)
-              const body = `const long = "${huge}"\n` + Array.from({ length: 5100 }, (_, i) => `line ${i}`).join('\n') + '\n'
+              // Every tenth line is empty: the mounted window of a virtualized
+              // file must keep those lines in the copied text too.
+              const body = `const long = "${huge}"\n` + Array.from({ length: 5100 }, (_, i) => i % 10 === 4 ? '' : `line ${i}`).join('\n') + '\n'
               return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content: body, lines: 5101 } } }
             }
             if (q.path.endsWith('wide.png')) return { ok: true, value: { ok: true, value: { kind: 'file-content', path: q.path, variant: 'image', dataUrl: `data:image/png;base64,${MOCK_PNG_WIDE}` } } }

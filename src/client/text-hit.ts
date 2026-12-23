@@ -34,7 +34,7 @@ export function pointOnContent(cell: Element, x: number, y: number): boolean {
   const run = document.createRange()
   let runs = 0
   for (const node of texts) {
-    // Whitespace is not content — that includes the blank line's NBSP.
+    // Whitespace is not content — an empty line is just a <br>, no text node.
     for (const match of node.data.matchAll(/\S+/g)) {
       if (++runs > MAX_RUNS) return true
       const start = match.index ?? 0

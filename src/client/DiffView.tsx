@@ -569,7 +569,9 @@ function codeCell(
   find: FindCtx | null = null, row = -1,
 ): JSX.Element {
   const attrs = { key, className, 'data-r': row >= 0 ? row : undefined }
-  if (content === '') return h('div', attrs, '\u00a0')
+  // An empty line is a <br>: it holds the line box and serializes as an empty
+  // line in a selection; a text placeholder would be copied as U+00A0.
+  if (content === '') return h('div', attrs, h('br'))
   const spans = hl(content)?.[0]
   const marked = withFindMarks(content, key, find, spans)
   if (marked !== null) return h('div', attrs, marked)
@@ -588,9 +590,12 @@ function wordCell(
   const marked = withFindMarks(content, key, find, spans)
   if (marked !== null) return h('div', attrs, marked)
   const [pre, changed, post] = splitHighlightSpans(spans, range)
+  // A pure insertion leaves one side with an empty changed run. The span still
+  // marks the insertion point, but its NBSP is visual only and must stay out
+  // of a copied selection.
   return h('div', attrs, [
     ...syntaxRuns(pre, 'p'),
-    h('span', { key: 'w', className: wordCls }, changed.length === 0 ? '\u00a0' : syntaxRuns(changed)),
+    h('span', { key: 'w', className: changed.length === 0 ? `${wordCls} gp-diff-word--empty` : wordCls }, changed.length === 0 ? '\u00a0' : syntaxRuns(changed)),
     ...syntaxRuns(post, 's'),
   ])
 }
