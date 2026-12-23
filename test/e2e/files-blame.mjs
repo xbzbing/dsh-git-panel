@@ -783,6 +783,36 @@ const restOn = async (page, line) => {
   assert.equal(await page.evaluate(() => window.__ctl.blameCalls.length), 0, 'and asks nothing')
   await restOn(page, 3)
   await cardShows(page, 'refactor: split the parser out')
+  // Select-all and the copy that follows keep the empty line: the copied text
+  // has the same lines as the file, without the NBSP a placeholder would bring
+  // and without the line numbers or the blame column.
+  await page.keyboard.press('Escape')
+  await page.mouse.move(2, 2)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await blameButton(page).click()
+  await page.locator('.gp-files__row .gp-files__blame').first().waitFor()
+  await row(page, 1).locator('.gp-diff-cell').click({ position: { x: 4, y: 10 } })
+  await page.keyboard.press('Control+a')
+  const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+  assert.equal(selected, 'first\n\nthird', 'select-all copies the empty line as an empty line')
+  assert.ok(!selected.includes('\u00a0'), 'no NBSP placeholder is copied')
+  await page.keyboard.press('ControlOrMeta+c')
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === 'first\n\nthird')
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'first\n\nthird', 'the clipboard receives the empty line too')
+  // A selection that starts and ends inside lines, with the empty line between
+  // them, is serialized the same way: the browser's own range text keeps it.
+  const partial = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.gp-files__row .gp-diff-cell')]
+    const textNode = (element) => document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()
+    const range = document.createRange()
+    range.setStart(textNode(cells[0]), 2)
+    range.setEnd(textNode(cells[2]), 2)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return selection.toString()
+  })
+  assert.equal(partial, 'rst\n\nth', 'a partial selection across the empty line keeps it as well')
   await page.close()
 }
 
