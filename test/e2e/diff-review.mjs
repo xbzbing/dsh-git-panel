@@ -528,6 +528,43 @@ await bare.locator('.gp-diff-no').first().click()
 assert.equal(await bare.locator('.gp-review').count(), 0, 'a plain number does nothing')
 await bare.close()
 
+// ── empty diff lines and the insertion marker in a copied selection ───────
+{
+  const text = [
+    'diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1,3 +1,4 @@',
+    ' line1', ' ', '-line3', '+line3 changed', '+',
+  ].join('\n')
+  const view = await mount({ composer: false, forge: false, diff: { text, newLines: 4 } })
+  await view.waitForSelector('.gp-diff__unified .gp-diff-uni__code')
+  const selected = () => view.evaluate(() => {
+    const body = document.querySelector('.gp-diff__unified, .gp-diff__side, .gp-diff__single')
+    const range = document.createRange()
+    range.selectNodeContents(body)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const value = selection.toString()
+    selection.removeAllRanges()
+    return value
+  })
+  // An empty context line, an empty added line and the old side of a pure
+  // insertion all serialize as empty text — never U+00A0 — while the row stays.
+  assert.equal(await selected(), '@@ -1,3 +1,4 @@\nline1\n\nline3\nline3 changed\n',
+    'unified keeps empty lines and drops the insertion marker from the copy')
+  for (const [mode, expected] of [
+    ['split', '@@ -1,3 +1,4 @@\nline1\nline1\n\n\nline3\nline3 changed\n'],
+    ['before', 'line1\n\nline3'],
+    ['after', 'line1\n\nline3 changed\n'],
+  ]) {
+    await view.locator(`.gp-diff__mode[data-diff-mode="${mode}"]`).click()
+    await view.waitForSelector(mode === 'split' ? '.gp-diff__side .gp-diff-cell' : '.gp-diff__single .gp-diff-cell')
+    const value = await selected()
+    assert.equal(value, expected, `${mode} keeps empty lines, with no placeholder text`)
+    assert.ok(!value.includes('\u00a0'), `${mode} copies no U+00A0`)
+  }
+  await view.close()
+}
+
 try {
   await runDiffBlock(mount)
 } finally {
