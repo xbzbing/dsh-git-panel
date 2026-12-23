@@ -615,6 +615,12 @@ const restOn = async (page, line) => {
   await page.mouse.move(2, 2)
   await page.locator('.gp-files__bar-end button[aria-label="全屏查看文件"]').click()
   await page.locator('.gp-files__preview--full').waitFor()
+  // Let the reader's entrance animation finish before pressing a row. A click
+  // while it is still scaling makes Playwright scroll the row into view; the
+  // scroll event then lands after the click and dismisses the pin it just set.
+  await page.evaluate(() => Promise.all(
+    (document.querySelector('.gp-files__preview--full')?.getAnimations() ?? []).map((a) => a.finished.catch(() => {})),
+  ))
   await row(page, 10).locator('.gp-files__blame').click()
   assert.equal(await page.locator('.gp-files__row[data-blame-same]').count(), 3, 'the pin is set inside the reader')
   await page.keyboard.press('Escape')
