@@ -64,8 +64,15 @@ async function flush(page) {
 }
 
 /** Boot the harness on an existing page (reused after a reload). */
-async function boot(page, snapshot, { panelWidth = 1000, leftWidth } = {}) {
+async function boot(page, snapshot, { panelWidth = 1000, leftWidth, staleStyles = false } = {}) {
   await page.addStyleTag({ content: THEME })
+  if (staleStyles) await page.evaluate(() => {
+    const tag = document.createElement('style')
+    tag.dataset.plugin = '@xbzbing/dsh-git-panel'
+    tag.dataset.pluginCss = 'dsh-git-panel/client.css'
+    tag.textContent = '.gp-file-row__actions{visibility:hidden}'
+    document.head.append(tag)
+  })
   for (const file of ['client.js', 'mock-rpc.mjs']) await page.addScriptTag({ path: resolve(DIR, file) })
   await page.evaluate(({ snapshot, panelWidth, leftWidth }) => {
     const panel = document.getElementById('panel')
@@ -430,7 +437,10 @@ async function fileActionsOverlayScenario() {
       change('long-directory-name/'.repeat(5) + 'modified.ts'),
       change('very-long-file-name-'.repeat(10) + '.ts'),
     ],
-  }, { viewportWidth: 768, panelWidth: 768 })
+  }, { viewportWidth: 768, panelWidth: 768, staleStyles: true })
+  const sheets = page.locator('style[data-plugin-css="dsh-git-panel/client.css"]')
+  assert.equal(await sheets.count(), 1, 'the new client takes over the old stylesheet without duplicating it')
+  assert.match(await sheets.textContent(), /--gp-change-indent-limit/, 'a page left open during installation receives the new styles')
   await page.mouse.move(0, 0)
   const files = page.locator('.gp-file-row')
   const sample = (row) => row.evaluate((node) => {

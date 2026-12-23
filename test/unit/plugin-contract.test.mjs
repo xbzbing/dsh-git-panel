@@ -140,8 +140,8 @@ function loadClient() {
     window: { __ModuleLoader__: { load: (h) => { handoff = h } } },
     document: {
       querySelector: () => null,
-      createElement: () => ({ dataset: {}, appendChild() {} }),
-      head: { appendChild() {} },
+      createElement: () => ({ dataset: {}, appendChild() {}, remove() {} }),
+      head: { querySelector: () => null, appendChild() {} },
       // The client marks <html> for the Git tab's composer switch.
       documentElement: { setAttribute: () => {}, removeAttribute: () => {} },
     },

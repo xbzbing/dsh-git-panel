@@ -1,5 +1,5 @@
 /**
- * Global stylesheet, injected once into a plugin-owned <style data-plugin> tag.
+ * Global stylesheet, mounted in a plugin-owned <style data-plugin> tag.
  * All colors use dsh theme CSS variables so light/dark themes stay consistent.
  *
  * The rules live in ./css/, one module per feature area. CSS_PARTS is the
@@ -39,18 +39,19 @@ export const CSS_PARTS: ReadonlyArray<readonly [string, string]> = [
  */
 export const STYLESHEET = CSS_PARTS.map(([, part]) => part).join('')
 
-let injected = false
-
-/** Inject the plugin stylesheet once (idempotent, browser-only). */
-export function ensureStyles(): void {
-  if (injected || typeof document === 'undefined') return
+/** Mount this client generation's stylesheet in the browser. */
+export function mountStyles(): (() => void) | undefined {
+  if (typeof document === 'undefined') return undefined
   const id = 'dsh-git-panel/client.css'
-  if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) { injected = true; return }
+  const previous = document.head.querySelector(`style[data-plugin-css="${id}"]`)
   const tag = document.createElement('style')
   // data-plugin 必须等于 loader row id（安装的包名），平台侧样式回收按它定位。
   tag.dataset.plugin = '@xbzbing/dsh-git-panel'
   tag.dataset.pluginCss = id
   tag.textContent = STYLESHEET
-  document.head.appendChild(tag)
-  injected = true
+  // A previous client may have left its sheet in the page. Keep the cascade
+  // order, and give this mount its own node so another cleanup cannot remove it.
+  if (previous === null) document.head.appendChild(tag)
+  else previous.replaceWith(tag)
+  return () => tag.remove()
 }

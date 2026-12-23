@@ -15,7 +15,7 @@
  * change is a release plus a registration rather than a reload.
  */
 import { createElement as h } from 'react'
-import { ensureStyles } from './styles.js'
+import { mountStyles } from './styles.js'
 import { NS } from './namespace.js'
 import { DICTIONARIES } from './locale-dicts.js'
 import { bindContext, disposeAll, resyncAll } from './registry.js'
@@ -47,7 +47,7 @@ const inject = ['slots', 'locale', 'connection']
 const name = 'dsh-git-panel'
 
 function apply(ctx: ClientCtx): void {
-  ensureStyles()
+  ctx.effect(mountStyles, 'dsh-git-panel: stylesheet')
   bindContext(ctx)
   // Context menus are registered once for the plugin, not per panel: the
   // captured target names the panel instance that raised the gesture, and the
