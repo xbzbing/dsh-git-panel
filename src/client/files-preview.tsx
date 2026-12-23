@@ -390,7 +390,7 @@ export const CodePreview = memo(function CodePreview({ content, path, wrap, visi
         ...(same ? { 'data-blame-same': '' } : {}),
         style: wrapActive ? undefined : { top: i * ROW_HEIGHT },
       }, [
-        columnOn && blame !== undefined ? blameCell(i, run, runs?.[i - 1 - from], blame, same, now, t) : null,
+        columnOn && blame !== undefined ? blameCell(i, run, blame, same, now, t) : null,
         h('div', { key: 'n', className: 'gp-diff-no', title }, [
           before === undefined ? null : gapMarker('start', before),
           change === undefined ? null : h('span', {
@@ -495,13 +495,17 @@ export const CodePreview = memo(function CodePreview({ content, path, wrap, visi
 
 /**
  * The standing column's cell of one row. Every row of a run draws its share of
- * the run's age bar; the row that opens the run also carries its text and is
- * the control that pins the run. The cells of the other rows are not
+ * the run's age bar; the run's own first row also carries its text and is
+ * the control that pins the run. Where that row is outside the mounted window
+ * (or in another span of it), the rows shown are middle rows and open nothing.
+ * The cells of the other rows are not
  * controls: a file holds hundreds of runs, and that many tab stops would
  * bury everything after the code.
  */
-function blameCell(line: number, run: FileBlameRange | undefined, previous: FileBlameRange | undefined, blame: BlameGutter, same: boolean, now: number, t: CodePreviewProps['t']): JSX.Element {
-  const opens = run === undefined || run !== previous
+function blameCell(line: number, run: FileBlameRange | undefined, blame: BlameGutter, same: boolean, now: number, t: CodePreviewProps['t']): JSX.Element {
+  // A run's first row, by its own line number: a window's first row is
+  // usually not a run's first row.
+  const opens = run === undefined || run.start === line + 1
   const className = 'gp-files__blame'
     + (opens ? ' gp-files__blame--open' : '')
     + (run !== undefined && run.commit === null ? ' gp-files__blame--uncommitted' : '')
@@ -648,7 +652,7 @@ export function BlameSourceView({ code, blame, t }: { readonly code: CodePreview
       width: Math.min(BLAME_CARD_WIDTH, room >= BLAME_CARD_MIN_WIDTH ? room : box.width - 2 * BLAME_CARD_EDGE),
       above: rect.top - box.top,
     })
-  }, [cardLine, file.state.kind, code.wrap, blame?.column])
+  }, [cardLine, file.state.kind, code.wrap, blame?.column, column.width])
   const upward = spot !== null && spot.above >= BLAME_CARD_ROOM
 
   // Escape is read at the document rather than at the code view: the card is
@@ -758,6 +762,12 @@ export function BlameSourceView({ code, blame, t }: { readonly code: CodePreview
     columnShown ? h('div', {
       key: 'resize', className: 'gp-files__blame-resize', role: 'separator', 'aria-orientation': 'vertical',
       'aria-label': t('files.blameResize'), ...column.handleProps,
+      // A drag moves the text under a pinned card, so the card no longer
+      // describes the line it was placed by: it goes as the drag begins.
+      onPointerDown: (e: { clientX: number; preventDefault: () => void }): void => {
+        dismiss()
+        column.handleProps.onPointerDown(e)
+      },
     }) : null,
     card,
   ])

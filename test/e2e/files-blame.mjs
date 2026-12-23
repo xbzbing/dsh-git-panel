@@ -43,6 +43,11 @@ const clock = (ms) => {
 const LINES = ['one', 'two', '    three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
   ...Array.from({ length: 28 }, (_, i) => `line ${i + 13}`)]
 const NOW = Date.now()
+const COMMITS = [
+  { hash: C1, author: 'Ann Author', time: Math.floor((NOW - 3 * DAY) / 1000), subject: 'refactor: split the parser out' },
+  { hash: C2, author: 'Bob Builder', time: Math.floor((NOW - 70 * DAY) / 1000), subject: 'fix: off-by-one' },
+  { hash: C3, author: 'Ann Author', time: Math.floor((NOW - 800 * DAY) / 1000), subject: 'feat: first version' },
+]
 const blameOf = () => ({
   kind: 'blame', path: 'app.txt', contentSha256: SHA1, lines: LINES.length,
   ranges: [
@@ -53,11 +58,7 @@ const blameOf = () => ({
     { start: 10, count: 3, commit: C3, origPath: 'old.txt' },
     { start: 13, count: 28, commit: C1, origPath: 'app.txt' },
   ],
-  commits: [
-    { hash: C1, author: 'Ann Author', time: Math.floor((NOW - 3 * DAY) / 1000), subject: 'refactor: split the parser out' },
-    { hash: C2, author: 'Bob Builder', time: Math.floor((NOW - 70 * DAY) / 1000), subject: 'fix: off-by-one' },
-    { hash: C3, author: 'Ann Author', time: Math.floor((NOW - 800 * DAY) / 1000), subject: 'feat: first version' },
-  ],
+  commits: COMMITS,
 })
 const change = (path, status) => ({ path, status, staged: false, isDirectory: false })
 const sample = (extra = {}) => ({
@@ -76,7 +77,7 @@ async function boot(page, { snap = sample() } = {}) {
   await page.goto(harness)
   await page.addStyleTag({ content: THEME })
   await page.addScriptTag({ path: resolve(E2E, 'client.js') })
-  await page.evaluate(async ({ snap, lines }) => {
+  await page.evaluate(async ({ snap, lines, commits }) => {
     const ctl = {
       snap, dirCalls: [], fileCalls: [], blameCalls: [], historyCalls: [], diffCalls: [], showCalls: [],
       // How the next blame query answers: ok | stale | fail | hold.
@@ -124,6 +125,16 @@ async function boot(page, { snap = sample() } = {}) {
             kind: 'blame', path: 'blank.txt', contentSha256: q.expectedSha256, lines: 3,
             ranges: [{ start: 1, count: 3, commit: '1'.repeat(40), origPath: 'blank.txt' }],
             commits: [{ hash: '1'.repeat(40), author: 'Ann Author', time: Math.floor((Date.now() - 86_400_000) / 1000), subject: 'refactor: split the parser out' }],
+          } } }
+          // Two runs: a long one, and one whose first line is inside a window
+          // scrolled near the end of the file.
+          if (q.path === 'huge.txt') return { ok: true, value: { ok: true, value: {
+            kind: 'blame', path: 'huge.txt', contentSha256: q.expectedSha256, lines: 2500,
+            ranges: [
+              { start: 1, count: 2000, commit: commits[0].hash, origPath: 'huge.txt' },
+              { start: 2001, count: 500, commit: commits[2].hash, origPath: 'huge.txt' },
+            ],
+            commits: [commits[0], commits[2]],
           } } }
           if (q.path !== 'app.txt') return { ok: false, error: { code: 'not-tracked' } }
           const value = q.expectedSha256 === 'a'.repeat(64) ? window.__blame : { ...window.__blame, contentSha256: q.expectedSha256 }
@@ -173,7 +184,7 @@ async function boot(page, { snap = sample() } = {}) {
     host.style.height = '640px'
     window.ReactDOM.createRoot(host).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
     await new Promise((r) => setTimeout(r, 500))
-  }, { snap, lines: LINES })
+  }, { snap, lines: LINES, commits: COMMITS })
   await page.evaluate(({ blame, commits }) => { window.__blame = blame; window.__commits = commits }, {
     blame: blameOf(),
     commits: [C1, C2, C3].map((hash, i) => ({ hash, shortHash: hash.slice(0, 7), subject: ['refactor: split the parser out', 'fix: off-by-one', 'feat: first version'][i], author: 'Ann Author', email: 'a@x', dateIso: '2026-01-0' + (i + 1) + 'T00:00:00Z', parents: [], refs: [] })),
@@ -668,6 +679,94 @@ const restOn = async (page, line) => {
   assert.equal(await card(page).count(), 0)
   assert.equal(await page.evaluate(() => window.__ctl.blameCalls.length), blamedBefore, 'nothing is asked once the setting is off')
   assert.deepEqual(errors, [])
+  await page.close()
+}
+
+{
+  // A file past the wrap cap mounts a window of its rows, and a window often
+  // begins in the middle of a run. Its first row is then a middle row of that
+  // run: the run's one opening cell stays on the run's own first line, whether
+  // that line is in the window or far above it.
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+  await boot(page)
+  await openFiles(page, 'huge.txt')
+  await page.mouse.move(2, 2)
+  await blameButton(page).click()
+  await page.locator('.gp-files__row .gp-files__blame').first().waitFor()
+  // What the view shows, read at once: the rows mounted, and which of them
+  // carry an opening cell and a control.
+  const view = () => page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.gp-files__row')]
+    const lineOf = (el) => Number(el.getAttribute('data-line')) + 1
+    return {
+      lines: rows.map(lineOf),
+      cells: rows.filter((el) => el.querySelector('.gp-files__blame') !== null).length,
+      opened: rows.filter((el) => el.querySelector('.gp-files__blame--open') !== null).map(lineOf),
+      controls: document.querySelectorAll('.gp-files__row button.gp-files__blame').length,
+    }
+  })
+  const scrolled = async (top) => {
+    await page.locator('.gp-files__code').evaluate((el, t) => { el.scrollTop = t }, top)
+    // The mounted rows cover the view once the window has followed the scroll.
+    await page.waitForFunction(() => {
+      const code = document.querySelector('.gp-files__code')
+      const rows = document.querySelectorAll('.gp-files__row')
+      if (code === null || rows.length === 0) return false
+      const box = code.getBoundingClientRect()
+      const end = Math.min(box.bottom, box.top + code.scrollHeight - code.scrollTop)
+      return rows[0].getBoundingClientRect().top <= box.top + 1 && rows[rows.length - 1].getBoundingClientRect().bottom >= end - 1
+    })
+  }
+  let shown = await view()
+  assert.deepEqual(shown.opened, [1], 'the first run opens on the first line')
+  assert.ok(shown.lines.length < 300, `only a window of the rows is mounted (${shown.lines.length})`)
+  for (const top of [4000, 4020, 8000, 38000, 39700, 49000]) {
+    await scrolled(top)
+    shown = await view()
+    const first = shown.lines[0]
+    const last = shown.lines[shown.lines.length - 1]
+    // The runs begin on lines 1 and 2001: the one of them the window holds,
+    // if any, is its only opening cell.
+    const starts = [1, 2001].filter((line) => line >= first && line <= last)
+    assert.deepEqual(shown.opened, starts, `scrollTop ${top}: a run opens only on its own first line (window ${first}-${last})`)
+    assert.equal(shown.cells, shown.lines.length, 'every mounted row still carries its share of the column')
+    assert.equal(shown.controls, starts.length, 'and only an opening cell is a control')
+  }
+  // Back at the top, the first run's opening cell is there again, alone.
+  await scrolled(0)
+  shown = await view()
+  assert.deepEqual(shown.opened, [1])
+  await page.close()
+}
+
+{
+  // A drag of the column's edge moves the text of every line. A pinned card
+  // is placed by where its line's text begins, so it is let go when the drag
+  // begins — as a resized view lets it go — rather than left over other text.
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+  await boot(page)
+  await openFiles(page, 'app.txt')
+  await page.mouse.move(2, 2)
+  await blameButton(page).click()
+  await page.locator('.gp-files__row .gp-files__blame').first().waitFor()
+  const textStart = (line) => row(page, line).locator('.gp-diff-cell')
+    .evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft))
+  await row(page, 10).locator('.gp-files__blame').click()
+  await card(page).waitFor()
+  const wasLeft = (await card(page).boundingBox()).x
+  assert.ok(Math.abs(wasLeft - (await textStart(10))) <= 1, 'the pinned card starts where line 10 begins')
+  const at = await page.locator('.gp-files__blame-resize').boundingBox()
+  await page.mouse.move(at.x + at.width / 2, at.y + 60)
+  await page.mouse.down()
+  await page.mouse.move(at.x + at.width / 2 + 120, at.y + 60, { steps: 4 })
+  assert.equal(await card(page).count(), 0, 'the drag lets the pinned card go at once')
+  await page.mouse.up()
+  const nowLeft = await textStart(10)
+  assert.ok(Math.abs(nowLeft - wasLeft - 120) <= 2, `the drag moved the line's text by its width (${Math.round(nowLeft)} vs ${Math.round(wasLeft)})`)
+  // Pinned again, the card sits by the text where the drag left it.
+  await row(page, 10).locator('.gp-files__blame').click()
+  await card(page).waitFor()
+  assert.ok(Math.abs((await card(page).boundingBox()).x - nowLeft) <= 1, 'a card pinned after the drag starts where the text begins now')
   await page.close()
 }
 

@@ -90,8 +90,8 @@ export function blameAt(index: BlameIndex | null, line: number): FileBlameRange 
 /**
  * The runs of a window of lines, aligned with it: entry `n` is the run of
  * line `first + n + 1`. A mounted window asks once instead of searching per
- * row, and equal neighbouring entries are the same object, so a row can tell
- * whether it opens its run by identity.
+ * row; equal neighbouring entries are the same object, though a row tells
+ * whether it opens its run by the run's own start line.
  */
 export function blameWindow(index: BlameIndex | null, first: number, last: number): ReadonlyArray<FileBlameRange | undefined> {
   const rows: Array<FileBlameRange | undefined> = []
