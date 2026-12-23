@@ -104,6 +104,15 @@ export const FILE_LINE_CHANGES_MAX_BYTES = 1024 * 1024
 export const FILE_LINE_CHANGES_MAX_LINES = 10_000
 
 /**
+ * Lines one `blame` request may cover. The command walks the file's whole
+ * history and prints a header per run of lines, so its cost grows with both:
+ * the largest file this still allows (about ten thousand lines, ~1,200
+ * commits) answers in about 1.5 s, which is the most a hover may cost. A
+ * longer file reports no blame instead of a multi-second wait on every hover.
+ */
+export const BLAME_MAX_LINES = 10_000
+
+/**
  * Ceiling for the working-file read taken only to count the diff's new-side
  * lines. That count decides whether hidden context follows the last hunk, so it
  * is read on every diff query — including the changes tab's poll while a diff is
@@ -283,6 +292,9 @@ export interface GitSnapshot {
   /** Whether the file browser folds Java/Kotlin package paths (user
    * preference). Absent on older hosts, which always show the physical tree. */
   readonly compactPackages?: boolean
+  /** Whether the file browser offers Git blame (user preference). Absent on
+   * older hosts, which have no blame query either. */
+  readonly filesBlame?: boolean
   /**
    * Query features this host implements. Absent on hosts that predate them
    * (older than the compare/history feature): the client hides the menu entries
@@ -323,6 +335,9 @@ export interface GitSnapshot {
      * which is the opposite of what the dialog promised, so the client hides
      * the option instead of offering it silently. */
     readonly flowWorktree?: true
+    /** The `blame` query runs here. An older host has no such query, so the
+     * client offers no blame instead of sending a kind it would reject. */
+    readonly blame?: true
   }
   /** SHA-256 of the final business snapshot, excluding checkedAt and itself.
    * Optional for compatibility with hosts that do not provide fingerprints. */
@@ -751,6 +766,19 @@ export type GitErrorCode =
   | 'edit-disabled'
   | 'write-denied'
   | 'write-failed'
+  // File-browser blame query. `blame-disabled`: the user turned blame off in
+  // the plugin config. `not-tracked`: the path has no history in HEAD (an
+  // untracked file, or a repository without commits). `blame-stale`: the file
+  // on disk no longer matches the text the browser is showing, so the line
+  // numbers would not line up; the client re-reads the file and asks once
+  // more. `blame-too-large`: past BLAME_MAX_LINES or the output cap.
+  // `blame-unavailable`: the text cannot be blamed as displayed (a binary, or
+  // content Git would transform before comparing).
+  | 'blame-disabled'
+  | 'not-tracked'
+  | 'blame-stale'
+  | 'blame-too-large'
+  | 'blame-unavailable'
 
 /** A checkout an action just created, so the client can select it without
  * re-deriving where the host put it (a flow worktree lands under the
@@ -994,6 +1022,10 @@ export type GitQuery =
   // the physical tree, which is exactly the fallback the client wants.
   | { readonly kind: 'dir-list'; readonly path: string; readonly packages?: true }
   | { readonly kind: 'file-content'; readonly path: string; readonly expectedRoot?: string; readonly includeLineChanges?: true }
+  // Who last changed each line of one working-tree file. The browser sends the
+  // hash of the text it is showing (`file-content.contentSha256`); the host
+  // answers only for that exact text, so its line numbers are the preview's.
+  | { readonly kind: 'blame'; readonly path: string; readonly expectedSha256: string; readonly expectedRoot?: string }
   | { readonly kind: 'show'; readonly ref: string }
   | { readonly kind: 'branches' }
   | { readonly kind: 'tags' }
@@ -1310,11 +1342,56 @@ export type GitQueryResult =
      * against. Present with `edit` whenever the bytes were read (not on a
      * `tooLarge` result). */
     readonly sha256?: string
+    /** sha256 (hex) of `content` encoded as UTF-8: the identity of the text
+     * the browser is showing, which a `blame` request sends back as
+     * `expectedSha256`. Present whenever `content` is; absent on older hosts,
+     * which have no blame query either. */
+    readonly contentSha256?: string
     /** Present only for allow-listed types (request path and realpath) while
      * editing is enabled: whether this file can be edited, and the encoding
      * facts a save reproduces. Absent = this file has no edit feature. */
     readonly edit?: FileEditInfo
   }
+  | {
+    readonly kind: 'blame'
+    readonly path: string
+    /** Equals the request's `expectedSha256`: this answer describes exactly
+     * the text the browser hashed. */
+    readonly contentSha256: string
+    /** Number of blamed lines: the file's line count under the preview's
+     * convention (one trailing newline does not start a new line). */
+    readonly lines: number
+    /** Consecutive lines last changed by the same commit, in line order. */
+    readonly ranges: readonly FileBlameRange[]
+    /** Every commit named by `ranges`, once, in first-appearance order. */
+    readonly commits: readonly FileBlameCommit[]
+  }
+
+/** One run of consecutive lines that the same commit last changed. */
+export interface FileBlameRange {
+  /** First line of the run, 1-based. */
+  readonly start: number
+  readonly count: number
+  /** The commit that last changed these lines; null for lines changed in the
+   * working tree and not committed yet. */
+  readonly commit: string | null
+  /** The file's path in that commit: the current `path`, or its earlier name
+   * when a rename moved it since. The current `path` for uncommitted lines. */
+  readonly origPath: string
+}
+
+/** One commit a blame answer names. The author's mail address never leaves
+ * the host: the browser shows the name only. */
+export interface FileBlameCommit {
+  /** Full object name (40 or 64 hex characters). */
+  readonly hash: string
+  /** Author name exactly as Git reports it. */
+  readonly author: string
+  /** Author time, epoch seconds. */
+  readonly time: number
+  /** First line of the commit message. */
+  readonly subject: string
+}
 
 /**
  * Whether one allow-listed file can be edited. `eol` and `bom` describe the

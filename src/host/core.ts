@@ -48,6 +48,10 @@ export interface GitPanelConfig {
    * package directories becomes one dotted row, and the `src` skeleton is
    * projected into `src/main/java`-style source roots. */
   readonly compactPackages: boolean
+  /** The file browser offers Git blame: hover a source line to see the commit
+   * that last changed it, or keep the blame column beside the line numbers.
+   * Off → the `blame` query refuses and the client shows neither. */
+  readonly filesBlame: boolean
   /** Which `.code-workspace` file may certify repositories outside the cwd:
    * `off` (default), `auto` (discover one in the cwd), or an explicit file
    * name in the cwd. See ADR-0030. */
@@ -106,6 +110,7 @@ export const DEFAULT_CONFIG: GitPanelConfig = {
   collapseReposOnPick: false,
   allowFileEdit: true,
   compactPackages: true,
+  filesBlame: true,
   codeWorkspace: 'off',
   markerStyle: 'pill',
   flowEnabled: true,
@@ -174,6 +179,7 @@ export function normalizeConfig(raw: unknown): GitPanelConfig {
     collapseReposOnPick: readBool(c.collapseReposOnPick, DEFAULT_CONFIG.collapseReposOnPick),
     allowFileEdit: readBool(c.allowFileEdit, DEFAULT_CONFIG.allowFileEdit),
     compactPackages: readBool(c.compactPackages, DEFAULT_CONFIG.compactPackages),
+    filesBlame: readBool(c.filesBlame, DEFAULT_CONFIG.filesBlame),
     codeWorkspace: readCodeWorkspace(c.codeWorkspace, DEFAULT_CONFIG.codeWorkspace),
     markerStyle: chosenStyle === undefined
       ? (legacyShown ? 'pill' : 'off')
@@ -1926,7 +1932,8 @@ export async function snapshotForSession(
     collapseReposOnPick: config.collapseReposOnPick,
     allowFileEdit: config.allowFileEdit,
     compactPackages: config.compactPackages,
-    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, tagPush: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true },
+    filesBlame: config.filesBlame,
+    capabilities: { revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, tagPush: true, branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true, blame: true },
     checkedAt: Date.now(),
   }
   return { ok: true, value: { ...snapshot, stateFingerprint: snapshotFingerprint(snapshot) } }

@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import type { GitPanelConfig, SnapshotDeps } from './core.js'
 import { editInfo, encodeEdit, sha256Hex } from './edit-info.js'
+import { blameContentHash } from './file-blame.js'
 import { countLines, hasGitSegment, resolveInsideRoot } from './queries.js'
 import { EDIT_MAX_BYTES, isEditablePath, type FileEditBlock, type GitErrorCode, type GitWriteFileRequest, type GitWriteFileResult } from './types.js'
 import { isSafePath } from './validate.js'
@@ -159,6 +160,7 @@ export async function writeWorkspaceFile(
       content: text, lines: countLines(text), absolutePath: file,
       size: bytes.length, mtimeMs,
       sha256: sha256Hex(bytes), edit: editInfo(bytes),
+      contentSha256: blameContentHash(text),
     } }
   })
 }
