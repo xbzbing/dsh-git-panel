@@ -282,7 +282,7 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
   return h('div', {
     key: changeKey(c),
     className: `gp-file-row${a.active ? ' gp-file-row--active' : ''}`,
-    style: { paddingLeft: 20 + a.depth * INDENT },
+    style: { paddingLeft: `calc(20px + min(${a.depth * INDENT}px, var(--gp-change-indent-limit)))` },
     onClick: a.onOpen,
   }, [
     h('input', { key: 'cb', type: 'checkbox', className: 'gp-check', checked: a.selected, disabled: a.busy, onClick: (e: Event) => e.stopPropagation(), onChange: a.onToggle }),
@@ -382,7 +382,7 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
   return h('div', {
     key: a.path,
     className: `gp-dir-row${a.collapsed ? ' gp-dir-row--collapsed' : ''}`,
-    style: { paddingLeft: 10 + a.depth * INDENT },
+    style: { paddingLeft: `calc(10px + min(${a.depth * INDENT}px, var(--gp-change-indent-limit)))` },
   }, [
     h('span', { key: 'pick', className: 'gp-dir-row__pick' }, h('input', {
       type: 'checkbox', className: 'gp-check',

@@ -366,7 +366,16 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
 /* Virtualized change list: a fixed-height relative spacer owns the scrollbar;
  * each mounted row/head is absolutely positioned at its offset and pinned to
  * the fixed height the window math assumes (the ROW_H table). */
-.gp-changes__vlist{position:relative;width:100%}
+.gp-changes__vlist{
+  --gp-change-row-end:10px;
+  --gp-change-action-gap:4px;
+  --gp-file-action-width:34px;
+  --gp-change-action-pair:calc(2 * var(--gp-file-action-width) + var(--gp-change-action-gap));
+  /* Cap the depth contribution equally for folders and files. Leave room for
+   * the leading controls, the folder count and name, and the widest action pair. */
+  --gp-change-indent-limit:max(0px,100% - var(--gp-change-row-end) - var(--gp-change-action-pair) - 110px);
+  position:relative;width:100%
+}
 /* The clean-work-tree note fills the space under the always-visible (0)
  * headers and centers in it: the headers keep their place at the top, the note
  * reads as the list's empty body rather than a caption. The empty list is a
@@ -392,17 +401,33 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
  * collapse returns to the capped poll. Sits between list and stash section. */
 .gp-changes__expandbar{display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:11px;color:var(--dsw-alias-label-tertiary);border-top:1px solid var(--dsw-alias-border-l2)}
 .gp-changes__expandbar__text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gp-file-row{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 20px;cursor:pointer;font-size:12px;border-radius:4px}
+.gp-file-row{
+  position:relative;display:flex;align-items:center;gap:8px;padding:4px var(--gp-change-row-end) 4px 20px;cursor:pointer;font-size:12px;border-radius:4px
+}
 .gp-file-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 /* Selected change row: identical accent to the Git overview commit list
  * (business-primary 16% tint + a 3px inset left bar), for one selection
  * language across panes. */
 .gp-file-row--active,.gp-file-row--active:hover{background:transparent}
-/* Actions occupy a fixed lane at all times (visibility toggle, not display)
- * so hovering never changes the row's width — no wobble. Focus on the checkbox
- * also reveals the actions, letting Tab reach them without a pointer. */
-.gp-file-row__actions{margin-left:auto;display:flex;gap:4px;flex:none;visibility:hidden}
-.gp-file-row:hover .gp-file-row__actions,.gp-file-row:focus-within .gp-file-row__actions{visibility:visible}
+.gp-file-row__actions{margin-left:auto;display:flex;gap:var(--gp-change-action-gap);flex:none}
+/* The buttons fit the fixed 28px virtual row, including on touch where the
+ * shared button is taller. Keep its wider touch hit area. */
+.gp-file-row__actions .gp-icon-btn{width:var(--gp-file-action-width);height:28px}
+/* Devices with a touch input keep the actions in flow, even with a mouse. */
+@media (hover:hover) and (not (any-pointer:coarse)){
+  .gp-changes__vlist{--gp-file-action-width:28px}
+  .gp-file-row{--gp-file-actions-width:var(--gp-file-action-width)}
+  .gp-file-row:has(> .gp-file-row__actions > :nth-child(2)){--gp-file-actions-width:var(--gp-change-action-pair)}
+  /* The label keeps its full layout width. Fade its tail into the action
+   * strip without painting over the hover or travelling selection fill. */
+  .gp-file-row__actions{position:absolute;top:50%;right:var(--gp-change-row-end);transform:translateY(-50%);opacity:0;pointer-events:none}
+  /* Keep the invisible controls in the tab order. Tab after a mouse click
+   * on the checkbox must still reach and reveal the first action. */
+  .gp-file-row:is(:hover,:has(> .gp-check:focus-visible, > .gp-file-row__actions :focus)) > .gp-file-row__actions{opacity:1;pointer-events:auto}
+  .gp-file-row:is(:hover,:has(> .gp-check:focus-visible, > .gp-file-row__actions :focus)) > .gp-tree-name{
+    mask-image:linear-gradient(to left,transparent var(--gp-file-actions-width),#000 calc(var(--gp-file-actions-width) + 6px))
+  }
+}
 /* The trash glyph sits in an aria-hidden span; without flex the span is a
  * baseline inline box and the SVG rides above the "+" text's centre line. */
 .gp-file-row__actions .gp-icon-btn>span{display:inline-flex;align-items:center;justify-content:center}
@@ -427,7 +452,7 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
 @media (hover:none){@container (max-width:336px){.gp-changes__viewslot{display:none}}}
 /* Directory row of the tree view: same row language as a file row, one indent
  * step shallower for its children (the tab sets padding-left from the depth). */
-.gp-dir-row{display:flex;align-items:center;gap:6px;padding:3px 10px;font-size:12px;border-radius:4px}
+.gp-dir-row{display:flex;align-items:center;gap:6px;padding:3px var(--gp-change-row-end);font-size:12px;border-radius:4px}
 .gp-dir-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 /* The fold control fills the row (minus the pick and the actions), so the whole
  * directory line toggles and the control is the row's keyboard/AT target. */
@@ -440,8 +465,11 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
 /* Descendant count: a muted pill, not a second status colour — it counts rows,
  * it is not a change state. */
 .gp-dir-row__count{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;font-variant-numeric:tabular-nums}
-.gp-dir-row__actions{margin-left:auto;display:flex;gap:4px;flex:none;visibility:hidden}
-.gp-dir-row:hover .gp-dir-row__actions,.gp-dir-row:focus-within .gp-dir-row__actions{visibility:visible}
+.gp-dir-row__actions{margin-left:auto;display:flex;gap:var(--gp-change-action-gap);flex:none}
+@media (hover:hover) and (not (any-pointer:coarse)){
+  .gp-dir-row__actions{visibility:hidden}
+  .gp-dir-row:hover .gp-dir-row__actions,.gp-dir-row:focus-within .gp-dir-row__actions{visibility:visible}
+}
 .gp-dir-row__actions .gp-icon-btn>span{display:inline-flex;align-items:center;justify-content:center}
 /* The directory row is a fixed-height box: pin its buttons to that height —
  * the shared icon size (28px pointer, 34px touch) would spill into the

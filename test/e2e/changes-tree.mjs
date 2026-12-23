@@ -64,13 +64,14 @@ async function flush(page) {
 }
 
 /** Boot the harness on an existing page (reused after a reload). */
-async function boot(page, snapshot, { panelWidth = 1000 } = {}) {
+async function boot(page, snapshot, { panelWidth = 1000, leftWidth } = {}) {
   await page.addStyleTag({ content: THEME })
   for (const file of ['client.js', 'mock-rpc.mjs']) await page.addScriptTag({ path: resolve(DIR, file) })
-  await page.evaluate(({ snapshot, panelWidth }) => {
+  await page.evaluate(({ snapshot, panelWidth, leftWidth }) => {
     const panel = document.getElementById('panel')
     panel.style.width = panelWidth + 'px'
     panel.style.height = '764px'
+    if (leftWidth !== undefined) localStorage.setItem('gp.changes.left', String(leftWidth))
     const { fixture, connection } = window.createGitPanelMock(snapshot)
     fixture.fingerprints = true
     window.__gpFixture = fixture
@@ -97,7 +98,7 @@ async function boot(page, snapshot, { panelWidth = 1000 } = {}) {
     }
     window.__getLoaded().apply(ctx)
     window.ReactDOM.createRoot(panel).render(registered['conversation.view']({ sessionId: 'changes-tree-session' }))
-  }, { snapshot, panelWidth })
+  }, { snapshot, panelWidth, leftWidth })
   await page.locator('[role="tab"]').nth(1).waitFor()
   await page.locator('[role="tab"]').nth(1).click()
   await page.locator('.gp-changes__toolbar').waitFor()
@@ -108,12 +109,19 @@ async function boot(page, snapshot, { panelWidth = 1000 } = {}) {
 async function openPanel(snapshot, options = {}) {
   // A touch page emulates the phone: the empty-hover contract below only holds
   // when the pointer really cannot hover.
-  const page = await browser.newPage(options.touch
-    ? { ...devices['Pixel 5'] }
+  const phone = devices['Pixel 5']
+  const page = await (options.browser ?? browser).newPage(options.touch
+    ? { ...phone, viewport: { ...phone.viewport, width: options.viewportWidth ?? phone.viewport.width } }
     : { viewport: { width: options.viewportWidth ?? 1440, height: 764 } })
   page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
   page.on('pageerror', (error) => consoleErrors.push('PAGEERROR ' + error.message))
   await page.goto(new URL('./harness.html', import.meta.url).href)
+  if (options.touch) await page.evaluate(() => {
+    const viewport = document.createElement('meta')
+    viewport.name = 'viewport'
+    viewport.content = 'width=device-width, initial-scale=1'
+    document.head.append(viewport)
+  })
   await page.evaluate(() => {
     // The settings face used by both boots; `set` records into the page-global
     // so a scenario can assert what the toggle wrote.
@@ -414,9 +422,113 @@ async function configViewScenario() {
   await unstagedOnly.close()
 }
 
+async function fileActionsOverlayScenario() {
+  const page = await openPanel({
+    ...DIRTY,
+    changes: [
+      change('long-directory-name/'.repeat(5) + 'renamed.ts', { staged: true, status: 'renamed', oldPath: 'old/'.repeat(30) + 'original.ts' }),
+      change('long-directory-name/'.repeat(5) + 'modified.ts'),
+      change('very-long-file-name-'.repeat(10) + '.ts'),
+    ],
+  }, { viewportWidth: 768, panelWidth: 768 })
+  await page.mouse.move(0, 0)
+  const files = page.locator('.gp-file-row')
+  const sample = (row) => row.evaluate((node) => {
+    const label = node.querySelector('.gp-tree-name')
+    const actions = node.querySelector('.gp-file-row__actions')
+    const rect = label.getBoundingClientRect()
+    const actionRect = actions.getBoundingClientRect()
+    return {
+      label: [rect.x, rect.y, rect.width, rect.height],
+      rightGap: node.getBoundingClientRect().right - rect.right,
+      overflows: label.scrollWidth > label.clientWidth,
+      overlap: rect.right - actionRect.left,
+      visible: getComputedStyle(actions).opacity === '1',
+      mask: getComputedStyle(label).maskImage,
+      buttonHits: [...actions.querySelectorAll('button')].map((button) => {
+        const box = button.getBoundingClientRect()
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button') === button
+      }),
+    }
+  })
+  for (const row of await files.all()) {
+    const idle = await sample(row)
+    assert.ok(idle.overflows, 'the long name, path or rename source must actually overflow')
+    assert.ok(idle.rightGap <= 11, `the idle label reaches the row padding (${idle.rightGap}px)`)
+    assert.equal(idle.visible, false)
+    assert.ok(idle.buttonHits.every((hit) => !hit), 'hidden buttons do not intercept clicks')
+    assert.equal(idle.mask, 'none')
+    await row.hover({ position: { x: 90, y: 14 } })
+    const hovered = await sample(row)
+    assert.equal(hovered.visible, true)
+    assert.ok(hovered.overlap >= 28 && hovered.buttonHits.every(Boolean), 'the actions are clickable over the label')
+    assert.notEqual(hovered.mask, 'none', 'text does not bleed through the action strip')
+    assert.deepEqual(hovered.label, idle.label, 'hover leaves the label bounds in place')
+    await page.mouse.move(0, 0)
+    assert.equal((await sample(row)).visible, false)
+  }
+
+  const working = files.filter({ hasText: 'modified.ts' })
+  const stage = working.locator('.gp-file-row__actions button').first()
+  const pick = working.getByRole('checkbox')
+  await pick.click()
+  await page.mouse.move(0, 0)
+  assert.equal(await pick.evaluate((input) => input === document.activeElement), true, 'mouse click leaves focus on the checkbox')
+  assert.equal((await sample(working)).visible, false, 'the actions hide after the mouse leaves a checked row')
+  assert.equal((await sample(working)).mask, 'none', 'mouse focus does not hide the path tail')
+  await page.keyboard.press('Tab')
+  assert.equal(await stage.evaluate((button) => button === document.activeElement), true, 'Tab reaches the first action')
+  assert.equal((await sample(working)).visible, true, 'keyboard focus reveals the actions')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await pick.evaluate((input) => input === document.activeElement), true, 'reverse Tab returns to the checkbox')
+  assert.equal((await sample(working)).visible, true, 'keyboard focus on the checkbox keeps the actions visible')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.equal(await working.locator('.gp-file-row__actions button').last().evaluate((button) => button === document.activeElement), true, 'Tab reaches discard')
+  await page.keyboard.press('Tab')
+  assert.equal((await sample(working)).visible, false, 'leaving the row clears the actions')
+  await page.close()
+}
+
+async function deepFileActionsScenario() {
+  const branches = Array.from({ length: 10 }, (_, i) => change('nested/'.repeat(i + 1) + `sibling-${i}.ts`))
+  const page = await openPanel({
+    ...DIRTY_TREE,
+    staged: 0, modified: branches.length + 1, untracked: 0,
+    changes: [...branches, change('nested/'.repeat(branches.length) + 'deep.ts')],
+  }, { viewportWidth: 768, panelWidth: 768, leftWidth: 220 })
+  const row = page.locator('.gp-file-row', { hasText: 'deep.ts' })
+  await row.hover({ position: { x: 20, y: 14 } })
+  const check = row.getByRole('checkbox')
+  const bounds = await row.evaluate((node) => ({
+    actions: node.querySelector('.gp-file-row__actions').getBoundingClientRect().left,
+    status: node.querySelector('.gp-status-badge').getBoundingClientRect().right,
+    label: node.querySelector('.gp-tree-name').getBoundingClientRect().left,
+  }))
+  assert.ok(bounds.status <= bounds.label && bounds.label < bounds.actions,
+    `the indented status and start of the name stay clear of the buttons (${JSON.stringify(bounds)})`)
+  const parent = page.locator('.gp-dir-row__name').filter({ hasText: /^nested$/ }).last().locator('../..')
+  const parentBounds = await parent.evaluate((node) => {
+    const name = node.querySelector('.gp-dir-row__name').getBoundingClientRect()
+    return {
+      label: name.left,
+      nameWidth: name.width,
+      actionsRight: node.querySelector('.gp-dir-row__actions').getBoundingClientRect().right,
+      rowRight: node.getBoundingClientRect().right,
+    }
+  })
+  assert.ok(parentBounds.nameWidth > 0 && parentBounds.label < bounds.label, 'the deepest folder stays readable and to the left of its file')
+  assert.ok(parentBounds.actionsRight < parentBounds.rowRight, 'deep folder actions fit within their row')
+  await check.click({ timeout: 2000 })
+  assert.equal(await check.isChecked(), true, 'clicking the deep row checkbox still selects the file')
+  assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [], 'the checkbox sends no write action')
+  await page.close()
+}
+
 /** The bar has to fit the narrowest layout: the switch yields, actions stay. */
 async function compactScenario() {
   const page = await openPanel(DIRTY_TREE, { viewportWidth: 320, panelWidth: 320, touch: true })
+  assert.deepEqual(await page.evaluate(() => [innerWidth, matchMedia('(hover:none)').matches]), [320, true])
   assert.equal(await page.locator('.gp-panel').getAttribute('data-layout'), 'compact')
   const bar = await measureToolbar(page)
   assert.ok(bar.overflow <= 1, `the action bar fits a 320px panel (overflow ${bar.overflow}px)`)
@@ -437,7 +549,44 @@ async function compactScenario() {
   const actionBox = await page.locator('.gp-dir-row__actions button').first().boundingBox()
   const dirBox = await page.locator('.gp-dir-row').first().boundingBox()
   assert.ok(actionBox !== null && dirBox !== null && actionBox.height <= dirBox.height + 0.5, `a directory action fits its row (${actionBox?.height}px in ${dirBox?.height}px)`)
+  const file = page.locator('.gp-file-row', { hasText: 'a.ts' }).first()
+  const actions = file.locator('.gp-file-row__actions')
+  assert.equal(await actions.isVisible(), true, 'file actions are always visible on touch')
+  const labelBox = await file.locator('.gp-tree-name').boundingBox()
+  const fileActionsBox = await actions.boundingBox()
+  const fileBox = await file.boundingBox()
+  assert.ok(labelBox && fileActionsBox && fileBox)
+  assert.ok(labelBox.x + labelBox.width <= fileActionsBox.x, 'always-visible actions leave room for the file name')
+  assert.ok(fileActionsBox.height <= fileBox.height, 'file actions stay within the touch row')
+  for (const button of await actions.getByRole('button').all()) {
+    const box = await button.boundingBox()
+    assert.ok(box && box.width >= 24 && box.height >= 24, 'each touch target is at least 24 by 24 pixels')
+  }
+  await actions.getByRole('button', { name: '暂存', exact: true }).tap()
+  await page.waitForFunction(() => window.__gpFixture.actions.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [{ kind: 'stage', paths: ['src/client/a.ts'] }])
+  assert.equal(await file.isVisible(), true, 'tapping an action does not drill into the file diff')
   await page.close()
+}
+
+async function hybridInputScenario() {
+  // Chromium pointer flags emulating a primary mouse and a coarse secondary input.
+  const hybrid = await chromium.launch({ args: ['--blink-settings=availablePointerTypes=6,primaryPointerType=4,availableHoverTypes=2,primaryHoverType=2'] })
+  try {
+    const page = await openPanel(DIRTY_TREE, { browser: hybrid })
+    assert.equal(await page.evaluate(() => matchMedia('(hover:hover) and (any-pointer:coarse)').matches), true)
+    await page.mouse.move(0, 0)
+    const file = page.locator('.gp-file-row', { hasText: 'a.ts' })
+    const actions = file.locator('.gp-file-row__actions')
+    assert.equal(await actions.evaluate((node) => getComputedStyle(node).position), 'static', 'hybrid file actions keep their own space')
+    assert.equal(await actions.evaluate((node) => getComputedStyle(node).opacity), '1', 'hybrid file actions are visible at rest')
+    assert.equal(await page.locator('.gp-dir-row__actions').first().isVisible(), true, 'hybrid directory actions are visible at rest')
+    await actions.getByRole('button', { name: '暂存', exact: true }).click()
+    await page.waitForFunction(() => window.__gpFixture.actions.length === 1)
+    assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [{ kind: 'stage', paths: ['src/client/a.ts'] }])
+  } finally {
+    await hybrid.close()
+  }
 }
 
 /**
@@ -537,7 +686,10 @@ try {
   await collapseScenario()
   await directoryActionsScenario()
   await configViewScenario()
+  await fileActionsOverlayScenario()
+  await deepFileActionsScenario()
   await compactScenario()
+  await hybridInputScenario()
   await stackedScenario()
   assert.deepEqual(consoleErrors, [], 'no frontend errors')
   console.log('e2e changes-tree.mjs: PASS', JSON.stringify({ screenshots: [SHOT_FLAT, SHOT_TREE] }))
