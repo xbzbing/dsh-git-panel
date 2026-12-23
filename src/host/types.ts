@@ -820,10 +820,10 @@ export const HISTORY_PATH_SEARCH_MAX_LENGTH = 1024
 
 /**
  * True when a history `search` is a commit-hash prefix jump rather than a
- * message regex: 7–40 hex chars after trimming.
+ * message regex: 7–64 hex chars after trimming (a SHA-256 name is 64).
  */
 export function isHistoryHashSearch(search: string): boolean {
-  return /^[0-9a-fA-F]{7,40}$/.test(search.trim())
+  return /^[0-9a-fA-F]{7,64}$/.test(search.trim())
 }
 
 /** Whether Git's effective content filters hide commits; hash jumps ignore them.

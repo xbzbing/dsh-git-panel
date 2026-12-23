@@ -222,7 +222,7 @@ async function queryHistory(
     args.push(...filters)
     countArgs.push(...filters)
   } else {
-    // Hash jump: `search` is already constrained to [0-9a-f]{7,40} by
+    // Hash jump: `search` is already constrained to [0-9a-f]{7,64} by
     // isHistoryHashSearch. The trailing `--` ends the revision list, so a
     // work-tree file named like the hash cannot make the argument ambiguous.
     args.push('--end-of-options', search, '--')
