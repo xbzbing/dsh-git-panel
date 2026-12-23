@@ -291,7 +291,10 @@ test('a textconv driver never rewrites the blamed lines', async (t) => {
   const f = fixture(t)
   f.write('.gitattributes', '*.md diff=up\n')
   // Git hands the driver a path to read, not a pipe.
-  f.git('config', 'diff.up.textconv', `${process.execPath} -e "process.stdout.write(require('fs').readFileSync(process.argv[1],'utf8').toUpperCase())"`)
+  // Git runs the driver through a shell, on Windows too: the path is quoted
+  // and spelled with forward slashes, which that shell leaves intact.
+  const node = JSON.stringify(process.execPath.replace(/\\/g, '/'))
+  f.git('config', 'diff.up.textconv', `${node} -e "process.stdout.write(require('fs').readFileSync(process.argv[1],'utf8').toUpperCase())"`)
   f.write('doc.md', 'hello world\nsecond line\n')
   const commit = f.commit('add doc')
   // The fixture is effective: left to itself, git blames the converted text.
