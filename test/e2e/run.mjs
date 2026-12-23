@@ -1554,6 +1554,13 @@ const out = await page.evaluate(async (snap) => {
   const mdBefore = document.querySelector('[data-markdown-rendered]')
   wideFullBtn?.click()
   await new Promise((r) => setTimeout(r, 200))
+  // The reader animates in, scaled from 97%, so a button measured before that
+  // is over comes out a pixel short. Wait for the reader's own animation
+  // instead of for a longer timer; a slow machine may not have started it yet.
+  for (let i = 0; i < 50 && document.querySelector('.gp-files__preview--full') === null; i += 1) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  await Promise.all((document.querySelector('.gp-files__preview--full')?.getAnimations() ?? []).map((a) => a.finished.catch(() => {})))
   // The reader is the tab's own preview restyled, not a second render: the
   // Markdown shown inside the card is the same node that was already there.
   result.wideFullscreenShown = document.querySelector('.gp-files__preview--full') !== null
