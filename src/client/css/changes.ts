@@ -292,6 +292,74 @@ export const CSS = `
 @media (forced-colors:active){
  .gp-files__line-change{forced-color-adjust:none;background:CanvasText}
 }
+/* Blame surface of the source view. The frame is the scrolling code's
+ * parent: the card floats over the code from there, so it stays by its line
+ * while the code scrolls under it (and is not portaled: inside the full-screen
+ * reader it has to remain in the element the browser put on top). The frame
+ * also carries the standing column's width: every row is its own grid, and
+ * the drag handle at the column's edge reads the same property.
+ *
+ * The column's default width is the date a cell shows at that width: ten
+ * characters of its text, which is 11/12 of the code's size, plus the cell's
+ * padding (10px and 8px) and its right edge (1px). It is counted in the code
+ * font's ch, which the rows and the handle resolve alike, and it is also the
+ * least the column can be: a dragged width (set inline) can only add to it. */
+.gp-files__codewrap{--gp-blame-text:calc(11 / 12);--gp-blame-min:calc(10ch * var(--gp-blame-text) + 19px);position:relative;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+.gp-files__codewrap>.gp-files__code{flex:1;min-height:0;min-width:0}
+/* The column is a third grid column in front of the line numbers; without it
+ * the row keeps two columns. */
+.gp-files__row--blame{grid-template-columns:max(var(--gp-blame-w,0px),var(--gp-blame-min)) var(--gp-gutter-w,calc(3ch + 10px)) minmax(0,1fr)}
+.gp-files__blame{position:relative;display:flex;align-items:center;gap:6px;min-width:0;padding:0 8px 0 10px;border:0;border-right:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:calc(1em * var(--gp-blame-text));line-height:20px;text-align:left;white-space:nowrap;overflow:hidden;user-select:none}
+/* Every row of a run draws its share of the run's age bar. */
+.gp-files__blame::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--gp-blame-age,transparent)}
+.gp-files__blame--uncommitted{color:var(--dsw-alias-state-warn-primary)}
+.gp-files__blame--uncommitted::before{background:repeating-linear-gradient(to bottom,var(--dsw-alias-state-warn-primary) 0 3px,transparent 3px 6px)}
+/* The row that opens a run separates it from the run above. */
+.gp-files__blame--open{box-shadow:inset 0 1px 0 var(--dsw-alias-border-l2)}
+button.gp-files__blame--open{cursor:pointer}
+button.gp-files__blame--open:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.gp-files__blame-hash{flex:none;color:var(--dsw-alias-label-tertiary)}
+.gp-files__blame-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* The date starts a cell next to the age bar; with the hash and the author
+ * beside it, it closes the cell at its edge. */
+.gp-files__blame-date{flex:none}
+.gp-files__blame--full .gp-files__blame-date{margin-left:auto}
+/* The column's edge is a drag handle. It follows the column when the code is
+ * scrolled sideways, and stays under the code view's sticky header. It takes
+ * the code's font: the shared width is read here too, and its ch unit must be
+ * the same ch as in a row. */
+.gp-files__blame-resize{position:absolute;top:0;bottom:0;left:calc(max(var(--gp-blame-w,0px),var(--gp-blame-min)) - var(--gp-blame-scroll,0px) - 5px);width:10px;z-index:1;cursor:col-resize;touch-action:none;user-select:none;font-family:var(--dsw-font-mono,monospace);font-size:12px}
+.gp-files__blame-resize::after{content:"";position:absolute;top:0;bottom:0;left:5px;width:1px;background:transparent}
+.gp-files__blame-resize:hover::after{background:var(--dsw-alias-state-business-primary)}
+/* A pinned run lights up every run of its commit. A row that also carries an
+ * uncommitted change keeps that change's fill: it says more. */
+.gp-files__row[data-blame-same]:not([data-line-change]){background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 9%,transparent)}
+.gp-files__row[data-blame-same] .gp-files__blame::before{background:var(--dsw-alias-state-business-primary)}
+/* A commit's card is three lines: subject, who and when, actions. Each line
+ * is one row; what does not fit is cut with an ellipsis, and its full text is
+ * the hover hint. */
+/* The card's width and place are set inline: they follow where the line's
+ * text begins and how much room that leaves. */
+.gp-blame-card{position:absolute;z-index:9;box-sizing:border-box;width:420px;max-width:calc(100% - 12px);max-height:min(60%,420px);overflow:auto;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--dsw-elevation-panel,0 8px 24px rgba(0,0,0,.16));color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5}
+.gp-blame-card__inner{position:relative;padding:8px 12px 7px}
+.gp-blame-card__close{position:absolute;top:4px;right:4px;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center}
+.gp-blame-card__close:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.gp-blame-card__subject{padding-right:22px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-blame-card__meta{display:flex;align-items:baseline;gap:8px;min-width:0;margin-top:2px;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.gp-blame-card__meta-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gp-blame-card__meta-quiet{flex:none;color:var(--dsw-alias-label-tertiary)}
+.gp-blame-card__hash{flex:none;font-family:var(--dsw-font-mono,monospace);color:var(--dsw-alias-label-tertiary)}
+.gp-blame-card__actions{display:flex;align-items:center;gap:2px;margin-top:6px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}
+.gp-blame-card__act{width:26px;height:26px;color:var(--dsw-alias-label-secondary)}
+.gp-blame-card__act--copied{color:var(--dsw-alias-state-success-primary)}
+.gp-blame-card__act--error{color:var(--dsw-alias-state-error-primary)}
+.gp-blame-card__status{display:flex;align-items:center;gap:8px;padding:4px 0;color:var(--dsw-alias-label-secondary)}
+.gp-blame-card__explain p{margin:0 0 8px;color:var(--dsw-alias-label-secondary)}
+@media (forced-colors:active){
+ .gp-files__blame::before{forced-color-adjust:none;background:CanvasText}
+ .gp-files__blame--uncommitted::before{background:repeating-linear-gradient(to bottom,CanvasText 0 3px,transparent 3px 6px)}
+}
 .gp-files__image{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;align-items:flex-start;justify-content:flex-start;padding:16px;background-color:var(--dsw-alias-bg-layer-1);background-image:linear-gradient(45deg,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 25%,transparent 25%,transparent 50%,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 50%,color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent) 75%,transparent 75%);background-size:16px 16px}
 .gp-files__image img{max-width:100%;max-height:100%;object-fit:contain}
 .gp-changes__list{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0}

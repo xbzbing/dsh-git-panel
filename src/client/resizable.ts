@@ -6,7 +6,8 @@
  * hairline center.
  */
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
-import type { JSX } from 'react'
+import type { JSX, RefObject } from 'react'
+import { BLAME_COLUMN_KEY, BLAME_COLUMN_MIN_PX, clampBlameColumnWidth, parseBlameColumnWidth } from './blame-column.js'
 
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))
 
@@ -25,6 +26,25 @@ function write(key: string, n: number): void {
     if (typeof localStorage !== 'undefined') localStorage.setItem(key, String(Math.round(n)))
   } catch {
     /* storage unavailable — width just won't persist */
+  }
+}
+
+function readRaw(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null
+  } catch {
+    return null
+  }
+}
+
+/** A null value clears the key. */
+function writeRaw(key: string, value: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch {
+    /* storage unavailable — the width just won't persist */
   }
 }
 
@@ -202,4 +222,88 @@ export function useStackedSplit(splitResetTitle?: string): {
   }, [])
 
   return { pct, dividerProps: { onPointerDown, onDoubleClick, ...(splitResetTitle === undefined ? {} : { title: splitResetTitle }) } }
+}
+
+/**
+ * Drag handle for the file browser's standing blame column. The column is a
+ * grid column of every row, so its width travels as one custom property on
+ * the frame around the code, and the handle sits where that property puts
+ * the column's edge.
+ *
+ * While dragging, the property is written straight to the element: the code
+ * view is memoized and may hold thousands of rows. The stored width is set
+ * once, at release, and is what the frame renders from then on; null means
+ * the column's own default — the date's width, which the style sheet gives.
+ * A width dragged or stored below it shows as that default too. Double-click
+ * restores the default.
+ */
+export function useBlameColumnWidth(frameRef: RefObject<HTMLElement | null>, resetTitle?: string): {
+  /** The dragged width in px; null while the layout's default is in use. */
+  width: number | null
+  handleProps: {
+    onPointerDown: (e: { clientX: number; preventDefault: () => void }) => void
+    onDoubleClick: () => void
+    title?: string
+  }
+} {
+  const [width, setWidth] = useState<number | null>(() => parseBlameColumnWidth(readRaw(BLAME_COLUMN_KEY)))
+  const [resets, setResets] = useState(0)
+  const stop = useRef<(() => void) | null>(null)
+
+  // Back to the default. A drag that was cut off may have left a width on the
+  // element that no render has written since, so the property is removed here
+  // rather than left to the next render.
+  useEffect(() => {
+    if (width === null) frameRef.current?.style.removeProperty('--gp-blame-w')
+  }, [width, resets, frameRef])
+  // The view went away under a drag in progress: nothing is left to resize.
+  useEffect(() => () => { stop.current?.() }, [])
+
+  const onPointerDown = useCallback((e: { clientX: number; preventDefault: () => void }) => {
+    const frame = frameRef.current
+    if (frame === null || stop.current !== null) return
+    // Start from the column as it is on screen, default or dragged alike.
+    const cell = frame.querySelector<HTMLElement>('.gp-files__row--blame .gp-files__blame')
+    const start = cell === null ? BLAME_COLUMN_MIN_PX : Math.round(cell.getBoundingClientRect().width)
+    const frameWidth = frame.getBoundingClientRect().width
+    const x = e.clientX
+    let next = start
+    e.preventDefault()
+    if (typeof document !== 'undefined') {
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+    }
+    const move = (ev: PointerEvent): void => {
+      next = clampBlameColumnWidth(start + ev.clientX - x, frameWidth)
+      frame.style.setProperty('--gp-blame-w', `${next}px`)
+    }
+    const detach = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      if (typeof document !== 'undefined') {
+        document.body.style.cursor = ''
+        document.body.style.userSelect = ''
+      }
+      stop.current = null
+    }
+    // A cancelled drag keeps the width it reached: that is what is on screen.
+    const finish = (): void => {
+      detach()
+      writeRaw(BLAME_COLUMN_KEY, String(next))
+      setWidth(next)
+    }
+    stop.current = detach
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+  }, [frameRef])
+
+  const onDoubleClick = useCallback(() => {
+    setWidth(null)
+    setResets((n) => n + 1)
+    writeRaw(BLAME_COLUMN_KEY, null)
+  }, [])
+
+  return { width, handleProps: { onPointerDown, onDoubleClick, ...(resetTitle === undefined ? {} : { title: resetTitle }) } }
 }

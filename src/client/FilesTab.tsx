@@ -9,9 +9,9 @@ import { createElement as h, useCallback, useEffect, useId, useMemo, useRef, use
 import type { JSX, RefObject } from 'react'
 import type { GitPanelRemote } from './rpc.js'
 import { queryAs } from './rpc.js'
-import type { DirEntry, FileLineChange, GitSnapshot } from './types.js'
+import { BLAME_MAX_LINES, type DirEntry, type FileLineChange, type GitSnapshot } from './types.js'
 import type { GitKey } from './locales.js'
-import { ArrowLeftIcon, CheckIcon, ChevronIcon, CloseIcon, CopyIcon, FolderIcon, FullscreenIcon, InfoIcon, RefreshIcon, RepoIcon, ScreenIcon, SyncIcon, WrapIcon } from './icons.js'
+import { ArrowLeftIcon, BlameIcon, CheckIcon, ChevronIcon, CloseIcon, CopyIcon, FolderIcon, FullscreenIcon, InfoIcon, RefreshIcon, RepoIcon, ScreenIcon, SyncIcon, WrapIcon } from './icons.js'
 import { useResizableColumn, useStackedSplit } from './resizable.js'
 import { MarkdownText, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { FilePropsModal, type FilePropsInput } from './FilePropsModal.js'
@@ -37,7 +37,8 @@ import { useRowSlider } from './row-slider.js'
 import { HtmlFrame, type HtmlFrameSpec } from './HtmlFrame.js'
 import { useHtmlPreview } from './use-html-preview.js'
 import { MermaidFigure } from './MermaidFigure.js'
-import { CodePreview, fileStateOf, renderPreview, type FileState } from './files-preview.js'
+import { fileStateOf, renderPreview, renderSourceView, type BlameSourceViewProps, type FileState } from './files-preview.js'
+import { clearFileBlameCache } from './use-file-blame.js'
 import { MarkdownPane } from './MarkdownPane.js'
 import { renderTree } from './files-tree.js'
 import { filesStatusSnapshot, indexFilesGitStatus, parkedTreeMatches, type FilesListedRoot } from './files-git-status.js'
@@ -88,6 +89,12 @@ interface FilesTabProps {
   /** The host's package-folding switch, from the latest sample (true when
    * unknown). A flip re-lists every open directory in place. */
   readonly compactPackages: boolean
+  /** The host answers blame queries and the plugin setting is on. Off → no
+   * blame is requested or shown, whatever the file. */
+  readonly blame: boolean
+  /** Bring a commit into view in the Git overview; with `path`, its change to
+   * that file opens on top. */
+  readonly onLocateCommit?: (commit: string, path?: string) => void
   /** Candidate roots for the address dropdown; null = not following (or no
    * second root) and the address keeps its click-to-copy behaviour. */
   readonly rootMenu?: FilesRootMenu | null
@@ -125,6 +132,8 @@ interface FilesState {
   /** The package-folding setting the listings were fetched under; restoring a
    * cache across a change would show labels the host no longer computes. */
   readonly compactPackages: boolean
+  /** The blame column beside the line numbers of a source view. */
+  readonly blameColumn: boolean
 }
 const FILES_STICKY_MS = 60_000
 const filesCache = new Map<string, { state: FilesState; leftAt: number }>()
@@ -174,7 +183,7 @@ function restoreFilesState(sessionId: string, compactPackages: boolean, root: st
   return { ...entry.state, dirs, open: new Set(['', ...[...entry.state.open].filter((path) => dirs.has(path))]) }
 }
 
-export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, stacked, worktreeGen, snapshot, browseRoot, rootKey, allowEdit, compactPackages, rootMenu, onPickRoot, t }: FilesTabProps): JSX.Element {
+export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, stacked, worktreeGen, snapshot, browseRoot, rootKey, allowEdit, compactPackages, blame, onLocateCommit, rootMenu, onPickRoot, t }: FilesTabProps): JSX.Element {
   // The panel publishes its menu face through context; the tree renderer is a
   // plain function, so the binder is read here and passed down as a value.
   const menu = usePanelMenu()
@@ -214,6 +223,14 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   const barFile = file.kind === 'loading' ? settled.current : file
   const [renderMarkdown, setRenderMarkdown] = useState(() => init?.renderMarkdown ?? true)
   const [wrap, setWrap] = useState(() => init?.wrap ?? true)
+  // The blame column is a reading preference of this browser, like wrap.
+  const [blameColumn, setBlameColumn] = useState(() => init?.blameColumn ?? false)
+  useEffect(() => {
+    // Switched off: nothing may be asked, shown or kept from before.
+    if (blame) return
+    clearFileBlameCache()
+    setBlameColumn(false)
+  }, [blame])
   // Copy feedback comes from the shared hook, so the toolbar's confirmation
   // expires on the same clock as the two diff-header paths (1.6 s) and a late
   // write for a file the user has left cannot repaint the next one.
@@ -609,8 +626,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // values into the unmount-only cleanup.
   const comparison = file.kind === 'text' || file.kind === 'image' ? file.lineComparison : undefined
   const previewRoot = comparison?.root ?? (file.kind === 'text' ? file.root : undefined) ?? (parkedRoot.current ?? browseRoot)
-  const liveRef = useRef<FilesState>({ dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages })
-  liveRef.current = { dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages }
+  const liveRef = useRef<FilesState>({ dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages, blameColumn })
+  liveRef.current = { dirs, open, selected, file, previewRoot, fileHead: fileHead.current, renderMarkdown, wrap, pane, compactPackages, blameColumn }
   const editSnapshot = fileEdit.snapshot
   useEffect(() => () => {
     stashDraft(sessionId, editSnapshot())
@@ -710,6 +727,31 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   // A reused button must stop describing the previous document/view without
   // remounting its anchor (the reader's editor and HTML frame stay in place).
   const tipResetKey = JSON.stringify([rootKey, selected, openSeq, editing, renderMarkdown, editPreview.text !== null, fsActive])
+  // What a source view needs to show blame for the file on screen. Every
+  // source view of a host that offers blame gets this (with `enabled: false`
+  // for a file there is no blame to get): whether the frame around the code
+  // view exists must not depend on the file, or a file gaining or losing its
+  // blame — after a save, or once it is added to Git — would remount the code
+  // and lose its scroll position and find state.
+  // The answer is filed under the checkout's root and HEAD as well as the
+  // text: the same lines blame differently once a commit claims them. Without
+  // a known HEAD (another root than the panel follows) answers are still
+  // shown, just never reused for a later look at the file.
+  // Blame needs the text's identity from the host and a file Git knows. A file
+  // that cannot be blamed keeps a disabled button with the reason: hiding it
+  // would leave no way to tell why hovering a line shows nothing.
+  const blameUntracked = gitStatus?.files.get(selected ?? '') === 'untracked'
+  const blameTooLarge = file.kind === 'text' && file.lines > BLAME_MAX_LINES
+  const blameText = file.kind === 'text' || (file.kind === 'image' && file.content !== undefined) ? file.contentSha256 : undefined
+  const blameOn = blameText !== undefined && !blameUntracked && !blameTooLarge
+  const blameScope = knownHead !== undefined && browseRoot !== null ? JSON.stringify([browseRoot, knownHead]) : undefined
+  const blameSource = useMemo<BlameSourceViewProps | null>(() => blame ? {
+    remote, sessionId, contentSha256: blameText, root: browseRoot, scope: blameScope, enabled: blameOn,
+    column: blameColumn, onColumnChange: setBlameColumn,
+    onStale: () => { if (selected !== null && !parkedUnverified) void loadFile(selected, false, true) },
+    onOpenDiff: (commit, path) => onLocateCommit?.(commit, path),
+    onLocate: (commit) => onLocateCommit?.(commit),
+  } : null, [blame, blameOn, blameText, blameScope, browseRoot, remote, sessionId, blameColumn, selected, parkedUnverified, loadFile, onLocateCommit])
 
   // The refresh control sits in the tree column's status bar, above the
   // scrolling entries: same re-list/re-read behaviour, one refresh at a time
@@ -922,6 +964,17 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       onClick: () => setWrap((w) => !w),
     }, h(WrapIcon, { size: 14 })) })
     : null
+  const blameToggle = blame && isTextSource
+    ? h(ShortTip, {
+      key: 'blame', resetKey: tipResetKey,
+      label: blameUntracked ? t('files.blameUntracked') : blameTooLarge ? t('files.blameTooLarge', { max: BLAME_MAX_LINES })
+        : blameColumn ? t('files.blameColumnHint') : t('files.blameHint'),
+      children: h('button', {
+        type: 'button', className: 'gp-files__props', 'aria-label': t('files.blame'), 'aria-pressed': blameColumn,
+        disabled: !blameOn, onClick: () => setBlameColumn((on) => !on),
+      }, h(BlameIcon, { size: 14 })),
+    })
+    : null
   // The read in flight has no stats to show; dimming the entry for that frame
   // would change the bar's look without telling the user anything, so it keeps
   // its settled look and the click is ignored until the file is there.
@@ -977,7 +1030,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       // switcher (plain files) they sit next to the back button otherwise.
       editing
         ? h('div', { key: 'end', className: 'gp-files__bar-end' }, [editWrapButton, fullscreenButton, editActions])
-        : h('div', { key: 'end', className: 'gp-files__bar-end' }, [editButton, scriptToggle, wrapButton, fullscreenButton, copyContentButton, propsButton]),
+        : h('div', { key: 'end', className: 'gp-files__bar-end' }, [editButton, scriptToggle, blameToggle, wrapButton, fullscreenButton, copyContentButton, propsButton]),
     ])
     : null
 
@@ -999,7 +1052,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
         // binary/image/too-large/error previews and for documents at/above the
         // copy envelope — no dead control to click.
         h('div', { key: 'end', className: 'gp-files__bar-end' }, [
-          editButton, copyContentButton, scriptToggle, wrapButton, fullscreenButton, propsButton,
+          editButton, copyContentButton, scriptToggle, blameToggle, wrapButton, fullscreenButton, propsButton,
         ]),
       ])
 
@@ -1027,7 +1080,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       h('div', {
         key: 'pv', ...tabPanel('preview'),
         style: editPreview.text === null ? { display: 'none' } : { display: 'contents' },
-      }, draftFile === null ? null : renderContent(draftFile, true, wrap, visible, markdownLabels, pathImages, editPreview.segments, undefined, undefined, undefined, openSeq, tocState, t, previewMenu)),
+      }, draftFile === null ? null : renderContent(draftFile, true, wrap, visible, markdownLabels, pathImages, editPreview.segments, undefined, undefined, undefined, openSeq, tocState, t, previewMenu, undefined, null)),
     ]
     : editing
     ? fileEdit.editorNode(wrap, false)
@@ -1036,13 +1089,13 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       h('div', {
         key: 'src', ...tabPanel('source'),
         style: renderMarkdown ? { display: 'none' } : { display: 'contents' },
-      }, renderMarkdown ? null : renderContent(file, false, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)),
+      }, renderMarkdown ? null : renderContent(file, false, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges, blameSource)),
       h('div', {
         key: 'rnd', ...tabPanel('render'),
         style: renderMarkdown ? { display: 'contents' } : { display: 'none' },
-      }, renderMarkdown ? renderContent(file, true, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu) : null),
+      }, renderMarkdown ? renderContent(file, true, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, undefined, null) : null),
     ]
-    : renderContent(file, renderMarkdown, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges)
+    : renderContent(file, renderMarkdown, wrap, visible, markdownLabels, pathImages, markdownSegments, htmlPreview.frame, htmlPreview.hint, htmlPreview.stop, openSeq, tocState, t, previewMenu, shownLineChanges, blameSource)
 
   // A heavy document asks in a modal before its frame is mounted: the choice
   // is about a page that can freeze the whole app while it paints, so it must
@@ -1073,6 +1126,8 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
       ? h('div', { key: 'fsbar', className: 'gp-modal__bar gp-files__fsbar' }, [
         h('code', { key: 'path', className: 'gp-modal__path', title: file.path }, file.path),
         editing ? editActions : editButton,
+        // The reader has a bar of its own, so the column toggle rides in it too.
+        blameToggle,
         h(ShortTip, { key: 'screen', resetKey: tipResetKey, label: screenFull ? t('files.exitFullscreen') : t('files.enterFullscreen'), children: h('button', {
           type: 'button',
           // Labelled: the card is opened by the icon-only fullscreen button
@@ -1180,10 +1235,14 @@ function renderContent(
   t: (key: GitKey, params?: Record<string, string | number>) => string,
   imageMenu?: MenuTriggerHandlers,
   lineChanges?: readonly FileLineChange[],
+  // Source views only (`null` for a rendered view or a draft): what the blame
+  // surface of this file needs, or null when the file has none to show.
+  blame?: BlameSourceViewProps | null,
 ): JSX.Element {
   // An SVG has both faces in hand: the picture, or its markup as source.
   if (file.kind === 'image' && file.content !== undefined) {
-    return renderMarkdown ? renderPreview(file, wrap, visible, t, imageMenu) : h(CodePreview, { content: file.content, path: file.path, wrap, visible, t, lineChanges })
+    return renderMarkdown ? renderPreview(file, wrap, visible, t, imageMenu)
+      : renderSourceView({ content: file.content, path: file.path, wrap, visible, t, lineChanges }, blame ?? null, t)
   }
   if (file.kind === 'text' && renderMarkdown && isMarkdownPath(file.path) && markdownSegments !== undefined) {
     const markdownProps = { labels: markdownLabels, variant: 'body' as const, ...(pathImages !== undefined ? { pathImages } : {}) }
@@ -1205,7 +1264,7 @@ function renderContent(
   if (file.kind === 'text' && htmlFrame !== undefined) {
     // The pack is in flight: hold the source preview instead of flashing an
     // unstyled page (the pack resolves in a few local RPC round-trips).
-    if (htmlFrame === null) return renderPreview(file, wrap, visible, t, imageMenu)
+    if (htmlFrame === null) return renderPreview(file, wrap, visible, t, imageMenu, lineChanges, blame ?? null)
     // A static preview is handed no script permission at all and carries a CSP
     // that blocks the network; the interactive one opts into allow-scripts.
     return h('div', { className: 'gp-files__html-wrap' }, [
@@ -1224,7 +1283,7 @@ function renderContent(
       h(HtmlFrame, { key: `frame:${htmlFrame.kind}:${htmlFrame.kind === 'interactive' ? htmlFrame.src : ''}`, frame: htmlFrame, title: file.path, t, ...(htmlStop !== undefined ? { onStop: htmlStop } : {}) }),
     ])
   }
-  return renderPreview(file, wrap, visible, t, imageMenu, lineChanges)
+  return renderPreview(file, wrap, visible, t, imageMenu, lineChanges, blame ?? null)
 }
 
 

@@ -4332,7 +4332,7 @@ test('the snapshot declares the menu capabilities', async () => {
   assert.equal(res.ok, true)
   assert.deepEqual(res.value.capabilities, {
     revDiff: true, pathHistory: true, commitCheckout: true, branchDelete: true, remoteBranchDelete: true, tagPush: true,
-    branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true,
+    branchCreate: true, branchMerge: true, cherryPick: true, syncMerge: true, flow: true, flowWorktree: true, blame: true,
   })
 })
 

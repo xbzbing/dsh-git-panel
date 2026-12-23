@@ -60,6 +60,11 @@ const RUNNERS = [
   // the theme's hues, folder dots, ignored rows left alone, the partial-list
   // notice, and the refresh button as the only thing that re-samples here.
   'files-git-status',
+  // File-browser blame: the hover card after a dwell on a line and its ways on
+  // (the commit's file change, the overview), the standing column and its pin,
+  // files that cannot be blamed, the plugin setting and an older host — with
+  // every query counted.
+  'files-blame',
   // The status bar's compact sync state (issue #131): steady states are glyphs
   // with counts, the sentence is the accessible name, and the two width-driven
   // degradations follow the bar's measured width rather than the layout tier.

@@ -105,6 +105,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const [pendingEdit, setPendingEdit] = useState<boolean | null>(null)
   const [pendingFlow, setPendingFlow] = useState<boolean | null>(null)
   const [pendingPackages, setPendingPackages] = useState<boolean | null>(null)
+  const [pendingBlame, setPendingBlame] = useState<boolean | null>(null)
   // Workspace file: three states in one string value (`off` / `auto` / a file
   // name). `customOpen` shows the name box before a name exists; `draftName`
   // keeps typing local until Enter or blur commits.
@@ -205,6 +206,10 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // Absent on hosts that predate the switch: those keep the entries visible.
   const flowEnabled = pendingFlow ?? (snap?.value?.flowEnabled !== false)
   const compactPackages = pendingPackages ?? (typeof snap?.value?.compactPackages === 'boolean' ? (snap.value.compactPackages as boolean) : true)
+  // An older host has no blame setting: its row is left out rather than
+  // shown as a switch that could not take effect.
+  const blameKnown = typeof snap?.value?.filesBlame === 'boolean'
+  const filesBlame = pendingBlame ?? (blameKnown ? (snap?.value?.filesBlame as boolean) : true)
   const snapshotWorkspace = typeof snap?.value?.codeWorkspace === 'string' ? (snap.value.codeWorkspace as string).trim() : ''
   const rawWorkspace = pendingWorkspace ?? snapshotWorkspace
   const workspaceMode: 'off' | 'auto' | 'custom' = rawWorkspace === 'auto' ? 'auto' : rawWorkspace === '' || rawWorkspace === 'off' ? 'off' : 'custom'
@@ -382,6 +387,11 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const togglePackages = (next: boolean): Promise<void> => {
     setPendingPackages(next)
     return commitField('compactPackages', next, () => setPendingPackages(null))
+  }
+
+  const toggleBlame = (next: boolean): Promise<void> => {
+    setPendingBlame(next)
+    return commitField('filesBlame', next, () => setPendingBlame(null))
   }
 
   // The workspace setting has three states, and only one of them carries text:
@@ -783,6 +793,19 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
       ]),
       h('p', { key: 'pkghint', className: 'gp-cfg__hint' }, t('cfg.packagesHint')),
     ]),
+    blameKnown
+      ? field('blame', [
+        h('label', { key: 'blamerow', className: 'gp-cfg__row' }, [
+          h('input', {
+            key: 'switch', type: 'checkbox', role: 'switch', className: 'gp-cfg__switch',
+            checked: filesBlame, disabled: busy || snap?.writable === false,
+            onChange: (e: ChangeEvent<HTMLInputElement>) => { void toggleBlame(e.currentTarget.checked) },
+          }),
+          h('span', { key: 'text', className: 'gp-cfg__text' }, t('cfg.blameTitle')),
+        ]),
+        h('p', { key: 'blamehint', className: 'gp-cfg__hint' }, t('cfg.blameHint')),
+      ])
+      : null,
     field('graph', [
       h('h3', { key: 'graphtitle', className: 'gp-cfg__title' }, t('cfg.graphTitle')),
       h('div', { key: 'graphseg', className: 'gp-seg gp-cfg__seg' },

@@ -410,6 +410,12 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const compactPackagesRef = useRef(true)
   if (view.state === 'ready') compactPackagesRef.current = view.snapshot.compactPackages ?? true
   const compactPackages = compactPackagesRef.current
+  // Blame needs a host that answers the query and the plugin setting on. An
+  // older host declares neither: the browser then offers nothing, instead of
+  // sending a query kind that host would reject.
+  const blameRef = useRef(false)
+  if (view.state === 'ready') blameRef.current = view.snapshot.capabilities?.blame === true && view.snapshot.filesBlame === true
+  const blame = blameRef.current
   // A root pick is a directory switch, and Git follows every directory switch:
   // a root that is a checkout moves the overview and changes with it (the
   // browser stays in front). The reverse is the follow setting's call.
@@ -697,7 +703,31 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // session) under an open picker must close it: the picker would otherwise
   // re-query the new checkout with the old path and show a diff that belongs to
   // neither.
-  useEffect(() => { setCompare(null); setHistoryRequest(null) }, [sessionId, repo])
+  // A commit the file browser's blame card sent the overview to: a one-shot
+  // request like the file-history chip, scoped to the checkout the commit is in.
+  const [commitRequest, setCommitRequest] = useState<{ commit: string; path?: string; seq: number; repo: string; sessionId: string } | null>(null)
+  const commitSeq = useRef(0)
+  // Read through a ref so the callback keeps one identity for the file
+  // browser's memoized blame props.
+  const switchRepoRef = useRef(switchRepo)
+  switchRepoRef.current = switchRepo
+  const locateCommit = useCallback((commit: string, path?: string): void => {
+    if (!hasSession(sessionId)) return
+    // The commit belongs to the checkout the browser is showing. Git usually
+    // follows the browser there already; when it was switched elsewhere, the
+    // request brings it back, as picking the root in the browser does.
+    const target = gitRepoForFilesRoot(filesSelector, repos)
+    if (filesSelector !== repo && target !== null) switchRepoRef.current(target)
+    commitSeq.current += 1
+    setCommitRequest({ commit, ...(path === undefined ? {} : { path }), seq: commitSeq.current, repo: target ?? repo, sessionId })
+    setSelection({ sessionId, tab: 'overview' })
+  }, [sessionId, filesSelector, repo, repos])
+  useEffect(() => {
+    setCompare(null); setHistoryRequest(null)
+    // A request for another checkout than the one now shown is dropped; one
+    // raised together with the switch that lands here must survive it.
+    setCommitRequest((request) => request !== null && request.sessionId === sessionId && request.repo === repo ? request : null)
+  }, [sessionId, repo])
   const isGitRoot = useCallback((): boolean => filesRootRef.current !== null && viewRootIsGit.current, [])
   const capabilities = useCallback((): { revDiff: boolean; pathHistory: boolean } => capabilitiesRef.current, [])
   // The overview's own runs and busy flag are published by the tab into this
@@ -989,6 +1019,9 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       exactPath: historyRequest !== null && historyRequestApplies(historyRequest, sessionId, repo) ? historyRequest.path : undefined,
       exactPathSeq: historyRequest !== null && historyRequestApplies(historyRequest, sessionId, repo) ? historyRequest.seq : undefined,
       onClearExactPath: () => setHistoryRequest(null),
+      commitFocus: commitRequest !== null && historyRequestApplies(commitRequest, sessionId, repo) ? { commit: commitRequest.commit, ...(commitRequest.path === undefined ? {} : { path: commitRequest.path }) } : undefined,
+      commitFocusSeq: commitRequest !== null && historyRequestApplies(commitRequest, sessionId, repo) ? commitRequest.seq : undefined,
+      onClearCommitFocus: () => setCommitRequest(null),
       panelMenu,
       menuCommandsRef: overviewCommandsRef,
       menuFactsRef: overviewStateRef,
@@ -1015,7 +1048,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // A non-git directory still browses files (host resolves the cwd as root).
     if (filesOnly) {
       return filesVisited
-        ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: null, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t })
+        ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: null, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, blame: false, onLocateCommit: locateCommit, rootMenu, onPickRoot: applyFilesRootPick, t })
         : null
     }
     if (view.state !== 'ready') return null
@@ -1030,7 +1063,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // The sample describes the browser's files only when both sides sit on the
     // same checkout and it is not the previous one's mid-switch.
     const filesSnapshot = filesSelector === repo && !repoSwitching ? snapshot : null
-    return filesVisited ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: filesSnapshot, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, rootMenu, onPickRoot: applyFilesRootPick, t }) : null
+    return filesVisited ? h(FilesTab, { key: sessionId, remote: filesRemote, editBaseRemote: remote, sessionId, compact, visible: queryVisible && paneOwner(key), stacked, worktreeGen, snapshot: filesSnapshot, browseRoot: filesRoot, rootKey: filesSelector, allowEdit: allowFileEdit, compactPackages, blame, onLocateCommit: locateCommit, rootMenu, onPickRoot: applyFilesRootPick, t }) : null
   }
 
   // One panel per tab, so every tab's aria-controls resolves.

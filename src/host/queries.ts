@@ -1,6 +1,7 @@
 /**
  * Read-only query endpoint: history / diff / image-diff / show / branches /
- * tags / authors / last-commit-message / worktree-stats.
+ * tags / authors / last-commit-message / worktree-stats, plus the file
+ * browser's directory listing, file read and blame.
  */
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -14,6 +15,7 @@ import { imageMimeFor, isEditablePath, isHistoryHashSearch, isHistoryFiltered, D
 import type { FileEditInfo } from './types.js'
 import { editInfo, sha256Hex } from './edit-info.js'
 import { readFileLineChanges } from './file-line-changes.js'
+import { blameContentHash, readFileBlame } from './file-blame.js'
 import { buildSuggestPrompt } from './suggest-prompt.js'
 import { isPackageSegment, projectSourceRoots, sourceRootOf, MAX_PACKAGE_READS, MAX_PACKAGE_SEGMENTS, PACKAGE_DEADLINE_MS, SOURCE_SETS } from './package-tree.js'
 
@@ -96,14 +98,18 @@ export async function runQuery(
   // The file browser works outside a git repository too: resolve a plain
   // directory root (work-tree top when in a repo, else the session cwd) so
   // dir-list / file-content still function; every git-backed query keeps
-  // requiring a real work tree.
-  if (q.kind === 'dir-list' || q.kind === 'file-content') {
+  // requiring a real work tree. Blame reads the browser's root like the
+  // preview does, so both always describe the same checkout, and refuses
+  // outside a repository.
+  if (q.kind === 'dir-list' || q.kind === 'file-content' || q.kind === 'blame') {
     const browse = await resolveBrowseRoot(deps, request.sessionId, request.repo, config.codeWorkspace)
     if (!browse.ok) return { ok: false, error: browse.error }
     try {
       return q.kind === 'dir-list'
         ? await queryDirList(deps, config, browse.root, q, browse.isGitRepo)
-        : await queryFileContent(deps, config, browse.root, q, browse.isGitRepo)
+        : q.kind === 'file-content'
+          ? await queryFileContent(deps, config, browse.root, q, browse.isGitRepo)
+          : await queryBlame(deps, config, browse.root, q, browse.isGitRepo)
     } catch (error) {
       return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : String(error) } }
     }
@@ -216,7 +222,7 @@ async function queryHistory(
     args.push(...filters)
     countArgs.push(...filters)
   } else {
-    // Hash jump: `search` is already constrained to [0-9a-f]{7,40} by
+    // Hash jump: `search` is already constrained to [0-9a-f]{7,64} by
     // isHistoryHashSearch. The trailing `--` ends the revision list, so a
     // work-tree file named like the hash cannot make the argument ambiguous.
     args.push('--end-of-options', search, '--')
@@ -1269,13 +1275,14 @@ async function queryFileContent(
       return { ok: true, value: {
         kind: 'file-content', path: q.path, variant: 'text',
         content: source, lines: countLines(source), absolutePath: file,
+        contentSha256: blameContentHash(source),
         ...statFields, ...await changeFieldsFor(source),
       } }
     }
     return { ok: true, value: {
       kind: 'file-content', path: q.path, variant: 'image',
       dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
-      ...(source === undefined ? {} : { content: source, lines: countLines(source), ...await changeFieldsFor(source) }),
+      ...(source === undefined ? {} : { content: source, lines: countLines(source), contentSha256: blameContentHash(source), ...await changeFieldsFor(source) }),
       ...statFields,
     } }
   }
@@ -1287,7 +1294,29 @@ async function queryFileContent(
   // path is the one fact the browser cannot derive from the relative tree.
   const editFields = await editFieldsFor(deps, config, inside.real, q.path, buf)
   return { ok: true, value: { kind: 'file-content', path: q.path, variant: 'text', content, lines, absolutePath: file,
+    contentSha256: blameContentHash(content),
     ...statFields, ...editFields, ...await changeFieldsFor(content) } }
+}
+
+/**
+ * Who last changed each line of one browsed file (`file-blame.ts`). The same
+ * path gate as the preview's read — so blame can only name a file the browser
+ * may already show — and the same root check: the answer must describe the
+ * checkout the browser is looking at.
+ */
+async function queryBlame(
+  deps: SnapshotDeps,
+  config: GitPanelConfig,
+  root: string,
+  q: Extract<GitQueryRequest['query'], { kind: 'blame' }>,
+  isGitRepo: boolean,
+): Promise<GitQueryResponse> {
+  if (!isGitRepo) return { ok: false, error: { code: 'not-a-git-repo' } }
+  if (q.expectedRoot !== undefined && q.expectedRoot !== root) return { ok: false, error: { code: 'invalid-repo' } }
+  if (!isSafePath(q.path) || hasGitSegment(q.path)) return { ok: false, error: { code: 'invalid-path', message: q.path } }
+  const inside = await resolveInsideRoot(deps, root, join(root, q.path), true, true)
+  if (inside.state !== 'inside') return { ok: false, error: { code: inside.state === 'missing' ? 'file-not-found' : 'invalid-path', message: q.path } }
+  return readFileBlame(deps, config, root, q.path, inside.real, q.expectedSha256)
 }
 
 /**

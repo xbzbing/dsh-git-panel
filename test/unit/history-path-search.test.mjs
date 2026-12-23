@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DEFAULT_CONFIG, runQuery } from '../../lib/host/index.js'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
-import { HISTORY_PATH_SEARCH_MAX_LENGTH, isHistoryFiltered } from '../../lib/host/types.js'
+import { HISTORY_PATH_SEARCH_MAX_LENGTH, isHistoryFiltered, isHistoryHashSearch } from '../../lib/host/types.js'
 import { historyPathspec, validateHistoryPathSearch } from '../../lib/host/validate.js'
 import { gitRunner } from './_git-fixture.mjs'
 
@@ -24,10 +24,10 @@ function git(dir, args, extraEnv = {}) {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...extraEnv } }).trim()
 }
 
-function repo() {
+function repo(initArgs = []) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'gp-path-search-')))
   dirs.push(dir)
-  git(dir, ['init', '-q', '-b', 'main'])
+  git(dir, ['init', '-q', '-b', 'main', ...initArgs])
   git(dir, ['config', 'user.email', 'tester@example.invalid'])
   git(dir, ['config', 'user.name', 'Tester'])
   git(dir, ['config', 'commit.gpgsign', 'false'])
@@ -88,6 +88,14 @@ test('path text validation caps raw code units, rejects controls/types, and trim
   assert.equal(isHistoryFiltered({ pathSearch: 'abcdef1' }), true)
   assert.equal(isHistoryFiltered({ pathSearch: '   ' }), false)
   assert.equal(isHistoryFiltered({ pathSearch: ' ', author: ' ' }), true)
+  // A commit hash as long as Git names them in either object format is a jump.
+  for (const length of [7, 12, 40, 41, 64]) assert.equal(isHistoryHashSearch(` ${'a'.repeat(length)} `), true, String(length))
+  for (const search of ['abcdef', 'a'.repeat(65), 'abcdefg0', '1234567z', 'abc def1', '0xabcdef', '']) {
+    assert.equal(isHistoryHashSearch(search), false, JSON.stringify(search))
+  }
+  // So a SHA-256 name is not taken for a message filter either.
+  assert.equal(isHistoryFiltered({ search: 'a'.repeat(64) }), false)
+  assert.equal(isHistoryFiltered({ search: 'a'.repeat(65) }), true)
   assert.equal(historyPathspec('a*b?[id]\\'), ':(top,icase)*a\\*b\\?\\[id\\]\\\\*')
   assert.equal(historyPathspec(':(exclude)--output=x'), ':(top,icase)*:(exclude)--output=x*')
   // Escaping can grow the result past the raw cap (metachar at the 1024 boundary);
@@ -218,6 +226,28 @@ test('hex-shaped paths are filters while message hash jump and regex retain thei
   assert.equal(counted.total, -1)
   assert.equal(probe.calls.filter((argv) => argv.includes('--count')).length, 0, 'a hash jump skips the total walk')
   assert.deepEqual(subjects(await history(dir, { search: 'INITIAL.*WORK' })), ['initial work'])
+})
+
+test('a whole hash of a SHA-256 repository is a hash jump, as a short one is', async () => {
+  // Git's other object format names a commit with 64 hex characters; a blame
+  // answer hands the whole name to the overview, which looks it up as the search.
+  const dir = repo(['--object-format=sha256'])
+  file(dir, 'src/app.txt')
+  const first = commit(dir, 'initial work')
+  assert.equal(first.length, 64)
+  file(dir, 'other.txt')
+  const second = commit(dir, 'other work')
+  const probe = spy(dir)
+  const whole = await history(dir, { search: second }, probe.deps)
+  assert.deepEqual(hashes(whole), [second, first], 'the whole name starts the walk at its commit')
+  assert.equal(whole.total, -1)
+  assert.equal('topology' in whole, false)
+  assert.ok(probe.calls.every((argv) => !argv.some((arg) => arg.startsWith('--grep='))), 'the name is a revision, not a message pattern')
+  assert.deepEqual(hashes(await history(dir, { search: first.slice(0, 12) })), [first], 'a prefix of a 64-character name jumps as well')
+  // One character past the longest name is a message search again, and is counted as one.
+  const pattern = await history(dir, { search: second + '0' })
+  assert.deepEqual(pattern.commits, [])
+  assert.equal(pattern.total, 0)
 })
 
 test('path search combines ref, author and since while visible refs include other branches', async () => {
