@@ -17,7 +17,7 @@
 - **两层测试**：`test/unit/*.test.mjs`（`node --test`，纯算法 + host 端点 + 真实临时仓库的集成）与 `test/e2e/*.mjs`（隔离的 `file://` 无头浏览器，**绝不碰运行中的实例**）。
 - **e2e 必须跑完全部 runner 再汇总失败**（`test/e2e/all.mjs`）；**不要改回 `&&` 串联**。
 - **`test:unit` 刻意不传 `--test-force-exit`**；**不要加回来**。
-- **一键门禁** `npm run check` = 类型检查 + 全部测试 + `git diff --exit-code -- lib/`（产物新鲜度）；CI 与它等价，跑 node 22/24 矩阵。
+- **一键门禁** `npm run check` = 类型检查 + 全部测试 + `git diff --exit-code -- lib/`（产物新鲜度）；CI 与它等价，跑 Node 24。
 - **lock 同步**由 `test/unit/lock-sync.test.mjs` 守住；发版用 `npm version <v> --no-git-tag-version`（同时改 manifest 与 lock 两处）。
 - **契约测试** `plugin-contract.test.mjs` 守安装身份三处一致与「无安装期脚本」（ADR-0003）。
 - **架构护栏** `architecture.test.mjs` 守分层规则与无环（ADR-0001、ADR-0002）。

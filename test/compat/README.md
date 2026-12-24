@@ -48,19 +48,22 @@ table; the separate target-host smoke gate covers that integration.
 ## Pinned DSH host and release-module gates
 
 ```sh
-npm ci --prefix test/compat/dsh-baseline --ignore-scripts
 npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
 npm run test:compat:dsh
 ```
 
-The baseline pins the real 0.1.7-rc.2 subprocess provider. The Web gate pins
-0.3.0-rc.1 platform packages needed by the plugin and fixture, not the full CLI.
+The `rc030` lane pins the minimum supported 0.3.0-rc.1 platform packages;
+`alpha040` pins 0.4.0-alpha.1. Both are the packages needed by the plugin and
+fixture, not the full CLI.
+The root devDependencies pin the same minimum platform version for ordinary
+typechecking; they are not shipped to plugin consumers.
 Static-store dependencies reproduce the published Web seed. Optional prebuilt
 packages are included, but installation scripts remain disabled. Never install
 these dependencies into a user profile. CI and release run the same gate.
 
-The gates compile all plugin source against the selected DSH/React 19
-declarations, build the host source against the baseline and selected provider,
+The gates compile all plugin source against each selected DSH/React 19
+declarations, build the host source against each pinned provider,
 and check real process collection, spill recovery/overflow, cancellation,
 Cordis activation and endpoint delegation.
 The target type gate excludes the local cross-version primitives shim, verifies
@@ -71,9 +74,10 @@ provider and UI primitives, while Session, slots and RPC business data are test
 substitutes. This is not a full installed-profile or packed-tarball acceptance
 test, and does not add entries to the manifest's per-release compatibility table.
 
-DSH evaluates `engines.dsh` with `includePrerelease: true`. The `<0.4.0-0`
-bound admits the `0.3.x` line but excludes all `0.4.0` prereleases; a plain
-`<0.4.0` would admit those prereleases. The admission unit test checks the
+DSH evaluates `engines.dsh` with `includePrerelease: true`. The lower bound
+`>=0.3.0-rc.1` excludes earlier 0.3.0 prereleases and 0.2.x. The `<0.5.0-0`
+upper bound admits the `0.4.x` line but excludes all `0.5.0` prereleases; a plain
+`<0.5.0` would admit those prereleases. The admission unit test checks the
 range and its catalog mirror separately from the pinned runtime gates.
 
 `maxBytes` bounds the retained in-memory output tail. Stdout also permits a
