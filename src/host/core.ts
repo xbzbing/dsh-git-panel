@@ -426,11 +426,13 @@ export interface SnapshotDeps {
   readonly workspaceEnvironment?: (sessionId: string) => WorkspaceEnvironmentInfo | undefined
   /**
    * Optional cache for the certified roots of one environment. Keyed by
-   * environment id + `updatedAt` + the ordered directory list; entries expire
-   * after `ENVIRONMENT_CACHE_TTL_MS`. A hit re-checks each root's realpath,
+   * environment id + `updatedAt` + the ordered directory list. A fully answered
+   * scan is cached for `ENVIRONMENT_CACHE_TTL_MS`; a scan with unanswered
+   * directories keeps its `partial` flag and is cached for
+   * `ENVIRONMENT_PARTIAL_CACHE_TTL_MS`. A hit re-checks each root's realpath,
    * directory type and `.git` marker; a changed marker re-runs certification,
-   * and an unreadable root is withheld as `partial`. Only a fully answered scan
-   * enters the cache.
+   * and an unreadable root is withheld as `partial`. A cancelled scan is not
+   * cached.
    */
   readonly environmentCache?: Map<string, EnvironmentCacheEntry>
 }
@@ -721,8 +723,10 @@ export async function sessionExternalRoots(
  * not treat the missing row as a removed one.
  *
  * `updatedAt` is the cache key half that changes when the environment is
- * edited; the TTL covers a directory swapped behind the record. Only a fully
- * answered scan is cached.
+ * edited; the TTL covers a directory swapped behind the record. A fully
+ * answered scan is cached for `ENVIRONMENT_CACHE_TTL_MS`; a scan with
+ * unanswered directories keeps its `partial` flag and is cached only for
+ * `ENVIRONMENT_PARTIAL_CACHE_TTL_MS`. A cancelled scan is not cached.
  */
 function environmentCacheKey(info: WorkspaceEnvironmentInfo): string {
   return info.environmentId + '\u0000' + info.updatedAt + '\u0000' + JSON.stringify(info.directories)
