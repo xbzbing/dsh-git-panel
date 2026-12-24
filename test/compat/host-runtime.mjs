@@ -10,13 +10,12 @@ import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { mock } from 'node:test'
 import { build } from 'esbuild'
-import { dshVersions, dshWebLane } from './dsh-lanes.mjs'
+import { dshLanesFor, dshVersions } from './dsh-lanes.mjs'
 import '../unit/_tmp-ceiling.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(DIR, '../..')
-const lane = process.argv[2] ?? 'both'
-assert.ok(lane === 'both' || Object.hasOwn(dshVersions, lane), `unknown DSH host compatibility lane: ${lane}`)
+const lanes = dshLanesFor(process.argv[2])
 const temporary = mkdtempSync(join(tmpdir(), 'git-panel-host-compat-'))
 
 async function beforeDeadline(promise, label) {
@@ -56,7 +55,7 @@ async function waitingCommand(runner, cwd, afterReady, signal) {
 }
 
 try {
-  for (const name of lane === 'both' ? ['baseline', dshWebLane.name] : [lane]) {
+  for (const { name } of lanes) {
     const require = createRequire(resolve(DIR, `dsh-${name}`, 'package.json'))
     const version = require('@deepseek-ai/dsh-subprocess-local/package.json').version
     assert.equal(version, dshVersions[name])
@@ -145,7 +144,7 @@ try {
         assert.throws(() => ctx.subprocess.spawn({
           argv: [process.execPath, '-e', 'process.exit(0)'], cwd: repo, graceMs: 200, signal: preAborted.signal,
           stdio: { stdin: 'ignore', stdout: { maxBytes: 4 }, stderr: { maxBytes: 4 } },
-        }), { name: name === 'baseline' ? 'Error' : 'AbortError', message: /aborted before spawn/ })
+        }), { name: 'AbortError', message: /aborted before spawn/ })
         const cancelled = await command('process.exit(0)', { signal: preAborted.signal })
         assert.deepEqual(cancelled, { exitCode: null, stdout: '', stderr: '', timedOut: false, cancelled: true, stdoutLossy: false })
         assert.equal(launches, 0, 'pre-aborted provider and runner never launch a process')

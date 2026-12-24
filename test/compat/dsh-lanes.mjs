@@ -1,2 +1,15 @@
-export const dshWebLane = Object.freeze({ name: 'rc030', version: '0.3.0-rc.1' })
-export const dshVersions = Object.freeze({ baseline: '0.1.7-rc.2', [dshWebLane.name]: dshWebLane.version })
+import assert from 'node:assert/strict'
+
+export const dshWebLanes = Object.freeze([
+  Object.freeze({ name: 'rc030', version: '0.3.0-rc.1' }),
+  Object.freeze({ name: 'alpha040', version: '0.4.0-alpha.1' }),
+])
+export const dshVersions = Object.freeze(Object.fromEntries(dshWebLanes.map(({ name, version }) => [name, version])))
+
+/** Select one pinned lane by name, or every pinned lane when omitted. */
+export function dshLanesFor(requested) {
+  if (requested === undefined) return dshWebLanes
+  const lane = dshWebLanes.find((lane) => lane.name === requested)
+  assert.ok(lane, `unknown DSH Web compatibility lane: ${requested}`)
+  return [lane]
+}
