@@ -146,8 +146,10 @@ test('editing the environment invalidates the list and the doors at once', async
 test('an unanswered environment directory makes the source partial, not authoritative', async () => {
   const normal = gitRunner()
   const deps = depsAt(env('t1', [repoA, repoD]))
+  let missingProbes = 0
   deps.run = { run: async (argv, opts) => {
     if (opts.cwd === repoD && argv.includes('rev-parse') && argv.includes('--show-toplevel')) {
+      missingProbes += 1
       return { exitCode: null, stdout: '', stderr: '', timedOut: true, cancelled: false, stdoutLossy: false }
     }
     return normal.run(argv, opts)
@@ -156,7 +158,11 @@ test('an unanswered environment directory makes the source partial, not authorit
   assert.equal(listed.ok, true)
   assert.deepEqual(listed.value.workspaceEnvironment, { roots: 1, partial: true })
   assert.equal(listed.value.repos.some((row) => row.path === '../repo-a'), true)
-  assert.equal(deps.environmentCache.size, 0, 'an unanswered scan is not cached')
+  assert.equal(deps.environmentCache.size, 1, 'an unanswered scan is cached briefly')
+  assert.equal(deps.environmentCache.values().next().value.partial, true)
+  const cached = await listSessionRepos(deps, SID, true)
+  assert.deepEqual(cached.value.workspaceEnvironment, { roots: 1, partial: true })
+  assert.equal(missingProbes, 1, 'the short-lived partial cache does not respawn git')
 
   const refused = await resolveWorkspace(deps, SID, '../repo-c')
   assert.equal(refused.ok, false)
@@ -316,6 +322,26 @@ test('an unrecorded workspace session falls back to the default, but a missing l
   assert.equal(read('missing'), undefined, 'no live Session means the record cannot be checked')
 })
 
+test('a malformed non-null environment projection is no source, not an unrecorded one', () => {
+  const registry = {
+    resolveBySession: () => ({ defaultEnvironmentId: 'env-1' }),
+    environments: {
+      get: (id) => id === 'env-1' ? { id, updatedAt: 't1', resources: [{ kind: 'dir', path: repoA }] } : undefined,
+    },
+  }
+  for (const malformed of [{}, { id: 123 }, { id: '' }, 'env-1', [], undefined]) {
+    const broken = {
+      header: {},
+      readonlyView: () => ({ getState: (key) => key === 'environment' ? { value: malformed } : undefined }),
+    }
+    const read = workspaceEnvironmentReader(
+      (key) => key === 'workspaceRegistry' ? registry : undefined,
+      { get: (id) => id === 'broken' ? broken : undefined },
+    )
+    assert.equal(read('broken'), undefined, `must not fall back for ${JSON.stringify(malformed)}`)
+  }
+})
+
 test('the environment can address a checkout only through a certified family', async () => {
   const deps = depsAt(env('t1', [repoA]))
   assert.equal(await canAddressCheckout(deps, SID, hub, 'off', wtA), true)
@@ -417,5 +443,28 @@ test('an environment resource list over the attempt ceiling stays partial', asyn
   const listed = await listSessionRepos(deps, SID, true)
   assert.equal(listed.ok, true)
   assert.deepEqual(listed.value.workspaceEnvironment, { roots: 0, partial: true })
-  assert.equal(deps.environmentCache.size, 0)
+  assert.equal(deps.environmentCache.size, 1)
+  assert.equal(deps.environmentCache.values().next().value.partial, true)
+})
+
+test('a partial environment cache expires after its short window', async () => {
+  const missing = Array.from({ length: 201 }, (_, index) => join(tmp, `expire-env-${index}`))
+  const deps = depsAt(env('t1', missing))
+  const realpath = deps.fs.realpath
+  let calls = 0
+  deps.fs.realpath = async (path) => {
+    if (missing.includes(path)) calls += 1
+    return realpath(path)
+  }
+  const first = await listSessionRepos(deps, SID, true)
+  assert.deepEqual(first.value.workspaceEnvironment, { roots: 0, partial: true })
+  const afterFirst = calls
+  const cached = await listSessionRepos(deps, SID, true)
+  assert.deepEqual(cached.value.workspaceEnvironment, { roots: 0, partial: true })
+  assert.equal(calls, afterFirst, 'a hit within the partial window does not re-probe environment directories')
+  const [[key, entry]] = [...deps.environmentCache.entries()]
+  deps.environmentCache.set(key, { ...entry, at: 0 })
+  const expired = await listSessionRepos(deps, SID, true)
+  assert.deepEqual(expired.value.workspaceEnvironment, { roots: 0, partial: true })
+  assert.ok(calls > afterFirst, 'the expired partial cache rescans')
 })

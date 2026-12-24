@@ -474,6 +474,12 @@ const WORKTREE_CERT_CACHE_MAX = 32
  */
 const ENVIRONMENT_CACHE_TTL_MS = 60_000
 
+/** A scan that could not answer every directory is still cached briefly. A
+ * persistent permission/git failure or a timeout must not turn every later
+ * repository-list and outward-browse request into another full scan. The
+ * partial flag is preserved and the normal window is retried after this. */
+const ENVIRONMENT_PARTIAL_CACHE_TTL_MS = 15_000
+
 /** Ceiling on cached environment scans: one per environment identity. */
 const ENVIRONMENT_CACHE_MAX = 32
 
@@ -514,6 +520,9 @@ export interface EnvironmentCacheEntry {
   /** Markers of the roots above; absent on an entry written by an older
    * in-memory build, which forces one re-certification. */
   readonly markers?: readonly EnvironmentRootMarker[]
+  /** The scan had at least one unanswered directory. The entry is kept only
+   * for `ENVIRONMENT_PARTIAL_CACHE_TTL_MS`, not the full cache window. */
+  readonly partial?: true
 }
 
 /** One environment's directories after filesystem + git certification. */
@@ -885,13 +894,14 @@ async function sessionEnvironment(deps: SnapshotDeps, sessionId: string): Promis
   })
   if (deps.signal?.aborted === true) return cancelledScan()
   const cached = deps.environmentCache?.get(key)
-  if (cached !== undefined && Date.now() - cached.at < ENVIRONMENT_CACHE_TTL_MS) {
+  const cacheWindow = cached?.partial === true ? ENVIRONMENT_PARTIAL_CACHE_TTL_MS : ENVIRONMENT_CACHE_TTL_MS
+  if (cached !== undefined && Date.now() - cached.at < cacheWindow) {
     const probe = openEnvironmentProbe(deps)
     try {
       const previous = new Map((cached.markers ?? []).map((marker) => [marker.root, marker]))
       const roots: string[] = []
       const markers: EnvironmentRootMarker[] = []
-      let partial = false
+      let partial = cached.partial === true
       let cancelled = false
       for (let i = 0; i < cached.roots.length && !cancelled; i += ENVIRONMENT_PROBE_CONCURRENCY) {
         if (probe.stopped()) {
@@ -991,7 +1001,7 @@ async function sessionEnvironment(deps: SnapshotDeps, sessionId: string): Promis
     if (cancelled) {
       return { environmentId: info.environmentId, updatedAt: info.updatedAt, roots, partial: true, cancelled: true }
     }
-    if (!partial && deps.environmentCache !== undefined) {
+    if (!cancelled && deps.environmentCache !== undefined) {
       const cache = deps.environmentCache
       if (cache.size >= ENVIRONMENT_CACHE_MAX) cache.clear()
       cache.set(key, {
@@ -1000,6 +1010,7 @@ async function sessionEnvironment(deps: SnapshotDeps, sessionId: string): Promis
         updatedAt: info.updatedAt,
         roots,
         markers,
+        ...(partial ? { partial: true } : {}),
       })
     }
     return { environmentId: info.environmentId, updatedAt: info.updatedAt, roots, partial }

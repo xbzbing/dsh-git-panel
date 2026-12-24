@@ -123,9 +123,15 @@ export function workspaceEnvironmentReader(
       if (entry === undefined) return { known: false }
       if (entry.meta?.error === true) return { known: true, error: true }
       const value = entry.value
-      if (value === null || value === undefined) return { known: true }
-      const id = typeof value === 'object' ? (value as { readonly id?: unknown }).id : undefined
-      return typeof id === 'string' && id !== '' ? { known: true, id } : { known: true }
+      if (value === null) return { known: true }
+      if (typeof value === 'object' && value !== null) {
+        const id = (value as { readonly id?: unknown }).id
+        if (typeof id === 'string' && id !== '') return { known: true, id }
+      }
+      // The platform schema rejects anything except `{ id }` or `null`.
+      // A structural caller or a future field change must not turn a malformed
+      // non-null value into "not recorded yet" and silently guess a default.
+      return { known: true, error: true }
     } catch {
       return { known: true, error: true }
     }

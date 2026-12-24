@@ -939,9 +939,11 @@ export interface GitRepoList {
   readonly worktreesTruncated?: boolean
   /**
    * Recognition state of the DSH workspace environment the session follows
-   * (dsh >= 0.4, ADR-0049). Absent when the host has no workspace registry,
-   * the session belongs to no workspace, or the environment lists no
-   * directory. The environment's directories are another explicit source of
+   * (dsh >= 0.4, ADR-0049). Absent when the host has no workspace registry or
+   * the session has no environment record. It is present with `roots: 0` when
+   * the environment exists but lists no usable work-tree top (for example no
+   * `dir` resource, only non-repository directories, or every directory is
+   * unresolved). The environment's directories are another explicit source of
    * repository rows, alongside the cwd scan and the `.code-workspace` file;
    * they do not move the session and are not a follow target.
    *
