@@ -333,7 +333,7 @@ async function rowHintModesScenario() {
     await page.keyboard.press('Tab')
   }
   assert.equal(await pick.evaluate((control) => document.activeElement === control), true, 'the row checkbox is reachable through native keyboard Tab')
-  assert.equal(await stage.isVisible(), true, 'keyboard focus-within exposes row actions without mouse hover')
+  assert.equal(await stage.evaluate((button) => getComputedStyle(button.closest('.gp-file-row__actions')).opacity), '1', 'keyboard focus exposes row actions without mouse hover')
   await page.keyboard.press('Tab')
   assert.equal(await stage.evaluate((control) => document.activeElement === control), true, 'the next Tab reaches the native stage button')
   await page.keyboard.press('Tab')

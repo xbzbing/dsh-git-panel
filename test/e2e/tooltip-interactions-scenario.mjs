@@ -33,12 +33,11 @@ export async function survivingRowScroll(page, { stageTip = STAGE_TIP, dragColum
     disabled: button.disabled,
     tabIndex: button.tabIndex,
     visibility: getComputedStyle(button).visibility,
+    actionOpacity: getComputedStyle(button.closest('.gp-file-row__actions')).opacity,
     display: getComputedStyle(button).display,
     focusWithin: button.closest('.gp-file-row').matches(':focus-within'),
   }))
-  // The native tab-order search must see the action lane exposed by the
-  // checkbox's :focus-within, just as the existing row keyboard regression does.
-  assert.equal(await stage.isVisible(), true, 'checkbox focus exposes its stage action: ' + JSON.stringify(await focusState()))
+  assert.equal((await focusState()).actionOpacity, '1', 'keyboard focus on the checkbox exposes its stage action: ' + JSON.stringify(await focusState()))
   assert.equal(await stage.isEnabled(), true, 'the scroll fixture has no write in flight: ' + JSON.stringify(await focusState()))
   await page.keyboard.press('Tab')
   assert.equal(await stage.evaluate((button) => document.activeElement === button), true, 'Tab reaches its native stage button: ' + JSON.stringify(await focusState()))

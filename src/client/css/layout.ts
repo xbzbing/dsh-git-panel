@@ -123,11 +123,9 @@ export const CSS = `
 .gp-panel[data-layout="compact"] .gp-files__edit-actions .gp-btn{height:30px}
 .gp-panel[data-layout="compact"] .gp-files__editor-hint{display:none}
 
-/* Touch devices (independent of width — e.g. a tablet in landscape): no hover
- * means row actions must stay visible, and hit targets grow. */
+/* Touch devices (independent of width — e.g. a tablet in landscape) get larger
+ * hit targets. Change-list rows handle their own fixed-height actions. */
 @media (hover:none){
-  .gp-file-row__actions{visibility:visible}
-  .gp-dir-row__actions{visibility:visible}
   .gp-icon-btn{width:34px;height:34px}
   .gp-btn{height:36px}
   /* The diff toolbar and the dialog bar size their icon controls with a
