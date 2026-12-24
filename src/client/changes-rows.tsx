@@ -382,7 +382,7 @@ export function renderDirRow(a: DirRowActions): JSX.Element {
   return h('div', {
     key: a.path,
     className: `gp-dir-row${a.collapsed ? ' gp-dir-row--collapsed' : ''}`,
-    style: { paddingLeft: `calc(10px + min(${a.depth * INDENT}px, var(--gp-change-indent-limit)))` },
+    style: { '--gp-change-depth': `${a.depth * INDENT}px` },
   }, [
     h('span', { key: 'pick', className: 'gp-dir-row__pick' }, h('input', {
       type: 'checkbox', className: 'gp-check',

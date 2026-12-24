@@ -371,10 +371,9 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
   --gp-change-action-gap:4px;
   --gp-file-action-width:34px;
   --gp-change-action-pair:calc(2 * var(--gp-file-action-width) + var(--gp-change-action-gap));
-  /* Cap the depth contribution equally for folders and files. Leave room for
-   * the leading controls, the folder count and name, and the widest action pair. */
+  /* Share the depth ceiling so a folder does not overtake its file rows. */
   --gp-change-indent-limit:max(0px,100% - var(--gp-change-row-end) - var(--gp-change-action-pair) - 110px);
-  position:relative;width:100%
+  position:relative;width:100%;container:gp-change-list / inline-size
 }
 /* The clean-work-tree note fills the space under the always-visible (0)
  * headers and centers in it: the headers keep their place at the top, the note
@@ -450,22 +449,24 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
  * switch yields so the actions stay in one row. */
 @container (max-width:282px){.gp-changes__viewslot{display:none}}
 @media (hover:none){@container (max-width:336px){.gp-changes__viewslot{display:none}}}
-/* Directory row of the tree view: same row language as a file row, one indent
- * step shallower for its children (the tab sets padding-left from the depth). */
-.gp-dir-row{display:flex;align-items:center;gap:6px;padding:3px var(--gp-change-row-end);font-size:12px;border-radius:4px}
+/* The directory indent gives up space before the name, count, or controls. */
+.gp-dir-row{display:flex;align-items:center;padding:3px var(--gp-change-row-end);font-size:12px;border-radius:4px}
+.gp-dir-row::before{content:"";flex:0 1 min(var(--gp-change-depth),var(--gp-change-indent-limit))}
 .gp-dir-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 /* The fold control fills the row (minus the pick and the actions), so the whole
  * directory line toggles and the control is the row's keyboard/AT target. */
-.gp-dir-row__toggle{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:4px}
+.gp-dir-row__toggle{flex:1 1 auto;min-width:min-content;display:flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:4px}
 .gp-dir-row__toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
-.gp-dir-row__pick{padding:5px;box-sizing:content-box;display:inline-flex;align-items:center;flex:none}
+.gp-dir-row__pick{padding:5px;margin-right:6px;box-sizing:content-box;display:inline-flex;align-items:center;flex:none}
 .gp-dir-row__pick .gp-check{margin:0}
 .gp-dir-row__icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary)}
-.gp-dir-row__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-weight:500}
+/* Reserve up to three em in the toggle's intrinsic width. The label can
+ * grow with available space but stops at its text width, beside the count. */
+.gp-dir-row__name{flex:1 1 auto;width:3em;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-weight:500}
 /* Descendant count: a muted pill, not a second status colour — it counts rows,
  * it is not a change state. */
 .gp-dir-row__count{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;font-variant-numeric:tabular-nums}
-.gp-dir-row__actions{margin-left:auto;display:flex;gap:var(--gp-change-action-gap);flex:none}
+.gp-dir-row__actions{margin-left:6px;display:flex;gap:var(--gp-change-action-gap);flex:none}
 @media (hover:hover) and (not (any-pointer:coarse)){
   .gp-dir-row__actions{visibility:hidden}
   .gp-dir-row:hover .gp-dir-row__actions,.gp-dir-row:focus-within .gp-dir-row__actions{visibility:visible}
@@ -476,6 +477,15 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
  * neighbouring rows. Two classes also outrank the media-query restatement in
  * layout.ts, so the pin holds on touch too. */
 .gp-dir-row__actions .gp-icon-btn{width:26px;height:26px}
+/* A narrow split can lose another scrollbar's width. Tighten only the
+ * spacing in the directory row, keeping the controls at their normal sizes. */
+@container gp-change-list (max-width:220px){
+  .gp-dir-row{padding-inline:6px}
+  .gp-dir-row__toggle{gap:4px}
+  .gp-dir-row__pick{margin-right:4px}
+  .gp-dir-row__count{padding-inline:4px}
+  .gp-dir-row__actions{margin-left:4px}
+}
 
 /* stats bar */
 .gp-stats{display:flex;align-items:center;gap:6px;padding:8px 12px;min-height:33px;box-sizing:border-box;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px;color:var(--dsw-alias-label-secondary);flex:none;flex-wrap:wrap}

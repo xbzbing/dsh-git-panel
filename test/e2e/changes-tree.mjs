@@ -162,7 +162,7 @@ async function rows(page) {
         name: dir.querySelector('.gp-dir-row__name').textContent,
         count: Number(dir.querySelector('.gp-dir-row__count').textContent),
         collapsed: dir.querySelector('.gp-dir-row__toggle').getAttribute('aria-expanded') === 'false',
-        pad: Math.round(parseFloat(getComputedStyle(dir).paddingLeft)),
+        pad: Math.round(dir.querySelector('.gp-dir-row__pick').getBoundingClientRect().left - dir.getBoundingClientRect().left),
         aside: null,
       }
     }
@@ -309,6 +309,12 @@ async function treeScenario() {
   const root = tree.find((r) => r.kind === 'file' && r.name === 'readme.md')
   assert.equal(root.pad, 20)
   assert.equal(nested.aside, null, 'the tree does not repeat the directory after the name')
+  const shortName = await page.locator('.gp-dir-row__name').filter({ hasText: /^lib$/ }).evaluate((name) => {
+    const range = document.createRange()
+    range.selectNodeContents(name)
+    return { label: name.getBoundingClientRect().width, text: range.getBoundingClientRect().width }
+  })
+  assert.ok(Math.abs(shortName.label - shortName.text) < 1, 'short names do not reserve extra space before the count')
   // Review shots: the same snapshot in both views, left column only.
   const left = await page.locator('.gp-changes__left').boundingBox()
   if (left !== null) {
@@ -522,16 +528,60 @@ async function deepFileActionsScenario() {
     const name = node.querySelector('.gp-dir-row__name').getBoundingClientRect()
     return {
       label: name.left,
-      nameWidth: name.width,
       actionsRight: node.querySelector('.gp-dir-row__actions').getBoundingClientRect().right,
       rowRight: node.getBoundingClientRect().right,
     }
   })
-  assert.ok(parentBounds.nameWidth > 0 && parentBounds.label < bounds.label, 'the deepest folder stays readable and to the left of its file')
+  assert.ok(parentBounds.label < bounds.label, 'the deepest folder stays to the left of its file')
   assert.ok(parentBounds.actionsRight < parentBounds.rowRight, 'deep folder actions fit within their row')
   await check.click({ timeout: 2000 })
   assert.equal(await check.isChecked(), true, 'clicking the deep row checkbox still selects the file')
   assert.deepEqual(await page.evaluate(() => window.__gpFixture.actions), [], 'the checkbox sends no write action')
+  await page.close()
+}
+
+async function deepDirectoryCountScenario() {
+  const counts = [999, 1000]
+  const ancestors = Array.from({ length: 10 }, (_, i) => change('nested/'.repeat(i + 1) + `sibling-${i}.ts`))
+  const depth = 'nested/'.repeat(ancestors.length)
+  const folders = counts.flatMap((count, index) => Array.from({ length: count }, (_, i) =>
+    change(`${depth}folder-${index}/file-${i}.ts`)))
+  const changes = [...ancestors, ...folders]
+  const page = await openPanel({
+    ...DIRTY_TREE,
+    staged: 0, modified: changes.length, untracked: 0, changes,
+  }, { viewportWidth: 768, panelWidth: 768, leftWidth: 220 })
+  // Reserve a classic scrollbar's width even where Chromium hides scrollbars.
+  await page.addStyleTag({ content: '.gp-changes__list{padding-right:15px}' })
+  for (const [index, count] of counts.entries()) {
+    const name = page.locator('.gp-dir-row__name').filter({ hasText: new RegExp(`^folder-${index}$`) })
+    const folder = page.locator('.gp-dir-row__toggle').filter({ has: name })
+    const size = await folder.evaluate((node) => {
+      const name = node.querySelector('.gp-dir-row__name')
+      const countPill = node.querySelector('.gp-dir-row__count')
+      const row = node.closest('.gp-dir-row')
+      const list = row.closest('.gp-changes__list')
+      const actions = row.querySelector('.gp-dir-row__actions')
+      return {
+        nameWidth: name.getBoundingClientRect().width,
+        minimum: 3 * parseFloat(getComputedStyle(name).fontSize),
+        count: countPill.textContent,
+        countRight: countPill.getBoundingClientRect().right,
+        actionsLeft: actions.getBoundingClientRect().left,
+        actionsRight: actions.getBoundingClientRect().right,
+        rowRight: row.getBoundingClientRect().right,
+        gutterWidth: list.getBoundingClientRect().right - row.getBoundingClientRect().right,
+        overflow: list.scrollWidth - list.clientWidth,
+      }
+    })
+    assert.equal(size.count, String(count))
+    assert.ok(size.nameWidth >= size.minimum, `folder with ${count} changes leaves at least 3em for its name (${size.nameWidth}px)`)
+    assert.ok(size.countRight <= size.actionsLeft && size.actionsRight < size.rowRight,
+      `the complete count and actions fit in the row (${JSON.stringify(size)})`)
+    assert.ok(size.gutterWidth >= 15, 'the row excludes the reserved scrollbar width')
+    assert.equal(size.overflow, 0, 'the change list does not scroll horizontally')
+    await folder.click() // Collapse this subtree so the next folder enters the virtual window.
+  }
   await page.close()
 }
 
@@ -698,6 +748,7 @@ try {
   await configViewScenario()
   await fileActionsOverlayScenario()
   await deepFileActionsScenario()
+  await deepDirectoryCountScenario()
   await compactScenario()
   await hybridInputScenario()
   await stackedScenario()
