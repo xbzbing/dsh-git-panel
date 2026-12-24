@@ -8,7 +8,7 @@
 浏览器半加载时会遇到两类外部模块，它们的**提供者与声明位置完全不同**，但早期被当成同一件事：
 
 1. **平台 seed**：react、react-dom、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。web shell 在启动时把它们放进一张**冻结的模块表**，每个 bundle 的 `require` 都解析到同一份实例。
-2. **客户端包（boot graph row）**：`@deepseek-ai/dsh-client-connection`、`dsh-client-locale`、`dsh-client-ui-conversation`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-context-menu` 等。它们是独立的客户端插件包，有自己的 bundle，由 dsh 按图组合、按需取回。
+2. **客户端包（boot graph row）**：`@deepseek-ai/dsh-client-connection`、`dsh-client-locale`、`dsh-client-ui-conversation`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-context-menu`、`@deepseek-ai/dsh-api-workspace-controller` 等。它们是独立的客户端插件包，有自己的 bundle，由 dsh 按图组合、按需取回。
 
 `dsh.client.inject` 属于第 2 类：它是「这些**包**的工厂必须先到」的到达顺序边（dsh `packages/client/modules/src/client/manifest.ts` 把字段描述为 package-name dependency edges）。
 
@@ -18,11 +18,11 @@
 
 ## Decision
 
-**1. `dsh.client.inject` 只列真实的客户端包行。** 当前五项：`dsh-client-connection`、`dsh-client-locale`、`dsh-client-ui-conversation`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-context-menu`。移除 `@deepseek-ai/dsh-client-ui-primitives`。
+**1. `dsh.client.inject` 只列真实的客户端包行。** 当前六项：`@deepseek-ai/dsh-api-workspace-controller`、`dsh-client-connection`、`dsh-client-locale`、`dsh-client-ui-conversation`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-context-menu`。移除 `@deepseek-ai/dsh-client-ui-primitives`。
 
 **2. 平台 seed 不由插件声明。** seed 表由 shell 独占（它对插件不可配置），插件能做的只是「不要在打包时把 seed 复制进自己的 bundle」，这件事由 `build.mjs` 把整个 `@deepseek-ai/*` 作用域保持 external 完成，与 manifest 无关。
 
-**3. 契约测试把这张表钉成精确清单。** `test/unit/plugin-contract.test.mjs` 断言 `inject` 逐项等于上面五个包名，并在注释里写明 seed 不进这张表的原因。加 seed 边会让测试变红。
+**3. 契约测试把这张表钉成精确清单。** `test/unit/plugin-contract.test.mjs` 断言 `inject` 逐项等于上面六个包名，并在注释里写明 seed 不进这张表的原因。加 seed 边会让测试变红。
 
 **4. 不因为老版本缺某个包就删边。** `dsh-client-ui-context-menu` 在 dsh 0.2.1 上不是 graph row，边被静默跳过，插件按延迟注入门控静默不注册菜单；这是预期的降级，不是需要调整声明的理由。
 
