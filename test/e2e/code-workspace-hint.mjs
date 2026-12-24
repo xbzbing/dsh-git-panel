@@ -524,6 +524,23 @@ try {
     await page.close()
   }
 
+  // A DSH workspace environment contributes rows in the foreign group, and a
+  // family row follows its anchor exactly as a `.code-workspace` root does.
+  {
+    const { page, errors } = await mount({
+      repos: [
+        WORKSPACE,
+        { path: '../api', root: '/mock/api', name: 'api', kind: 'environment', role: 'repo' },
+        { path: '../api/.agents/worktrees/topic', root: '/mock/api/.agents/worktrees/topic', name: 'topic', kind: 'nested', role: 'linked', branch: 'topic', anchorPath: '../api' },
+      ],
+    })
+    const groups = await page.evaluate(() => [...document.querySelectorAll('.gp-repolist__group')]
+      .map((group) => [...group.querySelectorAll('.gp-repolist__name')].map((el) => el.textContent)))
+    assert.deepEqual(groups, [['hub'], ['api (../api)', 'topic']], 'environment rows join the foreign repository group')
+    assert.deepEqual(errors, [])
+    await page.close()
+  }
+
   console.log('code-workspace-hint: all assertions passed')
 } finally {
   await browser.close()

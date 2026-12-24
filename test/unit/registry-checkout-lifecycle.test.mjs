@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mount } from './_hook-harness.mjs'
-import { bindContext, controllerFor, disposeAll, resyncAll, useCheckouts, useGitView, selectedRepo, selectRepo } from '../../lib/hookkit.mjs'
+import { bindContext, controllerFor, disposeAll, refreshCheckoutLists, resyncAll, useCheckouts, useGitView, selectedRepo, selectRepo } from '../../lib/hookkit.mjs'
 
 const drain = async () => { for (let i = 0; i < 40; i++) await Promise.resolve() }
 const IDLE_MS = 60_000
@@ -249,4 +249,48 @@ test('teardown clears old idle callbacks and stale checkout-hook cleanup cannot 
   current.value.refetch(); await drain()
   assert.equal(f.queries.length, 4, 'the replacement checkout remains live beyond the idle deadline')
   await f.answer(3)
+})
+
+test('a workspace environment notification refetches the shared list once and keeps a manual pick', async (t) => {
+  const f = setup(t), sid = f.sid('env-notify')
+  const h = f.mount(() => surface(sid, true, rootFor(sid), true))
+  await drain()
+  assert.equal(f.queries.length, 1)
+  await f.answer(0)
+  selectRepo(sid, 'site')
+  await drain()
+  assert.equal(selectedRepo(sid), 'site')
+  refreshCheckoutLists()
+  refreshCheckoutLists()
+  await drain()
+  assert.equal(f.queries.length, 2, 'one burst of environment notifications is one read')
+  assert.equal(h.value.ready, false, 'the old list is not authoritative while the re-read is in flight')
+  await f.answer(1, ['a', 'b'], rowsFor(sid))
+  assert.equal(h.value.ready, true)
+  assert.equal(selectedRepo(sid), 'site', 'a re-read does not steal a manual pick')
+  assert.equal(controllerFor(sid).getRepo(), 'site')
+  assert.equal(f.queries.length, 2)
+})
+
+test('a newer environment notification supersedes an in-flight list read', async (t) => {
+  const f = setup(t), sid = f.sid('env-race')
+  const h = f.mount(() => surface(sid, true, rootFor(sid), true))
+  await drain()
+  await f.answer(0)
+  selectRepo(sid, 'site')
+  await drain()
+  refreshCheckoutLists()
+  await drain()
+  assert.equal(f.queries.length, 2)
+  refreshCheckoutLists()
+  await drain()
+  assert.equal(f.queries.length, 3, 'the second notification replaces the pending read')
+  assert.equal(h.value.ready, false)
+  await f.answer(1, ['a', 'b'], rowsFor(sid))
+  assert.equal(h.value.ready, false, 'the superseded reply is ignored')
+  assert.equal(selectedRepo(sid), 'site')
+  await f.answer(2, ['a', 'b'], rowsFor(sid))
+  assert.equal(h.value.ready, true)
+  assert.equal(selectedRepo(sid), 'site', 'the manual pick survives both reads')
+  assert.equal(controllerFor(sid).getRepo(), 'site')
 })

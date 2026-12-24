@@ -12,11 +12,15 @@
 import type { GitRepoEntry, GitRepoList } from './types.js'
 
 /** Unanswered discovery is not evidence against a remembered selector: a
- * failed probe, an unanswered workspace folder, or a list that stopped at the
- * worktree row ceiling all mean "there may be more rows", so a remembered pick
- * missing from this answer must not be pruned (ADR-0038). */
+ * failed probe, an unanswered workspace folder, an environment directory whose
+ * certification could not be answered, or a list that stopped at the worktree
+ * row ceiling all mean "there may be more rows", so a remembered pick missing
+ * from this answer must not be pruned (ADR-0038). */
 export function repoListIncomplete(list: GitRepoList | null | undefined): boolean {
-  return list?.worktrees === 'failed' || list?.worktreesTruncated === true || list?.codeWorkspace?.partial === true
+  return list?.worktrees === 'failed'
+    || list?.worktreesTruncated === true
+    || list?.codeWorkspace?.partial === true
+    || list?.workspaceEnvironment?.partial === true
 }
 
 /** Whether the probe itself failed, as opposed to merely being cut short. Only
@@ -36,8 +40,9 @@ export interface RepoChoice {
   /** Absolute repository root. */
   readonly root: string
   /** `workspace` = the workspace's own checkout, `worktree` = a linked
-   * worktree of a repository, `external` = a repository the `.code-workspace`
-   * file certifies outside the cwd, `repo` = a repository of its own inside
+   * worktree of a repository, `external` = a repository outside the cwd that
+   * an explicit source certifies (the `.code-workspace` file or the DSH
+   * workspace environment, ADR-0049), `repo` = a repository of its own inside
    * the cwd. */
   readonly kind: 'workspace' | 'worktree' | 'external' | 'repo'
   /** Display name the workspace file chose for this root; absent → use `name`. */
@@ -74,7 +79,7 @@ export function repoChoices(repos: readonly GitRepoEntry[]): readonly RepoChoice
   const baseKind = (entry: GitRepoEntry): RepoChoice['kind'] =>
     entry.kind === 'workspace'
       ? 'workspace'
-      : entry.kind === 'external'
+      : entry.kind === 'external' || entry.kind === 'environment'
         ? 'external'
         : entry.role === 'linked' || entry.role === 'main' ? 'worktree' : 'repo'
   const kindOf = (entry: GitRepoEntry): RepoChoice['kind'] => {

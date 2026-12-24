@@ -68,6 +68,25 @@ export function resyncAll(): void {
   for (const c of controllers.values()) c.resync()
 }
 
+let checkoutListRefreshQueued = false
+
+/**
+ * Ask every live checkout controller to re-read its repository list. A source
+ * outside the panel changed — a DSH workspace environment edit (ADR-0049) —
+ * and the rows are the host's answer; the client only invalidates. One
+ * microtask coalesces the notifications one edit emits (the Workspace store
+ * and its environment store both publish). A controller with no active
+ * observer ignores the request and re-reads when one becomes active.
+ */
+export function refreshCheckoutLists(): void {
+  if (checkoutListRefreshQueued) return
+  checkoutListRefreshQueued = true
+  void Promise.resolve().then(() => {
+    checkoutListRefreshQueued = false
+    for (const checkout of checkouts.values()) checkout.refetch()
+  })
+}
+
 /** Dispose every controller (plugin teardown). */
 export function disposeAll(): void {
   for (const c of checkouts.values()) c.dispose()
