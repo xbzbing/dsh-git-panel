@@ -64,6 +64,7 @@
 | [ADR-0046](0046-file-source-line-changes.md) | 文件源码行旁只读标记相对 HEAD 的净变更 | 数据流 |
 | [ADR-0047](0047-explicit-single-tag-push.md) | 从标签行显式推送单个标签，不依赖分支状态 | 安全 |
 | [ADR-0048](0048-files-blame-bound-to-displayed-text.md) | 文件浏览的 blame 答复与显示中的文本绑定，按需请求 | 数据流 |
+| [ADR-0049](0049-workspace-environment-repositories.md) | DSH 工作区环境作为第四类外部仓库来源 | 数据流 |
 
 ## 有效期
 
