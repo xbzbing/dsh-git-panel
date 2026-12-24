@@ -353,6 +353,9 @@ try {
   await card.waitFor({ state: 'detached' })
   await page.evaluate(() => { document.getElementById('panel').style.height = '220px' })
   await page.waitForTimeout(300)
+  const settled = () => page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  }))
   let shown = 0
   let hidden = 0
   for (let index = 0; index < Math.min(await rows.count(), 4); index++) {
@@ -367,6 +370,17 @@ try {
     if (point === null) continue
     await page.mouse.move(point.x, point.y)
     await page.waitForTimeout(320)
+    // A card can mount while its body is loading and dismiss once that body
+    // makes it too tall for the short panel. Wait for the row's settled state
+    // before deciding whether it has a card to measure.
+    if (await card.count() > 0) {
+      await page.waitForFunction(() => {
+        const node = document.querySelector('[data-gp-tip-kind="detail"]')
+        return node === null || (node.querySelector('.gp-hovercard__body') !== null
+          && getComputedStyle(node).visibility === 'visible')
+      })
+      await settled()
+    }
     if (await card.count() === 0) { hidden += 1; await page.mouse.move(4, 4); continue }
     shown += 1
     const box = await row.boundingBox()
