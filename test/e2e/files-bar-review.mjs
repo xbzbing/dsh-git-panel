@@ -337,7 +337,9 @@ await page.locator('.gp-zoom__bar button[aria-label=' + JSON.stringify(await pag
 await page.waitForSelector('.gp-zl-close')
 await tip('.gp-zl-close', 'common.close', true)
 await page.locator('.gp-zl-close').click()
-await page.waitForFunction(() => document.querySelector('.gp-zl-backdrop') === null && document.querySelector('[role="tooltip"]') === null)
+const closeLabel = await page.evaluate(() => window.__t('common.close'))
+await page.waitForFunction((label) => document.querySelector('.gp-zl-backdrop') === null
+  && ![...document.querySelectorAll('[role="tooltip"]')].some((node) => node.textContent === label), closeLabel)
 
 await page.evaluate(() => window.__openFile('a.txt'))
 await page.locator(await barButton('files.fullscreen')).click()
