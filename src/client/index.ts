@@ -18,7 +18,8 @@ import { createElement as h } from 'react'
 import { mountStyles } from './styles.js'
 import { NS } from './namespace.js'
 import { DICTIONARIES } from './locale-dicts.js'
-import { bindContext, disposeAll, resyncAll } from './registry.js'
+import { bindContext, disposeAll, refreshCheckoutLists, resyncAll } from './registry.js'
+import { watchWorkspaceEnvironment } from './workspace-env-watch.js'
 import { Panel } from './Panel.js'
 import { GitPill } from './GitPill.js'
 import { PillConfig } from './PillConfig.js'
@@ -49,6 +50,10 @@ const name = 'dsh-git-panel'
 function apply(ctx: ClientCtx): void {
   ctx.effect(mountStyles, 'dsh-git-panel: stylesheet')
   bindContext(ctx)
+  // A DSH workspace environment edit changes a repository source the client
+  // cannot compute itself: the host reads the environment. The client only
+  // learns that something changed and asks for a fresh repository list.
+  watchWorkspaceEnvironment(ctx, refreshCheckoutLists)
   // Context menus are registered once for the plugin, not per panel: the
   // captured target names the panel instance that raised the gesture, and the
   // owner registry (menu-owners.ts) resolves back to it.

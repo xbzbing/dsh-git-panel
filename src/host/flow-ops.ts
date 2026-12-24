@@ -436,7 +436,7 @@ async function planFlowWorktree(
   if (!primary.ok) return primary
   const cwd = await resolveSessionCwd(deps, request.sessionId)
   if (!cwd.ok) return { ok: false, error: mapWorkspaceFailure(cwd.failure) }
-  if (!(await canAddressCheckout(deps, cwd.cwd, config.codeWorkspace, primary.path))) {
+  if (!(await canAddressCheckout(deps, request.sessionId, cwd.cwd, config.codeWorkspace, primary.path))) {
     // The message is the primary checkout this session could not list: the
     // dialog's sentence wraps it, and that path is what tells the user which
     // repository to open the session in.

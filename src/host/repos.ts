@@ -186,6 +186,37 @@ export async function repoDirExternal(
   rel: string,
   allowList: readonly string[],
 ): Promise<{ readonly ok: true; readonly dir: string } | { readonly ok: false }> {
+  return repoDirAllowed(fs, cwd, rel, allowList)
+}
+
+/**
+ * Resolve a selector that leaves the cwd to a directory the session's DSH
+ * workspace environment lists (ADR-0049).
+ *
+ * This is a separate door, not another caller of the `.code-workspace` one:
+ * the allow-list comes from the Workspace registry's stored environment
+ * rather than from a file in the cwd. The shape is otherwise identical — an
+ * outward selector only, an existing directory whose realpath is a member,
+ * never `.git`, never inside the cwd (that is `repoDirFor`'s namespace). The
+ * caller certifies the list itself from the environment the host read; a wire
+ * value can only select an already certified root.
+ */
+export async function repoDirEnvironment(
+  fs: RepoFs,
+  cwd: string,
+  rel: string,
+  roots: readonly string[],
+): Promise<{ readonly ok: true; readonly dir: string } | { readonly ok: false }> {
+  return repoDirAllowed(fs, cwd, rel, roots)
+}
+
+/** The shape shared by the two allow-list doors: outward selectors only. */
+async function repoDirAllowed(
+  fs: RepoFs,
+  cwd: string,
+  rel: string,
+  allowList: readonly string[],
+): Promise<{ readonly ok: true; readonly dir: string } | { readonly ok: false }> {
   if (rel === '' || isAbsolute(rel) || !isOutwardSelector(rel)) return { ok: false }
   const origin = await fs.realpath(cwd).catch(() => cwd)
   const real = await fs.realpath(resolve(origin, rel)).catch(() => null)

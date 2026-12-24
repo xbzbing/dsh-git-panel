@@ -707,10 +707,10 @@ test('a certified linked anchor proves only its own primary, not arbitrary exter
     const child = join(primary, 'plain-directory')
     mkdirSync(child)
     const deps = depsAt(cwd)
-    assert.equal(await canAddressCheckout(deps, cwd, 'auto', primary), true, 'the certified linked root proves its primary')
-    assert.equal(await canAddressCheckout(deps, cwd, 'auto', other), false, 'another repository with the same basename is not owned')
-    assert.equal(await canAddressCheckout(deps, cwd, 'auto', child), false, 'a subdirectory is not a primary checkout')
-    assert.equal(await canAddressCheckout(deps, cwd, 'off', primary), false, 'disabling certification withdraws that proof')
+    assert.equal(await canAddressCheckout(deps, SID, cwd, 'auto', primary), true, 'the certified linked root proves its primary')
+    assert.equal(await canAddressCheckout(deps, SID, cwd, 'auto', other), false, 'another repository with the same basename is not owned')
+    assert.equal(await canAddressCheckout(deps, SID, cwd, 'auto', child), false, 'a subdirectory is not a primary checkout')
+    assert.equal(await canAddressCheckout(deps, SID, cwd, 'off', primary), false, 'disabling certification withdraws that proof')
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

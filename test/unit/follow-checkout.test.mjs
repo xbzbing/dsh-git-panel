@@ -73,6 +73,16 @@ test('foreign checkouts are refused, not attributed to the enclosing repository'
   assert.equal(checkoutForDirectory('/repo/libs/a/src', [MAIN, roleless]), undefined)
 })
 
+test('an explicitly sourced family row is not followed even when it is a linked checkout', () => {
+  const ownLinked = row('../own-wt', '/repo-own-wt', { role: 'linked', anchorPath: '' })
+  const externalLinked = row('../api/.agents/worktrees/topic', '/api-topic', { role: 'linked', anchorPath: '../api' })
+  assert.equal(checkoutForDirectory('/api-topic/src', [MAIN, externalLinked]), undefined)
+  assert.equal(checkoutForDirectory('/api-topic', [MAIN, externalLinked]), undefined, 'the most specific row refuses instead of falling back')
+  assert.equal(checkoutForDirectory('/repo-own-wt/src', [MAIN, ownLinked]), ownLinked)
+  const legacyOwn = { ...ownLinked, anchorPath: undefined }
+  assert.equal(checkoutForDirectory('/repo-own-wt/src', [MAIN, legacyOwn]), legacyOwn, 'an older host has no anchorPath')
+})
+
 test('prefix lookalikes are not descendants', () => {
   assert.equal(checkoutForDirectory('/repo-extra', [MAIN]), undefined)
   assert.equal(checkoutForDirectory('/repo-extra/src', [MAIN]), undefined)

@@ -30,7 +30,7 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 - **Git Flow**：支持 Feature、Release、Hotfix 的开始、整合和完成，按 `develop`、`main` / `master` 等约定工作；完成前会预览步骤并要求确认。详见 [Git Flow 使用帮助](docs/git-flow-user-guide.zh.md)。
 - **AI 生成提交信息**：默认参考仓库既有提交风格，模型跟随当前会话、可在详情页固定；也可自定义提交规范并查看最终提示词。**生成会把 diff 和自定义规范发送给所选模型的供应商。**
 - **输入框 Git 标记**：zsh 风格的 `<仓库名> (<分支>)`，绿色表示已同步，橙色表示有未提交变更，点击跳转面板；在 linked worktree 中显示为 `<分支> (worktree)`。外观可在设置中切换为胶囊、彩色文本、纯文本或关闭。
-- **多仓库切换**：自动识别会话仓库的 worktree 与工作区子目录里的独立仓库，也可读取 VS Code 的 `.code-workspace` 多根工作区（默认关闭，见[下文](#多仓库与工作区文件)）；会话在本仓库的 worktree 间移动时会自动跟随。
+- **多仓库切换**：自动识别会话仓库的 worktree 与工作区子目录里的独立仓库，也可读取 VS Code 的 `.code-workspace` 多根工作区（默认关闭），以及 dsh 0.4 工作区环境里配置的目录（见[下文](#多仓库与工作区来源)）；会话在本仓库的 worktree 间移动时会自动跟随。
 - **文件浏览**：目录树与代码、Markdown（含 Mermaid）、HTML、图片预览，配置与文档类文件可直接编辑保存；源码预览支持逐行 Git blame 标注，树和源码行上会标出未提交的 Git 变更。
 - **差异与源码查看**：统一 / 对照 / 变更前 / 变更后四种视图，语法高亮、词级强调、上下文按需展开与查找，支持在差异行上写评论并带入输入框；提交差异可切换到只读「文件」视图查看和复制该版本的完整内容。
 
@@ -42,7 +42,7 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 
 入口位于 Git 总览的分支列表，默认开启，可在「什么是 Git Flow」弹窗里关闭，并在插件设置中重新开启。支持 `develop`、`main` / `master` 与 `feature/*`、`release/*`、`hotfix/*` 约定；开始分支时可以选择在 worktree 中创建（分支建在所选仓库主检出的 `.agents/worktrees/<分支名>`）。完成前会预览分支、集成方式、tag、push 和删除步骤并要求确认。完整操作与失败处理见 [Git Flow 使用帮助](docs/git-flow-user-guide.zh.md)，安全约束见 [ADR-0037](docs/adr/0037-git-flow-operations.md)。
 
-## 多仓库与工作区文件
+## 多仓库与工作区来源
 
 仓库切换器默认跟随会话工作目录所在的仓库，同时列出会话仓库的所有 worktree 和工作区子目录里的独立仓库；会话在本仓库的 worktree 间移动时，面板与输入框标记会自动跟随（可在插件设置的「存储库」区关闭）。选中的仓库和文件浏览根按会话记在当前标签页（`sessionStorage`），刷新或热重载后保持。
 
@@ -54,12 +54,14 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 
 开启后，只有通过仓库验证的 folder 才会成为列表行，并展开它自己的 worktree family；关闭设置或文件不再列出该仓库时，对应行一并消失。会话目录里有工作区文件而设置仍关闭时，切换器会提示并支持一键开启。
 
+**DSH 工作区环境**（dsh 0.4 及以上）：工作区里通过「编辑工作区」添加的目录也会进入仓库切换器。插件读取会话实际跟随的环境记录（尚未记录时回退到所属工作区的默认环境），只把本身是 Git 检出顶层的目录列成行，并展开它的 worktree family；不用在会话目录放文件，也不受会话进入 worktree 后 cwd 变化的影响。环境目录变化时 client 会重新读取仓库列表。这个来源只增加候选：跟随仍只看会话的 `workingDirectory` 和本仓库自己的检出，不会因为环境改了目录就自动切换仓库；`.code-workspace` 继续保留，两个来源按 realpath 去重。
+
 ## 权限与数据边界
 
 插件以 DSH 进程权限运行，主要边界如下：
 
 - **Git 命令**：经宿主 `subprocess` 服务以 argv 数组执行，不拼接 shell，工作目录锁定在仓库根，带超时与输出上限。不强制推送；删除本地分支先走安全删除，确认后才可能使用 `-D`；删除远端分支必须确认。除设置上游、发布等写入 tracking 的操作外，不改动 git 配置。
-- **文件访问**：默认只读写工作区内的文件，路径经校验并做 realpath 包含检查，拒绝越界软链与 `.git`。可访问的工作区外检出仅限会话自己仓库的 worktree（需证明归属），以及 `.code-workspace` 中经认证的 folder（默认关闭）及其 worktree family；每个检出都要证明属于该仓库。
+- **文件访问**：默认只读写工作区内的文件，路径经校验并做 realpath 包含检查，拒绝越界软链与 `.git`。可访问的工作区外检出仅限会话自己仓库的 worktree（需证明归属），以及 `.code-workspace` 中经认证的 folder（默认关闭）、dsh 0.4 工作区环境里经 host 认证的目录及其 worktree family；每个检出都要证明属于该仓库。
 - **写盘**：只有「放弃未跟踪条目」（确认后删除）和文件浏览里编辑已有文件（白名单后缀、不超过 2 MiB、UTF-8、保存前比对版本并原子替换）。
 - **网络**：插件自身只请求 GitHub releases API 检查新版本；fetch / pull / push 等均在你操作后由 git 联网。凭据由 git 管理，插件不读取、不存储、不返回令牌。
 - **外部服务**：只有「AI 生成提交信息」会把 diff 与自定义规范发送给所选模型供应商；查看提示词不调用模型。

@@ -51,12 +51,15 @@ function within(root: string, target: string): boolean {
  * worktree nested inside the main checkout (the `.agents/worktrees/<branch>`
  * layout) is never attributed to the main row. That row is then judged — a
  * disabled row (outside the cwd and uncertified, or stale) and a scanned nested
- * repository or `.code-workspace` root (`role: 'repo'`) yield nothing rather
- * than falling back to an ancestor row, because the panel must not move to a
- * different checkout than the one the session actually works in. The workspace
- * row (`path: ''`) is trusted without a role: its root is the session's own
- * checkout by construction, and a session created in a linked worktree carries
- * it as the workspace row too.
+ * repository, `.code-workspace` root or DSH workspace-environment root
+ * (`role: 'repo'`) yields nothing rather than falling back to an ancestor row,
+ * because the panel must not move to a different checkout than the one the
+ * session actually works in. An explicitly sourced family row carries a
+ * non-empty `anchorPath`; only the session's own family (`anchorPath: ''`) may
+ * be followed. Older hosts without `anchorPath` keep their role-based rule.
+ * The workspace row (`path: ''`) is trusted without a role: its root is the
+ * session's own checkout by construction, and a session created in a linked
+ * worktree carries it as the workspace row too.
  */
 export function checkoutForDirectory(
   directory: string | null | undefined,
@@ -76,6 +79,7 @@ export function checkoutForDirectory(
   if (best === undefined) return undefined
   if (best.disabled !== undefined) return undefined
   if (best.path !== '' && best.role !== 'main' && best.role !== 'linked') return undefined
+  if (best.path !== '' && best.anchorPath !== undefined && best.anchorPath !== '') return undefined
   return best
 }
 

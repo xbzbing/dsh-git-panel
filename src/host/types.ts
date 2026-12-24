@@ -853,9 +853,10 @@ export interface GitRepoEntry {
   readonly name: string
   /** 'workspace' = the cwd's own (or enclosing) repository; 'nested' = a
    * repository found inside the cwd; 'external' = a repository the session's
-   * `.code-workspace` file names outside the cwd (ADR-0030; absent on older
-   * hosts). */
-  readonly kind: 'workspace' | 'nested' | 'external'
+   * `.code-workspace` file names outside the cwd (ADR-0030); 'environment' = a
+   * work-tree top the session's DSH workspace environment lists (ADR-0049).
+   * The last value is absent on hosts that predate the environment source. */
+  readonly kind: 'workspace' | 'nested' | 'external' | 'environment'
   /** Display override from the workspace file's `folders[].name`; absent when
    * the file has none (or the host predates the field). */
   readonly label?: string
@@ -906,7 +907,8 @@ export type WorkspaceInvalidReason = 'name' | 'link' | 'not-file' | 'size' | 're
 export interface GitRepoList {
   readonly cwd: string
   /** The workspace repository first (when the cwd is inside one), then nested
-   * ones by path, then the roots a `.code-workspace` file certifies. Empty
+   * ones by path, then the roots a `.code-workspace` file certifies, then the
+   * work-tree tops the session's DSH workspace environment lists. Empty
    * outside any repository with nothing to scan or certify.
    *
    * The list has two independent ceilings, one per kind of row: `repoLimit`
@@ -916,7 +918,8 @@ export interface GitRepoList {
    * repository, so a repository with many of them does not use up the scan's
    * slots. The workspace file adds at most `CODE_WORKSPACE_MAX_ROOTS` (50)
    * certified roots on top of that: they are not probed by that scan, so they
-   * are not counted against its cap. */
+   * are not counted against its cap. The session's DSH workspace environment
+   * adds its certified work-tree tops the same way (ADR-0049). */
   readonly repos: readonly GitRepoEntry[]
   /** Whether the worktree probe answered. `failed` = git could not list or
    * certify **one of the listed repositories'** checkouts, or could not resolve
@@ -934,6 +937,30 @@ export interface GitRepoList {
    * follow and the first-mount auto-pick keep working. Absent on older hosts and
    * when the list fit. */
   readonly worktreesTruncated?: boolean
+  /**
+   * Recognition state of the DSH workspace environment the session follows
+   * (dsh >= 0.4, ADR-0049). Absent when the host has no workspace registry or
+   * the session has no environment record. It is present with `roots: 0` when
+   * the environment exists but lists no usable work-tree top (for example no
+   * `dir` resource, only non-repository directories, or every directory is
+   * unresolved). The environment's directories are another explicit source of
+   * repository rows, alongside the cwd scan and the `.code-workspace` file;
+   * they do not move the session and are not a follow target.
+   *
+   * `roots` is how many of the environment's directories were certified as
+   * work-tree tops. A directory that exists but is not one contributes no
+   * row and is not an error.
+   *
+   * `partial` marks at least one listed directory whose certification could
+   * not be answered (a git probe failed, or the directory could not be
+   * inspected). The rows the list does carry stay usable, but absence is not
+   * evidence a remembered pick is gone. An older host sends nothing; an older
+   * client ignores the field.
+   */
+  readonly workspaceEnvironment?: {
+    readonly roots: number
+    readonly partial?: true
+  }
   /**
    * Recognition state of the session's `.code-workspace` file (ADR-0030,
    * ADR-0035). Absent when the setting is `off` and the cwd holds no candidate

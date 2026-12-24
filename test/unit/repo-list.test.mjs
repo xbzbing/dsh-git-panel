@@ -391,3 +391,22 @@ test('a truncated list keeps picks but does not read as a failed probe', () => {
   assert.equal(repoListIncomplete(null), false)
   assert.equal(repoProbeFailed(undefined), false)
 })
+
+test('environment anchors are external repositories and keep their family group', () => {
+  const rows = repoChoices([
+    { path: '../service-a', name: 'service-a', kind: 'environment', root: '/service-a', role: 'repo' },
+    { path: '../wt-a', name: 'wt-a', kind: 'nested', root: '/wt-a', role: 'linked', anchorPath: '../service-a' },
+    { path: '../service-b', name: 'service-b', kind: 'environment', root: '/service-b', role: 'repo' },
+  ])
+  assert.deepEqual(rows.map((r) => r.kind), ['external', 'external', 'external'])
+  assert.deepEqual(repoGroups(rows).map((g) => g.key), ['foreign'])
+  assert.equal(repoLabel(rows[0]), 'service-a (../service-a)')
+})
+
+test('an unanswered environment directory keeps picks but does not switch off follow', () => {
+  const list = { cwd: '/w', repos: [], workspaceEnvironment: { roots: 1, partial: true } }
+  assert.equal(repoListIncomplete(list), true, 'absence from a partial environment is not evidence')
+  assert.equal(repoProbeFailed(list), false, 'the cwd family is still complete; the source is additive')
+  assert.equal(repoListIncomplete({ cwd: '/w', repos: [], workspaceEnvironment: { roots: 1 } }), false)
+  assert.equal(repoListIncomplete({ cwd: '/w', repos: [] }), false, 'an older host sends no field')
+})

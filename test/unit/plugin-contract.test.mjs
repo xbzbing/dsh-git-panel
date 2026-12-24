@@ -178,6 +178,7 @@ test('install identity is consistent across manifest, patch row, bundle id', () 
   // `@deepseek-ai/*` scope external. A seed name here would be a dead edge: dsh
   // skips an unknown package row, so it can never order anything (ADR-0032).
   assert.deepEqual([...pkg.dsh.client.inject].sort(), [
+    '@deepseek-ai/dsh-api-workspace-controller',
     '@deepseek-ai/dsh-client-connection',
     '@deepseek-ai/dsh-client-locale',
     '@deepseek-ai/dsh-client-ui-context-menu',

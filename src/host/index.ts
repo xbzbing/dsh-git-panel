@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { createGitRunner, type SubprocessLike } from './git.js'
 import { createFsDeps } from './fs-deps.js'
-import { normalizeConfig, resolveBrowseRoot, snapshotForSession, DEFAULT_CONFIG, type GitPanelConfig, type SnapshotDeps, type WorktreeCertCacheEntry } from './core.js'
+import { normalizeConfig, resolveBrowseRoot, snapshotForSession, DEFAULT_CONFIG, type EnvironmentCacheEntry, type GitPanelConfig, type SnapshotDeps, type WorktreeCertCacheEntry } from './core.js'
 import { canOpenWithSystem, openWithSystem } from './open-file.js'
 import { writeWorkspaceFile } from './write-file.js'
 import { runAction } from './actions.js'
@@ -21,6 +21,7 @@ import { runSuggest } from './suggest.js'
 import type { AgentDefaultModelFace, LlmFace } from './llm-face.js'
 import { sessionModelReader } from './session-model.js'
 import type { CodeWorkspaceCacheEntry } from './code-workspace.js'
+import { workspaceEnvironmentReader } from './environment.js'
 import { checkLatestVersion, readVersionInfo } from './version.js'
 import type { GitActionRequest, GitActionResult, GitOpenFileRequest, GitOpenFileResult, GitQueryRequest, GitQueryResponse, GitSnapshotRequest, GitSnapshotResult, GitSuggestRequest, GitSuggestResult, GitVersionInfo, GitVersionRequest, GitWriteFileRequest, GitWriteFileResult, MarkerStyle } from './types.js'
 import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_STYLES } from './types.js'
@@ -91,7 +92,19 @@ async function spawnDetached(subprocess: SubprocessLike, argv: readonly string[]
 
 /** Structural slice of the Cordis sessions store (live session objects). */
 interface SessionsService {
-  get(id: string): { readonly header?: { readonly cwd?: string } } | undefined
+  get(id: string): {
+    readonly header?: {
+      readonly cwd?: string
+      /** Product classification; `subagent` children inherit their creator's environment. */
+      readonly origin?: string
+      /** Direct creator, present on a subagent session. */
+      readonly parentSession?: string
+    }
+    /** The live Session's host-only environment projection (dsh >= 0.4). */
+    readonly readonlyView?: () => {
+      readonly getState?: (key: string) => { readonly value?: unknown; readonly meta?: { readonly error?: unknown } } | undefined
+    }
+  } | undefined
 }
 
 /** Structural slice of the sessionPersistence service (persisted cwd). */
@@ -160,7 +173,7 @@ export class GitPanelService extends TypertRemoteService {
     ]).default(0).volatile().description('面板字号'),
     detectCheckouts: Schema.boolean().default(true).volatile().description('探测 worktree 和子仓库（关闭后存储库列表只保留工作区主仓库；当前目录不是仓库时列表为空）'),
     followSessionCheckout: Schema.boolean().default(true).volatile().description('跟随会话进入 worktree：会话的工作目录移动到本仓库的另一个检出时，Git 面板自动切换过去（只跟随同一仓库的检出，不跟随无关仓库或工作区外的根）'),
-    repoLimit: Schema.number().default(DEFAULT_CONFIG.repoLimit).volatile().description('存储库数量上限（10–100；.code-workspace 认证的外部根另算，数量越多列表渲染越慢）'),
+    repoLimit: Schema.number().default(DEFAULT_CONFIG.repoLimit).volatile().description('存储库数量上限（10–100；.code-workspace 与 DSH 工作区环境认证的外部根另算，最多 50 个，数量越多列表渲染越慢）'),
     filesFollowRepo: Schema.boolean().default(false).volatile().description('文件浏览跟随 Git 仓库切换（关闭时文件浏览停在项目根目录）'),
     collapseReposOnPick: Schema.boolean().default(false).volatile().description('切换存储库后立即收起存储库列表（关闭时列表保持展开，只由标题行收起）'),
     allowFileEdit: Schema.boolean().default(true).volatile().description(`允许在文件浏览中编辑配置与文档文件（${EDITABLE_EXTENSIONS.join(' / ')}、${EDITABLE_FILENAMES.join(' / ')}，2 MiB 以内）`),
@@ -208,6 +221,10 @@ export class GitPanelService extends TypertRemoteService {
     // checkout, not of one poll (see SnapshotDeps.checkoutRoles).
     const checkoutRoles = new Map<string, 'main' | 'linked'>()
     const codeWorkspaceCache = new Map<string, CodeWorkspaceCacheEntry>()
+    // Environment directory certification, keyed by environment id + updatedAt.
+    // The registry is read again on every request; this only avoids repeating
+    // the filesystem + git certification within its short window.
+    const environmentCache = new Map<string, EnvironmentCacheEntry>()
     // Worktree records are host-local and change only through git commands, so
     // the certified set is cached briefly rather than re-read per request.
     const worktreeCache = new Map<string, WorktreeCertCacheEntry>()
@@ -245,6 +262,7 @@ export class GitPanelService extends TypertRemoteService {
       rootNegCache,
       checkoutRoles,
       codeWorkspaceCache,
+      environmentCache,
       worktreeCache,
       // Optional model services, resolved per request so a provider fiber that
       // activates late or restarts is picked up — absent in deployments without
@@ -256,6 +274,11 @@ export class GitPanelService extends TypertRemoteService {
       // sessionProjections is not in `static inject`, so it may come up after
       // activation or restart under a live plugin.
       getSessionModel: sessionModelReader(get),
+      // DSH workspace environments (dsh >= 0.4, ADR-0049): another explicit
+      // source of repository rows. Looked up per request like the optional
+      // services above — the workspace registry is not in `static inject`, so
+      // it may mount later or restart, and older hosts simply lack it.
+      workspaceEnvironment: workspaceEnvironmentReader(get, sessions),
     }
   }
 
