@@ -248,7 +248,7 @@ export function useFileEdit(options: {
       leaveRef.current()
       if (current.rootKey === location.rootKey && !draftRootMoved(current, location)) location.onSaved(saved, true)
     }
-    const unsubscribe = subscribeDraftSaved(handleSaved)
+    const unsubscribe = subscribeDraftSaved(saveSource.current, handleSaved)
     const current = draftRef.current
     if (current !== null) {
       const receipt = takeDraftSaved(current.id)

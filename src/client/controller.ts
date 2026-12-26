@@ -170,7 +170,9 @@ export class GitController {
           // `unverified` decides whether the panel forgets the remembered pick.
           this.setView({ state: 'error', error: { code: 'invalid-repo', ...(result.error.unverified === true ? { unverified: true } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         } else {
-          this.setView({ state: 'error', error: { code: result.error.code, ...('detail' in result.error ? { detail: (result.error as { detail?: string }).detail } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
+          const message = 'message' in result.error && typeof result.error.message === 'string' ? result.error.message : undefined
+          const detail = 'detail' in result.error ? (result.error as { detail?: string }).detail : message
+          this.setView({ state: 'error', error: { code: result.error.code, ...(detail !== undefined ? { detail } : {}), ...(result.markerStyle !== undefined ? { markerStyle: result.markerStyle } : {}) } })
         }
       })
       .catch((error: unknown) => {

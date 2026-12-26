@@ -67,7 +67,7 @@ export interface DraftSavedEvent {
   readonly submittedText: string
   readonly value: SavedFile
 }
-const saveListeners = new Map<symbol, (event: DraftSavedEvent) => void>()
+const saveListeners = new Map<symbol, { readonly owner: symbol; readonly listener: (event: DraftSavedEvent) => void }>()
 const savedReceipts = new Map<number, DraftSavedEvent>()
 let armed = false
 
@@ -199,8 +199,8 @@ export function announceDraftSaved(
     if (oldest.done === true) break
     savedReceipts.delete(oldest.value)
   }
-  for (const [token, listener] of [...saveListeners]) {
-    if (token !== source) listener(event)
+  for (const entry of [...saveListeners.values()]) {
+    if (entry.owner !== source) entry.listener(event)
   }
 }
 
@@ -212,10 +212,12 @@ export function takeDraftSaved(draftId: number): DraftSavedEvent | null {
   return event
 }
 
-/** Subscribe one mounted editor to saves completed by another mount. */
-export function subscribeDraftSaved(listener: (event: DraftSavedEvent) => void): () => void {
+/** Subscribe one mounted editor to saves completed by another mount. The
+ * owner token is the same identity that mount passes to `announceDraftSaved`,
+ * so its own save never echoes back into the writer's synchronous handler. */
+export function subscribeDraftSaved(owner: symbol, listener: (event: DraftSavedEvent) => void): () => void {
   const token = Symbol('edit-save-listener')
-  saveListeners.set(token, listener)
+  saveListeners.set(token, { owner, listener })
   return () => { saveListeners.delete(token) }
 }
 

@@ -12,7 +12,7 @@ import { mount } from './_hook-harness.mjs'
 import { useChangesData } from '../../lib/hookkit.mjs'
 import {
   GitController, announceDraftSaved, createVisibilitySource, flowMainlines,
-  gitPanelRemoteOf, hasStashedUnsavedEdit, resetEditStore, stashDraft,
+  gitPanelRemoteOf, hasStashedUnsavedEdit, resetEditStore, stashDraft, subscribeDraftSaved, takeDraftSaved,
 } from '../../lib/testkit.mjs'
 
 const drain = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve() }
@@ -252,4 +252,44 @@ test('announcing a saved draft clears only the stash that still holds the submit
   announceDraftSaved('s2', 72, 'older submitted', saved, Symbol('source'))
   assert.equal(hasStashedUnsavedEdit('s2'), true, 'a newer stash with different text is preserved')
   resetEditStore()
+})
+
+test('a saving mount never receives its own draft-saved announcement', () => {
+  resetEditStore()
+  const source = Symbol('source')
+  const peer = Symbol('peer')
+  const own = []
+  const other = []
+  const saved = { kind: 'file-content', path: 'a.txt', root: '/r', variant: 'text', content: 'dirty' }
+  const offOwn = subscribeDraftSaved(source, (event) => own.push(event))
+  const offPeer = subscribeDraftSaved(peer, (event) => other.push(event))
+  try {
+    announceDraftSaved('s1', 91, 'dirty', saved, source)
+    assert.equal(own.length, 0, 'the listener owned by the saving mount is excluded')
+    assert.equal(other.length, 1, 'other mounted copies still apply the saved bytes')
+    assert.equal(other[0].draftId, 91)
+    assert.equal(takeDraftSaved(91)?.draftId, 91, 'the receipt remains for a restoring mount')
+    assert.equal(takeDraftSaved(91), null, 'the receipt is consumed once')
+  } finally {
+    offOwn()
+    offPeer()
+    resetEditStore()
+  }
+})
+
+test('controller preserves a snapshot git-error message as the UI detail', async () => {
+  const controller = controllerWith(async () => ({
+    ok: false,
+    error: { code: 'git-error', message: 'git status exited 128: fatal: index file corrupt' },
+  }))
+  try {
+    controller.ensure()
+    await drain()
+    const view = controller.getSnapshot()
+    assert.equal(view.state, 'error')
+    assert.equal(view.error.code, 'git-error')
+    assert.equal(view.error.detail, 'git status exited 128: fatal: index file corrupt')
+  } finally {
+    controller.dispose()
+  }
 })

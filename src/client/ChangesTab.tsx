@@ -118,6 +118,10 @@ const PUSH_SKIP_KEYS: Record<CommitPushSkip, GitKey> = {
   switched: 'commit.skipSwitched',
 }
 
+/** Outcome of one Changes-tab action: normal success, success/failure whose
+ * reply landed after the checkout scope changed, or a current-scope failure. */
+type RunOutcome = 'ok' | 'switched' | 'failed'
+
 /** The split button's accelerator, named with the platform's primary modifier.
  * The handler below accepts both modifiers, so a remote desktop, an external
  * PC keyboard or a non-macOS browser still fires it. `code` is what the handler
@@ -246,6 +250,20 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const [stashClosed, setStashClosed] = useState(true)
   const [stashPushOpen, setStashPushOpen] = useState(false)
   const [stashDrop, setStashDrop] = useState<StashEntry | null>(null)
+  // Confirmations belong to the checkout that opened them. Another panel or a
+  // follow can move the selection under an open dialog, and a reply can land
+  // after the move; neither may leave a confirm that would target the new one.
+  useEffect(() => {
+    setPublishOpen(false)
+    setSyncConfirmOpen(false)
+    setSetUpstreamOpen(false)
+    setStashPushOpen(false)
+    setStashDrop(null)
+    setDiscardPickedOpen(false)
+    setDiscardRequest(null)
+    setDiscardDir(null)
+    setDiscardAllOpen(false)
+  }, [remote])
   const msgRef = useRef<HTMLTextAreaElement | null>(null)
   const commitBoxRef = useRef<HTMLDivElement | null>(null)
   // Focus on mount when the folded bar is expanded from a tap: a callback ref
@@ -527,21 +545,22 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     setNotice(null)
     setSyncConfirmOpen(true)
   }
-  const run = async (action: GitAction): Promise<boolean> => {
-    if (busy) return false
+  const run = async (action: GitAction): Promise<RunOutcome> => {
+    if (busy) return 'failed'
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
       const result = await onAction(action)
       // The action worked (or failed) in a scope this tab already left. Neither
-      // its success cleanup nor its error belongs to the new draft.
-      if (result.switched) return false
-      if (!result.ok) { setError(result.error ?? t('error.generic')); return false }
-      return true
+      // its success cleanup nor its error belongs to the new draft, while a
+      // dialog caller still retires the old confirmation.
+      if (result.switched) return 'switched'
+      if (!result.ok) { setError(result.error ?? t('error.generic')); return 'failed' }
+      return 'ok'
     } catch (e) {
       setError(e instanceof Error ? e.message : t('error.generic'))
-      return false
+      return 'failed'
     } finally {
       setBusy(false)
     }
@@ -585,8 +604,8 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     if (text === '' && !amend) { setError(t('error.emptyMessage')); return }
     const action = buildCommitAction(text)
     if (mode === 'commit') {
-      const ok = await run(action)
-      if (ok) finishCommit()
+      const outcome = await run(action)
+      if (outcome === 'ok') finishCommit()
       return
     }
     chainInFlight.current = true
@@ -649,22 +668,22 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Stash: push the current changes (optional message), then apply / pop / drop
   // stack entries. Controller accept supplies one query signal for the fresh stack.
   const stashPush = async (message: string): Promise<void> => {
-    const ok = await run({ kind: 'stash-push', ...(message.trim() !== '' ? { message } : {}) })
-    if (ok) setStashPushOpen(false)
+    const outcome = await run({ kind: 'stash-push', ...(message.trim() !== '' ? { message } : {}) })
+    if (outcome !== 'failed') setStashPushOpen(false)
   }
   const stashApply = (index: number, sha: string): void => { void run({ kind: 'stash-apply', index, sha }) }
   const stashPop = (index: number, sha: string): void => { void run({ kind: 'stash-pop', index, sha }) }
   const stashDropConfirmed = async (index: number, sha: string): Promise<void> => {
-    const ok = await run({ kind: 'stash-drop', index, sha })
-    if (ok) setStashDrop(null)
+    const outcome = await run({ kind: 'stash-drop', index, sha })
+    if (outcome !== 'failed') setStashDrop(null)
   }
   // Batch discard of the checked files' working-tree changes (already confirmed
   // by the dialog). The refreshed snapshot prunes the now-clean rows, and the
   // selection with them.
   const discardPicked = async (paths: readonly string[]): Promise<void> => {
     if (paths.length === 0) { setDiscardPickedOpen(false); setDiscardRequest(null); return }
-    const ok = await run({ kind: 'discard', paths: [...paths] })
-    if (ok) { setDiscardPickedOpen(false); setDiscardRequest(null) }
+    const outcome = await run({ kind: 'discard', paths: [...paths] })
+    if (outcome !== 'failed') { setDiscardPickedOpen(false); setDiscardRequest(null) }
   }
   // Directory discard: the dialog already collected the confirmation, so this
   // is the ordinary batch discard scoped to that directory's work-tree rows —
@@ -672,8 +691,8 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const discardDirectory = async (): Promise<void> => {
     const paths = discardDirPaths
     if (discardDir === null || paths.length === 0) { setDiscardDir(null); return }
-    const ok = await run({ kind: 'discard', paths })
-    if (ok) setDiscardDir(null)
+    const outcome = await run({ kind: 'discard', paths })
+    if (outcome !== 'failed') setDiscardDir(null)
   }
 
   // "Expand all": ask the controller to lift the host list cap and re-sample.
@@ -698,8 +717,8 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // "Discard all" (confirmed): one host-side action — it re-resolves the full
   // change set itself, so it stays correct even while the list is truncated.
   const discardAllConfirmed = async (): Promise<void> => {
-    const ok = await run({ kind: 'discard-all' })
-    if (ok) setDiscardAllOpen(false)
+    const outcome = await run({ kind: 'discard-all' })
+    if (outcome !== 'failed') setDiscardAllOpen(false)
   }
 
   /** Map a suggest-endpoint failure to display text; the provider detail rides along. */

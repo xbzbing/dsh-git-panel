@@ -82,6 +82,10 @@ const SNAP = {
 
 const STAGE_GLYPH = '+'
 const UNSTAGE_GLYPH = '\u2212'
+const SWITCH_REPOS = [
+  { path: '', root: 'fixture-repo', name: 'fixture-repo', kind: 'workspace', role: 'main', branch: 'main' },
+  { path: 'site', root: 'fixture-repo/site', name: 'site', kind: 'nested', role: 'repo' },
+]
 
 const browser = await chromium.launch()
 
@@ -99,10 +103,11 @@ async function openPanel(snap, opts = {}) {
   await page.goto(harness)
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
-  await page.evaluate(async ({ snapshot, width, height }) => {
+  await page.evaluate(async ({ snapshot, width, height, repos }) => {
     if (width !== null) document.getElementById('panel').style.width = `${width}px`
     if (height !== null) document.getElementById('panel').style.height = `${height}px`
     const { fixture, connection } = window.createGitPanelMock(snapshot)
+    fixture.repos = repos
     window.__gpFixture = fixture
     const registered = {}
     const dictionaries = {}
@@ -128,7 +133,7 @@ async function openPanel(snap, opts = {}) {
     window.__getLoaded().apply(ctx)
     window.ReactDOM.createRoot(document.getElementById('panel')).render(registered['conversation.view'].component({ sessionId: 'sess-1' }))
     await new Promise((r) => setTimeout(r, 500))
-  }, { snapshot: snap, width: opts.width ?? null, height: opts.height ?? null })
+  }, { snapshot: snap, width: opts.width ?? null, height: opts.height ?? null, repos: opts.repos ?? [] })
   await page.waitForSelector('.gp-changes__discard-picked', { timeout: 5000 })
   return { page, errors }
 }
@@ -361,6 +366,67 @@ async function discardFailureScenario() {
     await wait(300)
     result.retryActions = actions().slice(afterFail)
     result.modalClosedAfterRetry = document.querySelector('.gp-modal--sm') === null
+    return result
+  }, { stage: STAGE_GLYPH })
+  await page.close()
+  return { out, errors }
+}
+
+/**
+ * A confirmed write can finish after another panel or a follow switch moved
+ * the checkout. Its success must still retire the confirmation, without
+ * reporting feedback or leaving a confirm that could target the new checkout.
+ */
+async function switchedConfirmScenario() {
+  const { page, errors } = await openPanel(SNAP, { repos: SWITCH_REPOS })
+  const out = await page.evaluate(async (glyphs) => {
+    const result = {}
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const row = [...document.querySelectorAll('.gp-file-row')].find((r) =>
+      (r.querySelector('.gp-tree-name')?.textContent ?? '') === 'w1.txt'
+      && (r.querySelector('.gp-file-row__actions .gp-icon-btn')?.textContent ?? '') === glyphs.stage) ?? null
+    row?.querySelector('input.gp-check')?.click()
+    await wait(80)
+    const entry = document.querySelector('.gp-changes__discard-picked')
+    result.entryEnabled = entry?.disabled === false
+    entry?.click()
+    await wait(150)
+    result.modalOpened = document.querySelector('.gp-modal--sm') !== null
+    const confirmBtn = () => [...document.querySelectorAll('.gp-modal--sm .gp-modal__footer .gp-btn')]
+      .find((b) => b.classList.contains('gp-btn--danger')) ?? null
+    window.__gpFixture.holdRun = { kind: 'discard' }
+    const actionsBefore = window.__gpFixture.actions.length
+    confirmBtn()?.click()
+    for (let i = 0; i < 60 && window.__gpFixture.releaseRun === null; i++) await wait(25)
+    result.parked = window.__gpFixture.releaseRun !== null
+    for (let i = 0; i < 60 && confirmBtn()?.disabled !== true; i++) await wait(25)
+    result.confirmDisabled = confirmBtn()?.disabled === true
+    // Another panel or a follow can select a checkout under the dialog; drive
+    // the switcher's own handler directly because the overlay owns top input.
+    const head = [...document.querySelectorAll('.gp-panel .gp-repolist__head')]
+      .find((node) => node.getAttribute('aria-expanded') !== null) ?? null
+    if (head?.getAttribute('aria-expanded') === 'false') {
+      head.click()
+      await wait(150)
+    }
+    const target = [...document.querySelectorAll('.gp-panel .gp-repolist__item')]
+      .find((node) => (node.querySelector('.gp-repolist__name')?.textContent ?? '') === 'site') ?? null
+    // The mock serves one snapshot object; stamp the nested checkout's root,
+    // as the real host does, so the selection is not repaired away as stale.
+    window.__gpFixture.snapshot = { ...window.__gpFixture.snapshot, root: 'fixture-repo/site' }
+    target?.click()
+    for (let i = 0; i < 80 && !window.__gpFixture.snapshotRepos.includes('site'); i++) await wait(25)
+    result.switched = window.__gpFixture.snapshotRepos.includes('site')
+    for (let i = 0; i < 80 && document.querySelector('.gp-panel .gp-repolist__item--active .gp-repolist__name')?.textContent !== 'site'; i++) await wait(25)
+    result.activeAfterSwitch = document.querySelector('.gp-panel .gp-repolist__item--active .gp-repolist__name')?.textContent ?? null
+    await wait(150)
+    // The old checkout's write only lands after the new selection is visible.
+    window.__gpFixture.holdRun = null
+    window.__gpFixture.releaseRun?.()
+    await wait(400)
+    result.modalAfterSettle = document.querySelector('.gp-modal--sm') !== null
+    result.inlineError = document.querySelector('.gp-changes .gp-feedback')?.textContent ?? null
+    result.actions = window.__gpFixture.actions.slice(actionsBefore).map((a) => ({ kind: a.kind, paths: a.paths }))
     return result
   }, { stage: STAGE_GLYPH })
   await page.close()
@@ -998,6 +1064,18 @@ try {
   assert.equal(busy.out.overlayGone, true, 'the busy overlay is gone once the refusal landed')
   assert.deepEqual(busy.out.retryActions, [{ kind: 'discard', paths: ['w1.txt'] }], 'the retry sends one discard with the same paths')
   assert.equal(busy.out.modalClosedAfterRetry, true, 'the landed retry closes the dialog')
+
+  const switched = await switchedConfirmScenario()
+  assert.equal(switched.errors.length, 0, 'no console errors: ' + JSON.stringify(switched.errors))
+  assert.equal(switched.out.entryEnabled, true, 'a working-tree pick enables the discard entry')
+  assert.equal(switched.out.modalOpened, true, 'the confirmation opens before the write starts')
+  assert.equal(switched.out.parked, true, 'the discard request is parked in flight')
+  assert.equal(switched.out.confirmDisabled, true, 'the confirm key is disabled while the write is in flight')
+  assert.equal(switched.out.switched, true, 'the panel sampled the nested checkout while the write was pending')
+  assert.equal(switched.out.activeAfterSwitch, 'site', 'the nested checkout is now the active repository')
+  assert.equal(switched.out.modalAfterSettle, false, 'a successful switched write closes the old confirmation instead of leaving it over the new checkout')
+  assert.equal(switched.out.inlineError, null, 'the old scope success does not paint an error on the new checkout')
+  assert.deepEqual(switched.out.actions, [{ kind: 'discard', paths: ['w1.txt'] }], 'the one confirmed request stays bound to the old selection')
 
   // The poll-driven prune: a row vanishing from the snapshot empties the
   // selection, which must close the dialog and clear the entry — and must not
