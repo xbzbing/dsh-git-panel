@@ -26,6 +26,7 @@ const KNOWN_ACTION_KINDS = new Set<string>([
   'branch-create', 'branch-merge', 'cherry-pick', 'stash-push', 'stash-apply', 'stash-pop',
   'stash-drop', 'revert', 'reset', 'commit-checkout', 'flow-start', 'flow-finish', 'flow-integrate',
 ])
+const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 function withPaths(prefixes: readonly (readonly string[])[], paths: readonly string[]): PlanResult {
   if (paths.length === 0) return { error: 'invalid-path', message: 'no paths given' }
@@ -504,11 +505,17 @@ async function runIndexOnlyCommit(
   const message = action.message.trim()
   const amend = action.amend === true
   if (message === '' && !amend) return { ok: false, error: { code: 'empty-message' } }
+  const busy = await repositoryBusy(deps, root)
+  if ('error' in busy) return { ok: false, error: busy.error }
+  if (busy.busy) {
+    return { ok: false, error: { code: 'operation-in-progress', message: 'finish or abort the in-progress merge, cherry-pick, revert or rebase before a mixed commit' } }
+  }
   const indexOnlySet = new Set(indexOnly)
   const worktreePaths = paths.filter((path) => !indexOnlySet.has(path))
   const indexFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.index`)
   const messageFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.message`)
   const finalMessageFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.message`)
+  const rewriteFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.rewrite`)
   const tempEnv = { GIT_INDEX_FILE: indexFile }
   type CommandError = Extract<GitActionResult, { ok: false }>['error']
   type Invoked = { readonly ok: true; readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly stdoutLossy: boolean } | { readonly ok: false; readonly error: CommandError }
@@ -549,9 +556,114 @@ async function runIndexOnlyCommit(
     return { stdout: outcome.stdout }
   }
 
+  let hooksDir: { readonly path: string | null } | { readonly error: CommandError } | undefined
+  let hookTools: { readonly run: boolean; readonly stdin: boolean } | { readonly error: CommandError } | undefined
+  let windowsShell: string | null | undefined
+  const readHookTools = async (): Promise<{ readonly run: boolean; readonly stdin: boolean } | { readonly error: CommandError }> => {
+    if (hookTools !== undefined) return hookTools
+    const version = await invoke(['git', 'version'])
+    if (!version.ok) {
+      hookTools = { error: version.error }
+      return hookTools
+    }
+    if (version.exitCode !== 0) {
+      hookTools = { error: { code: 'git-error', message: version.stderr.trim() || `git version exited ${String(version.exitCode)}` } }
+      return hookTools
+    }
+    const match = /^git version (\d+)\.(\d+)/.exec(version.stdout.trim())
+    if (match === null) {
+      // An unrecognised version string proves nothing; direct execution below
+      // still works wherever a hook file is executable.
+      hookTools = { run: false, stdin: false }
+      return hookTools
+    }
+    const major = Number(match[1])
+    const minor = Number(match[2])
+    hookTools = {
+      run: major > 2 || (major === 2 && minor >= 36),
+      stdin: major > 2 || (major === 2 && minor >= 40),
+    }
+    return hookTools
+  }
+  const readHooksDir = async (): Promise<{ readonly path: string | null } | { readonly error: CommandError }> => {
+    if (hooksDir !== undefined) return hooksDir
+    const resolved = await invoke(['git', 'rev-parse', '--git-path', 'hooks'])
+    if (!resolved.ok) hooksDir = { error: resolved.error }
+    else if (resolved.exitCode !== 0) {
+      hooksDir = { error: { code: 'git-error', message: resolved.stderr.trim() || `git rev-parse --git-path hooks exited ${String(resolved.exitCode)}` } }
+    } else {
+      const reported = resolved.stdout.trim()
+      hooksDir = { path: reported === '' ? null : (isAbsolute(reported) ? reported : join(root, reported)) }
+    }
+    return hooksDir
+  }
+  const findHook = async (name: string): Promise<{ readonly path: string | null } | { readonly error: CommandError }> => {
+    const dir = await readHooksDir()
+    if ('error' in dir) return dir
+    if (dir.path === null) return { path: null }
+    const hookPath = join(dir.path, name)
+    let stat: Awaited<ReturnType<typeof deps.fs.stat>>
+    try { stat = await deps.fs.stat(hookPath) } catch { return { path: null } }
+    if (!stat.isFile()) return { path: null }
+    if (process.platform !== 'win32' && (stat.mode & 0o111) === 0) return { path: null }
+    return { path: hookPath }
+  }
+  const findWindowsShell = async (): Promise<string | null> => {
+    if (windowsShell !== undefined) return windowsShell
+    const candidates: string[] = []
+    const exec = await invoke(['git', '--exec-path'])
+    if (exec.ok && exec.exitCode === 0) {
+      const execPath = exec.stdout.trim()
+      if (execPath !== '') {
+        const prefix = dirname(dirname(dirname(execPath)))
+        candidates.push(join(prefix, 'bin', 'sh.exe'), join(prefix, 'usr', 'bin', 'sh.exe'))
+      }
+    }
+    for (const candidate of candidates) {
+      try {
+        const stat = await deps.fs.stat(candidate)
+        if (stat.isFile()) { windowsShell = candidate; return candidate }
+      } catch { /* try the next standard Git for Windows shell location */ }
+    }
+    windowsShell = null
+    return null
+  }
+  /** Execute the hook file directly for Git versions that predate `git hook
+   * run` (or lack its stdin option), resolving core.hooksPath through Git. */
+  const runHookFile = async (name: string, args: readonly string[], stdinData?: string): Promise<CommandError | null> => {
+    const hook = await findHook(name)
+    if ('error' in hook) return hook.error
+    if (hook.path === null) return null
+    const extra = { env: tempEnv, ...(stdinData !== undefined ? { data: stdinData } : {}) }
+    let outcome = await invoke([hook.path, ...args], extra)
+    if (!outcome.ok && outcome.error.code === 'git-unavailable' && process.platform === 'win32') {
+      const shell = await findWindowsShell()
+      if (shell !== null) outcome = await invoke([shell, hook.path, ...args], extra)
+    }
+    if (!outcome.ok) return outcome.error
+    if (outcome.exitCode === 0) return null
+    const detail = (outcome.stderr.trim() || outcome.stdout.trim()) || `exit ${String(outcome.exitCode)}`
+    return { code: 'git-error', message: `${name} hook failed: ${detail}` }
+  }
   /** Run a configured Git hook with the temporary index visible to it. */
-  const runHook = async (name: string, args: readonly string[]): Promise<CommandError | null> => {
-    const outcome = await invoke(['git', 'hook', 'run', '--ignore-missing', name, ...(args.length > 0 ? ['--', ...args] : [])], { env: tempEnv })
+  const runHook = async (name: string, args: readonly string[], stdinData?: string): Promise<CommandError | null> => {
+    const tools = await readHookTools()
+    if ('error' in tools) return tools.error
+    if (!tools.run || (stdinData !== undefined && !tools.stdin)) return runHookFile(name, args, stdinData)
+    let stdinArg: string | null = null
+    if (stdinData !== undefined) {
+      try {
+        await deps.fs.writeExclusive(rewriteFile, Buffer.from(stdinData, 'utf8'), 0o600)
+        stdinArg = rewriteFile
+      } catch (error) {
+        return { code: 'git-error', message: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    const outcome = await invoke([
+      'git', 'hook', 'run', '--ignore-missing',
+      ...(stdinArg === null ? [] : [`--to-stdin=${stdinArg}`]),
+      name, ...(args.length > 0 ? ['--', ...args] : []),
+    ], { env: tempEnv })
     if (!outcome.ok) return outcome.error
     if (outcome.exitCode === 0) return null
     const detail = (outcome.stderr.trim() || outcome.stdout.trim()) || `exit ${String(outcome.exitCode)}`
@@ -699,6 +811,17 @@ async function runIndexOnlyCommit(
     if ('error' in tree) return { ok: false, error: tree.error }
     const treeOid = tree.stdout.trim()
     if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(treeOid)) return { ok: false, error: { code: 'git-error', message: 'git write-tree returned no valid object id' } }
+    if (!amend) {
+      if (capturedOid === null) {
+        if (treeOid === EMPTY_TREE_OID) return { ok: false, error: { code: 'nothing-to-commit' } }
+      } else {
+        const headTree = await step(['git', 'rev-parse', '--verify', `${capturedOid}^{tree}`])
+        if ('error' in headTree) return { ok: false, error: headTree.error }
+        const headTreeOid = headTree.stdout.trim()
+        if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(headTreeOid)) return { ok: false, error: { code: 'git-error', message: 'git rev-parse returned no valid HEAD tree id' } }
+        if (treeOid === headTreeOid) return { ok: false, error: { code: 'nothing-to-commit' } }
+      }
+    }
 
     const authorEnv: Record<string, string> = {}
     let parents: string[] = capturedOid === null ? [] : [capturedOid]
@@ -738,6 +861,13 @@ async function runIndexOnlyCommit(
     if (commitTree.stdoutLossy || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(newOid)) {
       return { ok: false, error: { code: 'git-error', message: 'git commit-tree returned no valid commit id' } }
     }
+    // A merge or sequencer can also appear while hooks are running: publishing
+    // now would leave its HEAD marker behind or replace its merge parent.
+    const busyNow = await repositoryBusy(deps, root)
+    if ('error' in busyNow) return { ok: false, error: busyNow.error }
+    if (busyNow.busy) {
+      return { ok: false, error: { code: 'operation-in-progress', message: 'a merge, cherry-pick, revert or rebase started while preparing this commit; nothing was committed' } }
+    }
 
     // Re-check the checkout's symbolic identity too: a branch switch can leave
     // the old ref at the captured commit while HEAD now names another branch.
@@ -762,11 +892,17 @@ async function runIndexOnlyCommit(
     // Like git commit, post-commit runs after the ref moved and its exit code
     // does not turn the landed commit into a failed action.
     await runHook('post-commit', [])
+    if (amend && capturedOid !== null) {
+      // `git commit --amend` reports the rewrite after post-commit: arg `amend`
+      // and one `<old> <new>` line on stdin. Its exit code is advisory too.
+      await runHook('post-rewrite', ['amend'], `${capturedOid} ${newOid}\n`)
+    }
     return { ok: true, output: `[${headRef === null ? 'detached HEAD' : headRef.slice('refs/heads/'.length)} ${newOid.slice(0, 7)}] ${subject}` }
   } finally {
     await deps.fs.remove(indexFile).catch(() => undefined)
     await deps.fs.remove(messageFile).catch(() => undefined)
     await deps.fs.remove(finalMessageFile).catch(() => undefined)
+    await deps.fs.remove(rewriteFile).catch(() => undefined)
   }
 }
 

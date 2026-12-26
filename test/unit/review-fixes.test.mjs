@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './_tmp-ceiling.mjs'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFsDeps } from '../../lib/host/fs-deps.js'
@@ -48,6 +48,22 @@ function depsAt(dir, runner = gitRunner()) {
 const commitAction = (overrides = {}) => ({ kind: 'commit', message: 'selection', ...overrides })
 const flowAction = (dir, runner, action) => runFlowAction(depsAt(dir, runner), DEFAULT_CONFIG, { sessionId: SID, action })
 const actionOn = (dir, runner, action) => runAction(depsAt(dir, runner), DEFAULT_CONFIG, { sessionId: SID, action })
+
+/** A real Git runner reporting an older version, or refusing `git hook run` like pre-2.36 Git. */
+function versionedRunner(version, { rejectHookRun = false } = {}) {
+  const base = gitRunner()
+  return {
+    run(argv, opts) {
+      if (argv[0] === 'git' && argv[1] === 'version') {
+        return Promise.resolve({ exitCode: 0, stdout: `git version ${version}\n`, stderr: '', timedOut: false, cancelled: false, stdoutLossy: false })
+      }
+      if (rejectHookRun && argv[0] === 'git' && argv[1] === 'hook') {
+        return Promise.resolve({ exitCode: 1, stdout: '', stderr: "git: 'hook' is not a git command. See 'git --help'.\n", timedOut: false, cancelled: false, stdoutLossy: false })
+      }
+      return base.run(argv, opts)
+    },
+  }
+}
 
 test('openFile validates the resolved file extension and stays inside the root', async (t) => {
   const dir = await repo('gp-open-review-')
@@ -465,6 +481,136 @@ test('flow-finish refuses hotfix targeting develop even when remote HEAD points 
     assert.equal(res.error.code, 'invalid-name')
     assert.equal(out(dir, ['rev-parse', 'main']), mainBefore)
     assert.equal(tagExists(dir, 'v1.0.0'), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+async function busyRepo(kind) {
+  const dir = await repo(`gp-mixed-${kind}-`)
+  if (kind === 'revert') {
+    write(dir, 'a.txt', 'change\n')
+    await runGit(dir, ['commit', '-qam', 'change'])
+    const reverted = out(dir, ['rev-parse', 'HEAD'])
+    write(dir, 'a.txt', 'later\n')
+    await runGit(dir, ['commit', '-qam', 'later'])
+    let conflicted = false
+    try { await runGit(dir, ['revert', '--no-edit', reverted]) } catch { conflicted = true }
+    assert.equal(conflicted, true, 'fixture must create a revert conflict')
+    assert.equal(existsSync(join(dir, '.git', 'REVERT_HEAD')), true)
+  } else {
+    await runGit(dir, ['checkout', '-q', '-b', 'side'])
+    write(dir, 'a.txt', 'side\n')
+    await runGit(dir, ['commit', '-qam', 'side'])
+    await runGit(dir, ['checkout', '-q', 'main'])
+    write(dir, 'a.txt', 'main\n')
+    await runGit(dir, ['commit', '-qam', 'main'])
+    let conflicted = false
+    try {
+      await runGit(dir, kind === 'merge' ? ['merge', 'side'] : ['cherry-pick', 'side'])
+    } catch { conflicted = true }
+    assert.equal(conflicted, true, `fixture must create a ${kind} conflict`)
+    assert.equal(existsSync(join(dir, '.git', kind === 'merge' ? 'MERGE_HEAD' : 'CHERRY_PICK_HEAD')), true)
+  }
+  await runGit(dir, ['add', '--', 'a.txt'])
+  return dir
+}
+
+for (const [kind, marker] of [['merge', 'MERGE_HEAD'], ['cherry-pick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD']]) {
+  test(`mixed commit refuses while a ${kind} is in progress`, async () => {
+    const dir = await busyRepo(kind)
+    try {
+      const headBefore = out(dir, ['rev-parse', 'HEAD'])
+      const statusBefore = out(dir, ['status', '--porcelain=v1'])
+      const res = await actionOn(dir, undefined, commitAction({ indexOnly: ['a.txt'], paths: [] }))
+      assert.equal(res.ok, false, JSON.stringify(res))
+      assert.equal(res.error.code, 'operation-in-progress')
+      assert.equal(out(dir, ['rev-parse', 'HEAD']), headBefore)
+      assert.equal(out(dir, ['status', '--porcelain=v1']), statusBefore)
+      assert.equal(existsSync(join(dir, '.git', marker)), true, `${marker} remains for the operation's owner`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('mixed commit refuses an empty tree instead of creating a same-tree commit', async () => {
+  const dir = await repo('gp-mixed-empty-')
+  try {
+    const headBefore = out(dir, ['rev-parse', 'HEAD'])
+    const countBefore = out(dir, ['rev-list', '--count', 'HEAD'])
+    write(dir, 'a.txt', 'staged\n')
+    await runGit(dir, ['add', '--', 'a.txt'])
+    // A pre-commit hook can still rewrite the temporary index; the resulting
+    // tree must be compared with HEAD before publishing a new commit.
+    writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\ngit read-tree HEAD\n')
+    chmodSync(join(dir, '.git', 'hooks', 'pre-commit'), 0o755)
+    const res = await actionOn(dir, undefined, commitAction({ indexOnly: ['a.txt'], paths: [] }))
+    assert.equal(res.ok, false, JSON.stringify(res))
+    assert.equal(res.error.code, 'nothing-to-commit')
+    assert.equal(out(dir, ['rev-parse', 'HEAD']), headBefore)
+    assert.equal(out(dir, ['rev-list', '--count', 'HEAD']), countBefore)
+    assert.equal(out(dir, ['show', ':./a.txt']), 'staged', 'the real index keeps the staged change')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('mixed amend runs post-rewrite with the old and new commit ids', async () => {
+  const dir = await repo('gp-mixed-post-rewrite-')
+  try {
+    const old = out(dir, ['rev-parse', 'HEAD'])
+    const hook = join(dir, '.git', 'hooks', 'post-rewrite')
+    writeFileSync(hook, `#!/bin/sh\nprintf '%s' "$1" > '${dir}/rewrite.args'\ncat > '${dir}/rewrite.stdin'\n`)
+    chmodSync(hook, 0o755)
+    write(dir, 'a.txt', 'amended\n')
+    await runGit(dir, ['add', '--', 'a.txt'])
+    const res = await actionOn(dir, undefined, commitAction({ indexOnly: ['a.txt'], paths: [], amend: true, message: 'amended subject' }))
+    assert.equal(res.ok, true, JSON.stringify(res))
+    const next = out(dir, ['rev-parse', 'HEAD'])
+    assert.notEqual(next, old)
+    assert.equal(readFileSync(join(dir, 'rewrite.args'), 'utf8'), 'amend')
+    assert.equal(readFileSync(join(dir, 'rewrite.stdin'), 'utf8'), `${old} ${next}\n`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('mixed commit resolves configured hooks and runs them without git hook run', { skip: process.platform === 'win32' }, async () => {
+  const dir = await repo('gp-mixed-old-git-')
+  try {
+    await runGit(dir, ['config', 'core.hooksPath', '.githooks'])
+    mkdirSync(join(dir, '.githooks'))
+    const log = join(dir, 'hooks.log')
+    const pre = join(dir, '.githooks', 'pre-commit')
+    writeFileSync(pre, `#!/bin/sh\nprintf '%s\\n' pre-commit >> '${log}'\n`)
+    chmodSync(pre, 0o755)
+    write(dir, 'a.txt', 'staged\n')
+    await runGit(dir, ['add', '--', 'a.txt'])
+    const runner = versionedRunner('2.24.0', { rejectHookRun: true })
+    const res = await actionOn(dir, runner, commitAction({ indexOnly: ['a.txt'], paths: [] }))
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.equal(readFileSync(log, 'utf8').trim(), 'pre-commit')
+    assert.equal(out(dir, ['show', 'HEAD:a.txt']), 'staged')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('mixed amend feeds post-rewrite stdin when git hook run lacks --to-stdin', { skip: process.platform === 'win32' }, async () => {
+  const dir = await repo('gp-mixed-old-stdin-')
+  try {
+    const old = out(dir, ['rev-parse', 'HEAD'])
+    const hook = join(dir, '.git', 'hooks', 'post-rewrite')
+    writeFileSync(hook, `#!/bin/sh\nprintf '%s' "$1" > '${dir}/rewrite.args'\ncat > '${dir}/rewrite.stdin'\n`)
+    chmodSync(hook, 0o755)
+    write(dir, 'a.txt', 'amended\n')
+    await runGit(dir, ['add', '--', 'a.txt'])
+    const res = await actionOn(dir, versionedRunner('2.39.0'), commitAction({ indexOnly: ['a.txt'], paths: [], amend: true, message: 'amended' }))
+    assert.equal(res.ok, true, JSON.stringify(res))
+    const next = out(dir, ['rev-parse', 'HEAD'])
+    assert.equal(readFileSync(join(dir, 'rewrite.args'), 'utf8'), 'amend')
+    assert.equal(readFileSync(join(dir, 'rewrite.stdin'), 'utf8'), `${old} ${next}\n`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
