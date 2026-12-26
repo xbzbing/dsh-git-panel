@@ -26,6 +26,10 @@
  * layer of its own right (the branch drawer yields it to whatever dialog is
  * open above it: this listener is a capture one, so it would otherwise close
  * both layers from one keystroke).
+ *
+ * `busy` owns Escape without closing: an in-flight write keeps its dialog so
+ * its failure can still be shown. The owner's completion callback is unaffected
+ * — success closes a busy dialog by changing the state that mounted it.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
@@ -79,17 +83,30 @@ export function useDialogFocus(
   restoreRef?: RefObject<HTMLElement | null>,
   escape = true,
   restoreFocus?: () => void,
+  busy = false,
 ): void {
   const closeRef = useRef(onClose)
   const restoreFocusRef = useRef(restoreFocus)
-  useLayoutEffect(() => { closeRef.current = onClose; restoreFocusRef.current = restoreFocus })
+  const busyRef = useRef(busy)
+  const openerRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    closeRef.current = onClose
+    restoreFocusRef.current = restoreFocus
+    busyRef.current = busy
+  })
+  // Capture the opener before any layout effect can inert its background (the
+  // file-diff dialog inerts everything behind it in its own layout effect).
+  useLayoutEffect(() => {
+    openerRef.current = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  }, [])
 
   useEffect(() => {
     const root = containerRef.current
     // Only an overlay that owns Escape is marked as "above": the marker is what
     // a lower layer checks before claiming the keystroke for itself.
     if (escape) root?.setAttribute(OVERLAY_ATTR, '')
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     initialFocusRef?.current?.focus()
     const focusables = (): HTMLElement[] => {
       const root = containerRef.current
@@ -106,6 +123,9 @@ export function useDialogFocus(
         // (React, bubble phase) receive the key.
         if (event.target instanceof Element && event.target.closest('.gp-find') !== null) return
         event.stopPropagation()
+        // Consume the key while a write is in flight so neither this dialog nor
+        // a layer behind it is dismissed; only the owner may close on success.
+        if (busyRef.current) { event.preventDefault(); return }
         closeRef.current()
         return
       }
@@ -156,7 +176,39 @@ export function useDialogFocus(
       // the same commit that closes the dialog, so its node only exists now.
       if (restoreFocusRef.current !== undefined) restoreFocusRef.current()
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      else (restoreRef?.current ?? opener)?.focus()
+      else (restoreRef?.current ?? openerRef.current)?.focus()
     }
   }, [containerRef, initialFocusRef, restoreRef, escape])
+}
+
+/**
+ * Remove the rest of the page from the accessibility tree and tab order while
+ * a portaled modal is mounted. `inert` makes the dialog's `aria-modal` claim
+ * true: focus and assistive technology cannot reach siblings behind it.
+ *
+ * Every ancestor level up to `<body>` is covered, not just direct siblings, so
+ * a dialog portaled into a contained root works the same as one under body.
+ * Elements already inert keep their state; only the attribute this hook added
+ * is removed on unmount.
+ */
+export function useModalBackgroundInert(dialogRef: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined') return undefined
+    const root = dialogRef.current
+    if (root === null) return undefined
+    const marked: HTMLElement[] = []
+    let node: HTMLElement | null = root
+    while (node !== null && node !== document.body) {
+      const parent: HTMLElement | null = node.parentElement
+      if (parent === null) break
+      for (const sibling of parent.children) {
+        if (sibling === node || !(sibling instanceof HTMLElement)) continue
+        if (sibling.hasAttribute('inert')) continue
+        sibling.setAttribute('inert', '')
+        marked.push(sibling)
+      }
+      node = parent
+    }
+    return () => { for (const element of marked) element.removeAttribute('inert') }
+  }, [dialogRef])
 }

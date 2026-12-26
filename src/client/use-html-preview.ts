@@ -8,7 +8,7 @@
  * owns the object URL that decision implies. Pure document rewriting stays in
  * `html-pack.ts`.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GitPanelRemote } from './rpc.js'
 import { queryAs } from './rpc.js'
 import type { GitKey } from './locales.js'
@@ -100,10 +100,32 @@ export function useHtmlPreview(options: UseHtmlPreviewOptions): HtmlPreviewResul
   // file: a loopback GUI means the server and the reader share a disk.
   const canOpen = useMemo(() => canOpenLocally(typeof location === 'undefined' ? '' : location.hostname), [])
   const [openExternal, setOpenExternal] = useState<{ readonly busy: boolean; readonly error: string | null }>({ busy: false, error: null })
+  const openExternalBusy = useRef(false)
+  const openExternalSeq = useRef(0)
+  const latestFile = useRef(file)
+  latestFile.current = file
+  useEffect(() => {
+    openExternalSeq.current += 1
+    openExternalBusy.current = false
+    setOpenExternal((prev) => (prev.busy || prev.error !== null ? { busy: false, error: null } : prev))
+    return () => { openExternalSeq.current += 1 }
+  }, [file, sessionId])
   const openExternally = useCallback(async (): Promise<void> => {
-    if (file === null) return
+    if (file === null || openExternalBusy.current) return
+    const seq = ++openExternalSeq.current
+    openExternalBusy.current = true
     setOpenExternal({ busy: true, error: null })
-    const res = await remote.openFile({ sessionId, path: file.path })
+    let res: Awaited<ReturnType<GitPanelRemote['openFile']>>
+    try {
+      res = await remote.openFile({ sessionId, path: file.path })
+    } catch {
+      res = { ok: false, error: { code: 'git-error', message: 'openFile failed' } }
+    }
+    // Escape/backdrop are blocked while busy, but a file selection or parent
+    // unmount can still end this view. Only the exact file that started the
+    // request may consume its answer.
+    if (seq !== openExternalSeq.current || latestFile.current !== file) return
+    openExternalBusy.current = false
     if (res.ok) {
       // The page now lives in the system browser; leave the source view here so
       // nothing tries to mount a frame on top of a page that is being painted

@@ -40,6 +40,9 @@ export interface ComparePickerProps {
   readonly footer?: JSX.Element | null
   readonly onPick: (rev: string, label: string) => void
   readonly onClose: () => void
+  /** False while a diff overlay is above the picker: only the top dialog may
+   * advertise `aria-modal`. */
+  readonly modal?: boolean
   readonly t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
@@ -50,7 +53,7 @@ const OVERSCAN_PX = 240
 const LIST_INSET = 4
 
 /** The dialog: file line, filter box, the virtualized list and the key hints. */
-export function ComparePicker({ mode, title, path, candidates, loading, failed, footer, onPick, onClose, t }: ComparePickerProps): JSX.Element | null {
+export function ComparePicker({ mode, title, path, candidates, loading, failed, footer, onPick, onClose, modal = true, t }: ComparePickerProps): JSX.Element | null {
   const [needle, setNeedle] = useState('')
   const [cursor, setCursor] = useState(0)
   // One clock per mount: relative times do not tick while the picker is open.
@@ -178,6 +181,7 @@ export function ComparePicker({ mode, title, path, candidates, loading, failed, 
     icon: h(revision ? HistoryIcon : BranchIcon, { size: 15 }),
     portalKey: 'compare-picker',
     variant: 'gp-modal--picker',
+    modal,
     body: [
       h('div', { key: 'head', className: 'gp-compare__head' }, [
         h('div', { key: 'file', className: 'gp-compare__file', title: path }, [

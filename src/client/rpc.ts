@@ -105,6 +105,52 @@ function unwrap<T>(result: unknown): T | { ok: false; error: { code: string; mes
   return r.value as T
 }
 
+type RpcFailure = { ok: false; error: { code: string; message?: string } }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function malformed(message: string): RpcFailure {
+  return { ok: false, error: { code: 'transport', message } }
+}
+
+/**
+ * Validate one business envelope by endpoint. The transport layer only proves
+ * `{ ok, value }`; a successful transport can still carry no/mangled inner
+ * value. Return the original object on success so optional fields survive.
+ */
+function checkBusiness<T>(raw: unknown, success: (value: Record<string, unknown>) => boolean, what: string, allowUnmarked = false): T | RpcFailure {
+  if (!isRecord(raw)) return malformed(`malformed ${what} business result`)
+  if (raw.ok === false) {
+    if (!isRecord(raw.error) || typeof raw.error.code !== 'string') return malformed(`malformed ${what} error`)
+    return raw as unknown as RpcFailure
+  }
+  if (raw.ok === true && success(raw)) return raw as unknown as T
+  if (allowUnmarked && raw.ok === undefined && success(raw)) return raw as unknown as T
+  return raw.ok === true || allowUnmarked ? malformed(`malformed ${what} result`) : malformed(`missing ${what} result status`)
+}
+
+function validValue(raw: Record<string, unknown>): boolean {
+  return isRecord(raw.value)
+}
+
+function validSnapshot(raw: Record<string, unknown>): boolean {
+  return isRecord(raw.value) && typeof raw.value.root === 'string'
+}
+
+function validAction(raw: Record<string, unknown>): boolean {
+  if (raw.kind === 'tag-pushed') return true
+  return isRecord(raw.snapshot) && typeof raw.snapshot.root === 'string'
+}
+
+function validVersion(raw: Record<string, unknown>): boolean {
+  // version is the one endpoint whose success is the value itself, not a
+  // `{ ok: true, value }` business envelope. A typed business failure still
+  // arrives as `{ ok: false, error }`.
+  return typeof raw.current === 'string' && typeof raw.updateAvailable === 'boolean' && typeof raw.checkedRemote === 'boolean'
+}
+
 /** The bound Git panel remote face used by the client controller and views. */
 export interface GitPanelRemote {
   snapshot(request: GitSnapshotRequest, signal?: AbortSignal): Promise<GitSnapshotResult>
@@ -145,7 +191,12 @@ const remoteCache = new WeakMap<ClientCtx, GitPanelRemote>()
 export function gitPanelRemoteOf(ctx: ClientCtx): GitPanelRemote {
   const cached = remoteCache.get(ctx)
   if (cached !== undefined) return cached
-  const invoke = async <T>(method: RemoteMethod, request: unknown, signal?: AbortSignal): Promise<T | { ok: false; error: { code: string; message?: string } }> => {
+  const invoke = async <T>(
+    method: RemoteMethod,
+    request: unknown,
+    validate: (raw: unknown) => T | RpcFailure,
+    signal?: AbortSignal,
+  ): Promise<T | RpcFailure> => {
     const caller = callerOf(ctx)
     // No connection / a broken transport is not "git is missing": the codes are
     // kept apart so a blip never degrades the panel to the file browser or
@@ -153,7 +204,7 @@ export function gitPanelRemoteOf(ctx: ClientCtx): GitPanelRemote {
     if (caller === undefined) return { ok: false, error: { code: 'transport', message: 'no connection' } }
     try {
       const result = await caller(`${NS}/${method}`, { args: { request } }, signal)
-      return unwrap<T>(result)
+      return validate(unwrap<unknown>(result))
     } catch (error) {
       // An aborted call is a cancellation the caller asked for, not a broken
       // git, so it is typed as such. The controller's own abort (a repository
@@ -164,13 +215,13 @@ export function gitPanelRemoteOf(ctx: ClientCtx): GitPanelRemote {
     }
   }
   const remote: GitPanelRemote = {
-    snapshot: (request, signal) => invoke<GitSnapshotResult>('snapshot', request, signal) as Promise<GitSnapshotResult>,
-    run: (request, signal) => invoke<GitActionResult>('run', request, signal) as Promise<GitActionResult>,
-    query: (request, signal) => invoke<GitQueryResponse>('query', request, signal) as Promise<GitQueryResponse>,
-    suggest: (request, signal) => invoke<GitSuggestResult>('suggest', request, signal) as Promise<GitSuggestResult>,
-    version: (request, signal) => invoke<GitVersionInfo>('version', request, signal),
-    openFile: (request, signal) => invoke<GitOpenFileResult>('openFile', request, signal) as Promise<GitOpenFileResult>,
-    writeFile: (request, signal) => invoke<GitWriteFileResult>('writeFile', request, signal) as Promise<GitWriteFileResult>,
+    snapshot: (request, signal) => invoke('snapshot', request, (raw) => checkBusiness<GitSnapshotResult>(raw, validSnapshot, 'snapshot'), signal) as Promise<GitSnapshotResult>,
+    run: (request, signal) => invoke('run', request, (raw) => checkBusiness<GitActionResult>(raw, validAction, 'run'), signal) as Promise<GitActionResult>,
+    query: (request, signal) => invoke('query', request, (raw) => checkBusiness<GitQueryResponse>(raw, (v) => validValue(v) && typeof (v.value as Record<string, unknown>).kind === 'string', 'query'), signal) as Promise<GitQueryResponse>,
+    suggest: (request, signal) => invoke('suggest', request, (raw) => checkBusiness<GitSuggestResult>(raw, (v) => validValue(v) && typeof (v.value as Record<string, unknown>).message === 'string', 'suggest'), signal) as Promise<GitSuggestResult>,
+    version: (request, signal) => invoke<GitVersionInfo>('version', request, (raw) => checkBusiness<GitVersionInfo>(raw, validVersion, 'version', true), signal),
+    openFile: (request, signal) => invoke('openFile', request, (raw) => checkBusiness<GitOpenFileResult>(raw, (v) => typeof v.absolutePath === 'string', 'openFile'), signal) as Promise<GitOpenFileResult>,
+    writeFile: (request, signal) => invoke('writeFile', request, (raw) => checkBusiness<GitWriteFileResult>(raw, (v) => validValue(v) && (v.value as Record<string, unknown>).kind === 'file-content', 'writeFile'), signal) as Promise<GitWriteFileResult>,
   }
   remoteCache.set(ctx, remote)
   return remote

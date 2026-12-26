@@ -198,6 +198,11 @@ assert.equal(await page.locator('.gp-flow-btn').count(), 1, 'the host capability
 assert.equal((await page.locator('.gp-flow-btn').textContent()).trim(), 'Git Flow')
 
 await pickEntry(page, '开始 Feature')
+assert.equal(
+  await page.locator('.gp-modal--flow .gp-flow__field input').first().evaluate((input) => document.activeElement === input),
+  true,
+  'the start form opens with focus in its name field',
+)
 const basePicker = page.getByRole('button', { name: '根基 develop' })
 assert.equal(await basePicker.getAttribute('aria-expanded'), 'false', 'a feature defaults to develop')
 await basePicker.press('ArrowDown')
@@ -240,6 +245,11 @@ await submit(page)
 await page.waitForFunction(() => window.__gpFixture.releaseRun !== null)
 assert.match(await page.locator('.gp-modal--flow .gp-modal__overlay-label').textContent(), /正在开始/, 'the start reports what is running')
 assert.equal(await page.locator('.gp-modal--flow .gp-modal__close').isDisabled(), true, 'busy start cannot be dismissed')
+await page.keyboard.press('Escape')
+await page.keyboard.press('Escape')
+await flush(page)
+assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'Escape is consumed while the start write is in flight')
+assert.equal(await page.locator('.gp-modal--flow .gp-modal__overlay-label').count(), 1, 'the busy write still owns its dialog')
 await page.evaluate(() => {
   window.__gpFixture.holdRun = null
   window.__gpFixture.releaseRun()
@@ -366,6 +376,11 @@ await integrateDialog.waitFor({ state: 'hidden' })
 // ── 2. finish form: squash needs the forced-delete acknowledgement ─────────
 
 await pickEntry(page, '完成 Feature')
+assert.equal(
+  await page.locator('.gp-modal--flow .gp-flow__mode input').first().evaluate((input) => document.activeElement === input),
+  true,
+  'the finish form opens with focus in its first strategy field',
+)
 assert.equal(await page.locator('.gp-modal--flow .gp-modal__path').textContent(), '完成 Feature',
   'the finish bar carries the only title')
 const finishBody = await page.locator('.gp-modal--flow .gp-modal__form').textContent()
@@ -406,6 +421,7 @@ await flush(page)
 const remoteCard = remoteDeleteConfirm(page)
 assert.equal(await remoteCard.count(), 1, 'the remote delete asks a second time')
 assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'the finish form stays open behind the confirmation')
+assert.equal(await page.locator('[role="dialog"][aria-modal="true"]').count(), 1, 'only the top confirmation advertises aria-modal')
 assert.match(await remoteCard.textContent(), /origin\/feature\/login/, 'the confirmation names the remote ref')
 const remoteDanger = remoteCard.locator('.gp-btn--danger')
 assert.equal(await remoteDanger.isDisabled(), true, 'the acknowledgement is the only unlock')
@@ -415,6 +431,7 @@ await page.keyboard.press('Escape')
 await flush(page)
 assert.equal(await remoteCard.count(), 0, 'Escape closes only the confirmation')
 assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'the form keeps its choices')
+assert.equal(await page.locator('[role="dialog"][aria-modal="true"]').count(), 1, 'the form is the only modal again once the confirmation closes')
 await page.waitForFunction(() => document.activeElement?.classList.contains('gp-btn--danger') === true)
 await page.locator('.gp-modal--flow .gp-modal__footer .gp-btn:last-child').click()
 await flush(page)
@@ -616,6 +633,11 @@ await page.waitForFunction(() => window.__gpFixture.releaseRun !== null)
 assert.equal(await busyCard.locator('.gp-btn--danger').isDisabled(), true, 'busy confirm disabled')
 assert.equal(await busyCard.locator('.gp-modal__close').isDisabled(), true, 'busy close disabled')
 assert.match(await busyCard.locator('.gp-modal__overlay-label').textContent(), /正在完成/, 'the confirmation shows the running finish')
+await page.keyboard.press('Escape')
+await page.keyboard.press('Escape')
+await flush(page)
+assert.equal(await busyCard.count(), 1, 'Escape is consumed while the finish confirmation is busy')
+assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'and does not dismiss the form behind it')
 await page.evaluate(() => {
   window.__gpFixture.holdRun = null
   window.__gpFixture.releaseRun()
@@ -627,6 +649,32 @@ assert.equal((await actions(page)).length, before + 1, 'a double press reaches t
 await busyCard.locator('.gp-modal__footer .gp-btn').first().click()
 await flush(page)
 assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'cancelling the confirmation returns to the form')
+await page.locator('.gp-modal--flow .gp-modal__footer .gp-btn').first().click()
+await page.waitForFunction(() => document.querySelector('.gp-modal--flow') === null)
+
+// A failing start also keeps its error line after Escape is pressed while the
+// write runs: the dialog stays until the user dismisses it after the refusal.
+await pickEntry(page, '开始 Feature')
+const startFailBefore = (await actions(page)).length
+await page.locator('.gp-modal--flow .gp-flow__field input').first().fill('blocked')
+await page.evaluate(() => {
+  const fixture = window.__gpFixture
+  fixture.holdRun = { kind: 'flow-start' }
+  fixture.runFailure = { kind: 'flow-start', code: 'local-changes-block' }
+})
+await submit(page)
+await page.waitForFunction(() => window.__gpFixture.releaseRun !== null)
+await page.keyboard.press('Escape')
+await page.keyboard.press('Escape')
+await flush(page)
+assert.equal(await page.locator('.gp-modal--flow').count(), 1, 'a busy start is not dismissed by Escape, so its refusal can land visibly')
+await page.evaluate(() => {
+  window.__gpFixture.holdRun = null
+  window.__gpFixture.releaseRun()
+})
+await page.waitForFunction(() => document.querySelector('.gp-modal--flow .gp-feedback') !== null)
+assert.match(await page.locator('.gp-modal--flow .gp-feedback').textContent(), /未提交变更/, 'the refusal renders inside the still-open start form')
+assert.equal((await actions(page)).length, startFailBefore + 1, 'the failed start is written once')
 await page.locator('.gp-modal--flow .gp-modal__footer .gp-btn').first().click()
 await page.waitForFunction(() => document.querySelector('.gp-modal--flow') === null)
 await page.close()

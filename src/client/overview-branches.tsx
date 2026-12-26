@@ -247,7 +247,8 @@ function BranchSheet({ tree, treeError, activeRef, closed, cb, trees, lead }: {
   lead: JSX.Element | null
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
-  useDialogFocus(ref, cb.onClose, undefined, undefined, false)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+  useDialogFocus(ref, cb.onClose, closeRef, undefined, false)
   const sheet = h('div', {
     className: 'gp-sheet-backdrop',
     // Declares its stacking identity like every other overlay, so a dialog
@@ -258,7 +259,7 @@ function BranchSheet({ tree, treeError, activeRef, closed, cb, trees, lead }: {
   }, h('div', { ref, className: 'gp-sheet', role: 'dialog', 'aria-modal': true }, [
     h('div', { key: 'bar', className: 'gp-sheet__bar' }, [
       h('span', { key: 'title', className: 'gp-sheet__title' }, cb.t('overview.filterBranch')),
-      h('button', { key: 'close', type: 'button', className: 'gp-icon-btn gp-sheet__close', title: cb.t('common.close'), 'aria-label': cb.t('common.close'), onClick: cb.onClose }, h(CloseIcon, { size: 15 })),
+      h('button', { key: 'close', ref: closeRef, type: 'button', className: 'gp-icon-btn gp-sheet__close', title: cb.t('common.close'), 'aria-label': cb.t('common.close'), onClick: cb.onClose }, h(CloseIcon, { size: 15 })),
     ]),
     h('div', { key: 'body', className: 'gp-sheet__body' }, [
       lead,

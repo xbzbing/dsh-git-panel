@@ -818,6 +818,42 @@ try {
     const otherTab = await readSplit()
     assert.ok(otherTab !== null, 'the changes tab renders its own stacked divider')
     assert.ok(Math.abs(otherTab.ratio - 0.75) < 0.02, `the shared ratio carries to the other tab (got ${otherTab.ratio.toFixed(3)})`)
+    // The stacked separator is a focusable value control too: ArrowUp moves
+    // the split, End restores the dragged maximum, and the keyboard move
+    // persists the shared ratio like a released drag.
+    const splitKeyboard = await page.evaluate(async () => {
+      const visible = () => [...document.querySelectorAll('.gp-resizer--row')]
+        .find((node) => node.getBoundingClientRect().height > 0) ?? null
+      const el = visible()
+      if (el === null) return null
+      const initial = {
+        tabIndex: el.getAttribute('tabindex'), now: el.getAttribute('aria-valuenow'),
+        min: el.getAttribute('aria-valuemin'), max: el.getAttribute('aria-valuemax'),
+      }
+      el.focus()
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const afterUp = visible()
+      const moved = {
+        now: afterUp?.getAttribute('aria-valuenow'),
+        stored: localStorage.getItem('gp.stacked.split'),
+        focused: document.activeElement === afterUp,
+      }
+      afterUp?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const afterEnd = visible()
+      return {
+        initial, moved,
+        ended: { now: afterEnd?.getAttribute('aria-valuenow'), stored: localStorage.getItem('gp.stacked.split') },
+      }
+    })
+    assert.equal(splitKeyboard?.initial.tabIndex, '0', 'the stacked separator is focusable')
+    assert.equal(splitKeyboard?.initial.now, '75', 'its current value is the top-band percentage')
+    assert.equal(splitKeyboard?.initial.min, '30')
+    assert.equal(splitKeyboard?.initial.max, '75')
+    assert.deepEqual(splitKeyboard?.moved, { now: '70', stored: '70', focused: true },
+      'ArrowUp moves the split five points and persists it')
+    assert.deepEqual(splitKeyboard?.ended, { now: '75', stored: '75' }, 'End restores the maximum')
 
     // The commit message keeps the wide layout's editor height in stacked: the
     // sidebar is a PC surface, so the field is not compressed to the phone's

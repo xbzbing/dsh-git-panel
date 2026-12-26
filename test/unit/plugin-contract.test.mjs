@@ -187,6 +187,14 @@ test('install identity is consistent across manifest, patch row, bundle id', () 
   ], 'inject declares client package rows only, never a platform seed')
 })
 
+test('compatibility metadata does not advertise pre-admission releases', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.engines.dsh, pkg.dsh.compatibility.dsh,
+    'engines.dsh and the plugin compatibility range are the same admission range')
+  assert.equal(pkg.dsh.compatibility.dshReleases, undefined,
+    'no stale per-release compatible claims outside the admitted range')
+})
+
 test('client factory returns a plugin with apply + inject', () => {
   const handoff = loadClient()
   const plugin = handoff.factory(sandboxRequire())
