@@ -994,6 +994,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
       showWorkspaceName
         ? h('input', {
           key: 'cwname', type: 'text', className: `gp-cfg__textinput${workspaceNameInvalid ? ' gp-cfg__textinput--err' : ''}`,
+          'aria-label': t('cfg.cwNameLabel'),
           placeholder: t('cfg.cwNamePlaceholder'),
           value: workspaceName,
           disabled: busy || snap?.writable === false,

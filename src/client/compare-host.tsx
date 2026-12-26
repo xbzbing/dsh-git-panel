@@ -144,6 +144,7 @@ export function CompareHost({ remote, sessionId, request, compact, defaultDiffVi
     footer: loadMoreEl,
     onPick: (rev, label) => setPicked({ rev, label }),
     onClose,
+    modal: picked === null,
     t,
   })
 
@@ -218,12 +219,6 @@ function RevDiffOverlay(props: {
       setDataExpanded(expanded)
     })
   }, [remote, sessionId, path, rev, expanded])
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   return renderFileDiffModal({ path, rev, label }, {
     visible: true, data, error, mode, onMode: setMode, expanded, dataExpanded, onExpand: setExpanded,

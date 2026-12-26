@@ -1079,6 +1079,13 @@ const out = await page.evaluate(async (snap) => {
   result.diffFindCaseSensitiveHits = document.querySelectorAll('.gp-modal .gp-find-hit').length
   document.querySelector('.gp-modal .gp-find__case')?.click()
   await new Promise((r) => setTimeout(r, 60))
+  // A composing Escape belongs to the IME: the Find bar and the dialog behind
+  // it both stay, and the key's default is not cancelled.
+  const diffFindComposing = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })
+  diffFindInput?.dispatchEvent(diffFindComposing)
+  await new Promise((r) => setTimeout(r, 60))
+  result.diffFindImeStaysOpen = document.querySelector('.gp-modal .gp-find__input') !== null && document.querySelector('.gp-modal') !== null
+  result.diffFindImeNotPrevented = diffFindComposing.defaultPrevented === false
   diffFindInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await new Promise((r) => setTimeout(r, 60))
   result.diffFindClosedModalKept = document.querySelector('.gp-modal .gp-find__input') === null && document.querySelector('.gp-modal') !== null

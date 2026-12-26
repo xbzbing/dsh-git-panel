@@ -374,6 +374,7 @@ export const fr: Record<GitKey, string> = {
 
   'stash.title': 'Remiser les modifications actuelles',
   'stash.messagePlaceholder': 'Message de la remise (facultatif)',
+  'stash.messageLabel': 'Message de la remise',
   'stash.save': 'Remiser',
   'stash.section': 'Remises',
   'stash.onBranch': 'sur {branch}',
@@ -738,6 +739,7 @@ export const fr: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'Replier la liste après un changement de dépôt',
   'cfg.foldOnPickHint': 'Activé, choisir un dépôt replie la liste des dépôts et rend la place à l’arbre des branches ; désactivé, la liste reste ouverte pour changer rapidement et seule sa ligne de titre la replie. Les modifications enregistrées s’appliquent immédiatement.',
   'cfg.cwTitle': 'Fichier d’espace de travail',
+  'cfg.cwNameLabel': 'Nom du fichier d’espace de travail',
   'cfg.cwOff': 'Désactivé',
   'cfg.cwAuto': 'Détection automatique',
   'cfg.cwCustom': 'Fichier précis',

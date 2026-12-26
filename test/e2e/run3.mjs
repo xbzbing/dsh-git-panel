@@ -211,6 +211,8 @@ const out = await page.evaluate(async (snap) => {
   // and cycles inside it instead of escaping to the toolbar behind.
   const sheetRoot = document.querySelector('.gp-sheet')
   const inSheet = () => sheetRoot !== null && sheetRoot.contains(document.activeElement)
+  result.sheetInitialFocus = inSheet()
+  result.sheetInitialFocusIsClose = document.activeElement?.classList.contains('gp-sheet__close') ?? false
   const tab = () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
   result.sheetTabEnters = (() => { tab(); return inSheet() })()
   result.sheetTabTrapped = (() => {
@@ -318,9 +320,46 @@ const out = await page.evaluate(async (snap) => {
   result.ovDetailActionBtnHeight = [...document.querySelectorAll('.gp-detail__actions .gp-btn')]
     .map((b) => Math.round(b.getBoundingClientRect().height))
   result.ovfOverviewDrill = rootFits(panelRoot) && rootFits(document.querySelector('.gp-detail'))
+  // A detail file leaf is a keyboard button: Enter opens the same commit file
+  // diff dialog as the pointer, which is named, modal, and returns focus.
+  const detailLeaf = document.querySelector('.gp-detail__files .gp-tree-row:not(.gp-tree-row--dir)')
+  result.ovDetailLeafFocusable = detailLeaf !== null && detailLeaf.getAttribute('role') === 'button'
+    && detailLeaf.getAttribute('tabindex') === '0'
+  detailLeaf?.focus()
+  result.ovDetailLeafFocused = detailLeaf !== null && document.activeElement === detailLeaf
+  detailLeaf?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  await new Promise((r) => setTimeout(r, 300))
+  const detailModal = document.querySelector('.gp-modal')
+  result.ovDetailLeafModal = detailModal !== null && detailModal.getAttribute('role') === 'dialog'
+    && detailModal.getAttribute('aria-label') === 'index.ts'
+  result.ovDetailLeafModalFocus = document.activeElement?.classList.contains('gp-modal__close') === true
+  result.ovDetailLeafPanelInert = document.getElementById('panel')?.hasAttribute('inert') === true
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await new Promise((r) => setTimeout(r, 250))
+  result.ovDetailLeafModalClosed = document.querySelector('.gp-modal') === null
+  result.ovDetailLeafFocusRestored = document.activeElement === detailLeaf
   document.querySelector('.gp-subhead__back')?.click()
   await new Promise((r) => setTimeout(r, 300))
   result.ovBackToList = document.querySelector('.gp-overview--compact .gp-commit-row') !== null
+  // The compact/stacked commit row is a button of its own: focusable without a
+  // platform menu, and Enter / Space open the same detail a click does.
+  const spaceCommit = document.querySelector('.gp-commit-row')
+  result.ovCommitRowFocusable = spaceCommit?.getAttribute('role') === 'button' && spaceCommit?.getAttribute('tabindex') === '0'
+  spaceCommit?.focus()
+  spaceCommit?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+  await new Promise((r) => setTimeout(r, 300))
+  result.ovCommitRowSpaceDrills = document.querySelector('.gp-overview--compact .gp-detail') !== null
+    && document.querySelector('.gp-commit-row') === null
+  document.querySelector('.gp-subhead__back')?.click()
+  await new Promise((r) => setTimeout(r, 300))
+  const enterCommit = document.querySelector('.gp-commit-row')
+  enterCommit?.focus()
+  enterCommit?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  await new Promise((r) => setTimeout(r, 300))
+  result.ovCommitRowEnterDrills = document.querySelector('.gp-overview--compact .gp-detail') !== null
+    && document.querySelector('.gp-commit-row') === null
+  document.querySelector('.gp-subhead__back')?.click()
+  await new Promise((r) => setTimeout(r, 300))
 
   // Left-column status bar (compact renders it at the overview footer): the
   // GitHub repo link is dropped at this width (hideRepo = compact || tight),
@@ -610,6 +649,8 @@ try {
   assert.equal(out.ovfOverviewDrill, true, 'the commit detail pane fits without horizontal overflow')
   assert.equal(out.ovHasFilterButton, true, 'compact overview exposes a branch-filter button')
   assert.equal(out.sheetOpened, true, 'the branch filter opens as a bottom sheet')
+  assert.equal(out.sheetInitialFocus, true, 'opening the branch sheet moves focus into it')
+  assert.equal(out.sheetInitialFocusIsClose, true, 'the branch sheet starts on its close control')
   assert.equal(out.sheetTabEnters, true, 'the first Tab pulls focus from the toggle into the sheet')
   assert.equal(out.sheetTabTrapped, true, 'Tab cycles inside the sheet instead of escaping it')
   assert.equal(out.sheetFocusRestored, true, 'closing returns focus to the toggle that opened the sheet')
@@ -640,7 +681,17 @@ try {
   assert.equal(out.ovDetailHeadFits, true, 'the header row does not overflow its pane')
   assert.equal(out.ovDetailFilesNoSummary, true, 'compact does not repeat the summary inside the file list')
   assert.deepEqual(out.ovDetailActionBtnHeight, [30, 30, 30], 'compact commit ops keep one 30px height')
+  assert.equal(out.ovDetailLeafFocusable, true, 'a commit-detail file leaf is a focusable button')
+  assert.equal(out.ovDetailLeafFocused, true, 'its keyboard focus stays on the leaf')
+  assert.equal(out.ovDetailLeafModal, true, 'Enter opens the named commit file diff dialog')
+  assert.equal(out.ovDetailLeafModalFocus, true, 'focus moves into the dialog close control')
+  assert.equal(out.ovDetailLeafPanelInert, true, 'the panel behind the dialog is inert')
+  assert.equal(out.ovDetailLeafModalClosed, true, 'Escape closes the commit file diff dialog')
+  assert.equal(out.ovDetailLeafFocusRestored, true, 'closing returns focus to the file leaf that opened it')
   assert.equal(out.ovBackToList, true, 'back returns to the commit list')
+  assert.equal(out.ovCommitRowFocusable, true, 'the compact/stacked commit row is a focusable button')
+  assert.equal(out.ovCommitRowSpaceDrills, true, 'Space on the compact commit row opens its detail')
+  assert.equal(out.ovCommitRowEnterDrills, true, 'Enter on the compact commit row opens its detail')
   assert.equal(out.statusBarShown, true, 'the overview renders a left-column status bar')
   assert.equal(out.statusRepoHref, null, 'the compact status bar drops the GitHub repo link (narrow-panel rule)')
   assert.equal(out.statusRepoNewTab, false, 'so there is no repo link to open in a tab')

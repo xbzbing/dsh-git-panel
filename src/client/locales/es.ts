@@ -374,6 +374,7 @@ export const es: Record<GitKey, string> = {
 
   'stash.title': 'Guardar provisionalmente los cambios actuales',
   'stash.messagePlaceholder': 'Mensaje del guardado provisional (opcional)',
+  'stash.messageLabel': 'Mensaje del guardado provisional',
   'stash.save': 'Guardar',
   'stash.section': 'Guardados provisionales',
   'stash.onBranch': 'en {branch}',
@@ -738,6 +739,7 @@ export const es: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'Contraer la lista al cambiar de repositorio',
   'cfg.foldOnPickHint': 'Activado, elegir un repositorio contrae la lista de repositorios y devuelve el espacio al árbol de ramas; desactivado, la lista queda abierta para cambiar rápido y solo su fila de título la contrae. Los cambios guardados se aplican de inmediato.',
   'cfg.cwTitle': 'Archivo de área de trabajo',
+  'cfg.cwNameLabel': 'Nombre del archivo de área de trabajo',
   'cfg.cwOff': 'Desactivado',
   'cfg.cwAuto': 'Detección automática',
   'cfg.cwCustom': 'Archivo concreto',

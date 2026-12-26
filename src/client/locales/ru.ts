@@ -374,6 +374,7 @@ export const ru: Record<GitKey, string> = {
 
   'stash.title': 'Спрятать текущие изменения',
   'stash.messagePlaceholder': 'Сообщение (необязательно)',
+  'stash.messageLabel': 'Сообщение',
   'stash.save': 'Спрятать',
   'stash.section': 'Тайник',
   'stash.onBranch': 'в {branch}',
@@ -738,6 +739,7 @@ export const ru: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'Сворачивать список после смены репозитория',
   'cfg.foldOnPickHint': 'Если включено, выбор репозитория сворачивает список репозиториев и возвращает место дереву веток; если выключено, список остаётся открытым для быстрой смены и сворачивается только по строке заголовка. Сохранённые изменения применяются сразу.',
   'cfg.cwTitle': 'Файл рабочей области',
+  'cfg.cwNameLabel': 'Имя файла рабочей области',
   'cfg.cwOff': 'Выкл.',
   'cfg.cwAuto': 'Автоопределение',
   'cfg.cwCustom': 'Указать файл',

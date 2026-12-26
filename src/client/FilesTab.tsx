@@ -1327,6 +1327,7 @@ function HeavyPreviewModal(props: {
   ])
   return renderModalShell({
     onClose: props.onCancel,
+    busy: props.opening,
     title: props.path,
     portalKey: 'file-heavy-preview',
     body,

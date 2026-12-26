@@ -188,6 +188,11 @@ export interface ModalShellProps {
   /** Take focus on open, keep Tab inside, restore it on close
    * (`useDialogFocus`): for a dialog raised over another focus-trapping one. */
   trapFocus?: boolean
+  /** Initial focus while `trapFocus` is on; defaults to the close control. */
+  initialFocusRef?: RefObject<HTMLElement | null>
+  /** Whether this layer claims `aria-modal` (default true). A dialog under
+   * another open layer passes false so only the topmost one is modal. */
+  modal?: boolean
   /** Stable return target, read on close when an async completion changes the opener. */
   restoreFocusRef?: RefObject<HTMLElement | null>
   /** Override restoration when opening and closing a dialog are scoped to a menu trigger. */
@@ -214,7 +219,7 @@ export function renderModalShell(props: ModalShellProps): JSX.Element | null {
   return h(ModalShell, { ...props, key: props.portalKey })
 }
 
-function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, busyLabel, overlay, portalKey, container, trapFocus, restoreFocusRef, restoreFocus, variant, contained = false, t }: ModalShellProps): JSX.Element {
+function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, busyLabel, overlay, portalKey, container, trapFocus, initialFocusRef, modal: modalProp, restoreFocusRef, restoreFocus, variant, contained = false, t }: ModalShellProps): JSX.Element {
   // Busy is declared, never inferred: an overlay only exists for dialogs that
   // also pass a label, and inferring from it left reset/revert/tag-delete
   // dismissible mid-flight (their error line then had no dialog to render in).
@@ -224,19 +229,27 @@ function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, 
   const frameRef = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
   // Escape stays with this shell (it knows about `busy`) unless it traps focus:
-  // then the shared hook owns Tab, focus restore and the key, starting on the
-  // safe button.
-  useDialogFocus(frameRef, onClose, trapFocus === true ? closeRef : undefined, restoreFocusRef, trapFocus === true, restoreFocus)
+  // then the shared hook owns Tab, focus restore and the key.
+  useDialogFocus(
+    frameRef,
+    onClose,
+    trapFocus === true ? (initialFocusRef ?? closeRef) : undefined,
+    restoreFocusRef,
+    trapFocus === true,
+    restoreFocus,
+    busy,
+  )
   useLayoutEffect(() => {
     // A dialog that opens with focus still on the page leaves a keyboard user
     // tabbing through the content behind it (and screen readers announce nothing
     // new). Forms start in their input, confirmations on the safe button.
     if (trapFocus === true) return
     const root = frameRef.current
-    const target = root?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select')
+    const target = initialFocusRef?.current
+      ?? root?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select')
       ?? root?.querySelector<HTMLElement>('.gp-modal__footer .gp-btn')
     target?.focus()
-  }, [trapFocus])
+  }, [trapFocus, initialFocusRef])
   useEffect(() => {
     // A focus-trapping shell gets Escape from `useDialogFocus` instead.
     if (trapFocus === true) return undefined
@@ -245,8 +258,10 @@ function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, 
     // on top of its picker), the key belongs to that one — both listeners are on
     // `document`, so without this check one keystroke closes both layers.
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || busy) return
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       if (!isTopOverlay(backdropRef.current)) return
+      if (e.target instanceof Element && e.target.closest('.gp-find') !== null) return
+      if (busy) { e.preventDefault(); e.stopPropagation(); return }
       onClose()
     }
     document.addEventListener('keydown', onKey)
@@ -259,7 +274,7 @@ function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, 
     // Escape handler (the branch drawer) can yield the keystroke to it.
     [OVERLAY_ATTR]: '',
     onClick: (e: { target: unknown; currentTarget: unknown }) => { if (!busy && e.target === e.currentTarget) onClose() },
-  }, h('div', { ref: frameRef, className: `gp-modal gp-modal--sm${variant === undefined ? '' : ` ${variant}`}`, role: 'dialog', 'aria-modal': true, 'aria-label': title }, [
+  }, h('div', { ref: frameRef, className: `gp-modal gp-modal--sm${variant === undefined ? '' : ` ${variant}`}`, role: 'dialog', 'aria-modal': modalProp === false ? undefined : true, 'aria-label': title }, [
     h('div', { key: 'bar', className: 'gp-modal__bar' }, [
       icon !== undefined ? h('span', { key: 'ic', className: 'gp-modal__fileicon' }, icon) : null,
       h('span', { key: 'title', className: 'gp-modal__path' }, title),
