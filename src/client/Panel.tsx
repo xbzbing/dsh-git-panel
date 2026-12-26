@@ -161,6 +161,13 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     subscribeRepoSelection,
     () => (sessionId === undefined ? '' : selectedRepo(sessionId)),
   )
+  // Monotonic scope token for asynchronous action replies. A→B→A must count
+  // as two switches even though the final selector equals the starting one.
+  const actionScopeRef = useRef({ key: `${sessionId ?? ''}\u0000${repo}`, version: 0 })
+  const actionScopeKey = `${sessionId ?? ''}\u0000${repo}`
+  if (actionScopeRef.current.key !== actionScopeKey) {
+    actionScopeRef.current = { key: actionScopeKey, version: actionScopeRef.current.version + 1 }
+  }
   // The font stepper writes through the settings form; without it the control
   // would silently no-op, so it is not rendered at all.
   const fontWritable = hasConfigForms(ctx)
@@ -273,7 +280,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   }, [view])
   // A repository switch that would move the file browser away from an unsaved
   // edit waits here for the user's answer.
-  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
+  const [pendingLeave, setPendingLeave] = useState<{ readonly sessionId: string; readonly repo: string; readonly next: string } | null>(null)
 
   // One discovery result per session, even with the pill and both panel seats
   // mounted. The visible pill keeps following when this panel is absent.
@@ -312,6 +319,12 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // filter rows the user never asked about here.
     setRepoQuery('')
   }, [sessionId])
+  // A confirmation belongs to the exact session + checkout selection that
+  // opened it. If either moves (including another panel changing the pick),
+  // the prompt closes instead of letting its confirmation act on the new one.
+  useEffect(() => {
+    setPendingLeave((current) => current !== null && (current.sessionId !== sessionId || current.repo !== repo) ? null : current)
+  }, [sessionId, repo])
   // The body goes inert for the switch (the sample on screen belongs to the
   // previous checkout while every write is already tagged with the next one),
   // which drops focus to the document; hand it back to the control that held
@@ -451,6 +464,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // that already switched repositories would both paint the old tree and
     // bump the generation, discarding the refresh the switch had started.
     const startedRepo = repo
+    const startedScope = actionScopeRef.current.version
     const worktreeStart = action.kind === 'flow-start' && action.worktree === true
     const result = await repoRemote.run({ sessionId, action })
     // A worktree start adds a checkout and the host already dropped its
@@ -462,20 +476,23 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     // the read being in flight is what makes the repair keep the pick instead of
     // judging it against rows that predate the checkout (ADR-0038).
     if (worktreeStart) refetchRepos()
+    const controller = controllerFor(sessionId)
+    const scopeChanged = actionScopeRef.current.version !== startedScope
     if (result.ok) {
       // An isolated tag push only changes the remote; there is no sample to publish.
-      if (result.kind === 'tag-pushed') return { ok: true }
+      if (result.kind === 'tag-pushed') {
+        return { ok: true, ...(scopeChanged || controller.getRepo() !== startedRepo ? { switched: true as const } : {}) }
+      }
       // Land the panel on the checkout the request created — that is the
       // workspace the user asked for (ADR-0035).
       const created = worktreeStart ? result.createdCheckout : undefined
       const switchedTo = created?.selector
       if (switchedTo !== undefined) switchRepo(switchedTo, { persist: true, intent: true })
-      const controller = controllerFor(sessionId)
-      if (controller.getRepo() !== startedRepo) {
+      if (scopeChanged || controller.getRepo() !== startedRepo) {
         // The switch above (or a manual one) already owns the refresh: `setRepo`
         // starts it, so asking again here would only add a round-trip.
         if (switchedTo === undefined) void controller.refresh()
-        return { ok: true }
+        return { ok: true, switched: true }
       }
       // The run already returned a fresh snapshot; feed it to the controller
       // instead of triggering another git round-trip. It also rides back to the
@@ -490,9 +507,13 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (action.kind === 'branch-checkout' && action.stashMessage !== undefined) setWorktreeGen((n) => n + 1)
     // Only this checkout can have changed: keep the other checkouts' remembered
     // samples replayable (that is what makes switching back instant).
-    const controller = controllerFor(sessionId)
     if (controller.getRepo() === startedRepo) void controller.refreshRepo()
-    return { ok: false, error: opErrorText(result.error.code, result.error.message, t), errorCode: result.error.code }
+    return {
+      ok: false,
+      error: opErrorText(result.error.code, result.error.message, t),
+      errorCode: result.error.code,
+      ...(scopeChanged || controller.getRepo() !== startedRepo ? { switched: true as const } : {}),
+    }
   }
 
   const adjustFont = (delta: FontDelta): void => {
@@ -897,12 +918,13 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // asks the same question in the files tab).
   const chooseRepoGuarded = (next: string): void => {
     if (hasSession(sessionId) && next !== repo && filesRootPick(sessionId, filesFollow) === null && hasUnsavedEdit(sessionId)) {
-      setPendingLeave(() => () => chooseRepo(next))
+      setPendingLeave({ sessionId, repo, next })
       return
     }
     chooseRepo(next)
   }
   const leaveEditModal = pendingLeave === null || !hasSession(sessionId)
+    || pendingLeave.sessionId !== sessionId || pendingLeave.repo !== repo
     ? null
     : renderConfirmModal({
       title: t('files.editDiscardTitle'),
@@ -912,10 +934,11 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
       error: null,
       onClose: () => setPendingLeave(null),
       onConfirm: () => {
-        const proceed = pendingLeave
+        if (pendingLeave.sessionId !== sessionId || pendingLeave.repo !== repo) { setPendingLeave(null); return }
+        const next = pendingLeave.next
         setPendingLeave(null)
-        discardUnsavedEdit(sessionId)
-        proceed()
+        discardUnsavedEdit(pendingLeave.sessionId)
+        chooseRepo(next)
       },
       t,
     })
@@ -935,22 +958,38 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   // lands after the session switched would ask with the new session's cwd about
   // the old one's setting.
   const workspaceTimers = useRef<readonly ReturnType<typeof setTimeout>[]>([])
-  useEffect(() => () => {
-    for (const timer of workspaceTimers.current) clearTimeout(timer)
-    workspaceTimers.current = []
+  const workspaceEnableGen = useRef(0)
+  const workspaceScopeRef = useRef(sessionId)
+  workspaceScopeRef.current = sessionId
+  useEffect(() => {
+    workspaceEnableGen.current += 1
+    return () => {
+      // Invalidate replies and timer callbacks from the session being left,
+      // then release its pending timers; a late reply must not install new
+      // handles after this cleanup.
+      workspaceEnableGen.current += 1
+      for (const timer of workspaceTimers.current) clearTimeout(timer)
+      workspaceTimers.current = []
+    }
   }, [sessionId])
   const enableWorkspace = (): void => {
     if (repoWorkspaceEnabling) return
+    const scopeSession = sessionId
+    const token = ++workspaceEnableGen.current
     setRepoWorkspaceFailed(false)
     setRepoWorkspaceEnabling(true)
     void writePanelConfigField(ctx, 'codeWorkspace', 'auto').then((ok) => {
+      if (token !== workspaceEnableGen.current || workspaceScopeRef.current !== scopeSession) return
       setRepoWorkspaceEnabling(false)
       if (!ok) {
         setRepoWorkspaceFailed(true)
         return
       }
+      for (const timer of workspaceTimers.current) clearTimeout(timer)
       workspaceTimers.current = [400, 1500].map((delay) =>
-        setTimeout(refetchRepos, delay))
+        setTimeout(() => {
+          if (token === workspaceEnableGen.current && workspaceScopeRef.current === scopeSession) refetchRepos()
+        }, delay))
     })
   }
   const retryWorkspace = (): void => {

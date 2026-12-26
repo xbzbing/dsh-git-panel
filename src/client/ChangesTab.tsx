@@ -131,6 +131,10 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const { queryVisible, queryKey } = useGitQuerySignal(sessionId, visible, snapshot.root)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [message, setMessage] = useState('')
+  // Latest draft/selection/remote scope, checked after asynchronous replies.
+  const pendingScope = useRef({ remote, selected, message })
+  pendingScope.current = { remote, selected, message }
+  const suggestSeq = useRef(0)
   const [amend, setAmend] = useState(false)
   const [actionBusy, setBusy] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
@@ -176,7 +180,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   // Drives the expand-bar wording ("已展开" + collapse); a fresh mount starts
   // capped even if the controller kept its fullChanges mode.
   const [listExpanded, setListExpanded] = useState(false)
-  const { stashes, diffPath, diffData, expanded, diffExpanded, showDiff } = useChangesData(
+  const { stashes, diffPath, diffData, expanded, diffExpanded, showDiff, diffError, retryDiff } = useChangesData(
     remote, sessionId, snapshot, queryVisible, () => setError(t('error.generic')), queryKey,
   )
   const [diffMode, setDiffMode] = useState<DiffMode>(() => snapshot.defaultDiffView)
@@ -196,6 +200,15 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const [suggesting, setSuggesting] = useState(false)
   const [armedSuggest, setArmedSuggest] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // A repository switch gives the next scope a fresh suggestion lifecycle; an
+  // older request may still settle, but it belongs to the scope it started in.
+  useEffect(() => {
+    suggestSeq.current += 1
+    setSuggesting(false)
+    setArmedSuggest(false)
+    return () => { suggestSeq.current += 1 }
+  }, [remote])
   // Snapshot-derived banners are dismissible until their text changes.
   const dismissedNotices = useDismissedNotices()
   // Compact drill-in: 'list' shows the change list + commit box, 'diff' the
@@ -521,6 +534,9 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     setNotice(null)
     try {
       const result = await onAction(action)
+      // The action worked (or failed) in a scope this tab already left. Neither
+      // its success cleanup nor its error belongs to the new draft.
+      if (result.switched) return false
       if (!result.ok) { setError(result.error ?? t('error.generic')); return false }
       return true
     } catch (e) {
@@ -578,8 +594,15 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     setError(null)
     setNotice(null)
     setChainPhase('commit')
+    let stale = false
+    const scopedAction = async (act: GitAction): Promise<ActionReply> => {
+      const reply = await onAction(act)
+      if (reply.switched) stale = true
+      return reply
+    }
     try {
-      const result = await runCommitPush(onAction, action, snapshot, { amend, onPhase: setChainPhase }, t('error.generic'))
+      const result = await runCommitPush(scopedAction, action, snapshot, { amend, onPhase: setChainPhase }, t('error.generic'))
+      if (stale) return
       if (result.committed) finishCommit()
       if (result.error !== undefined) {
         // The commit half's own error stands alone; a failed push gets the
@@ -591,6 +614,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         setNotice(t('commit.pushPartial', { reason: skipReasonText(result.skip, result.behind ?? 0) }))
       }
     } catch (e) {
+      if (stale) return
       setError(e instanceof Error ? e.message : t('error.generic'))
     } finally {
       chainInFlight.current = false
@@ -708,11 +732,17 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     setArmedSuggest(false)
     // Selection keys carry a :s/:w side suffix; the suggestion scopes to bare paths.
     const paths = selected.size > 0 ? [...new Set([...selected].map((k) => pathOfKey(k)))] : undefined
+    const seq = ++suggestSeq.current
+    const started = pendingScope.current
     setSuggesting(true)
     setError(null)
     setNotice(null)
     try {
       const res = await remote.suggest({ sessionId, ...(paths && paths.length > 0 ? { paths } : {}) })
+      const current = pendingScope.current
+      if (seq !== suggestSeq.current || current.remote !== started.remote || current.selected !== started.selected || current.message !== started.message) {
+        return
+      }
       if (res.ok) {
         setMessage(res.value.message)
         if (res.value.truncated === true) setNotice(t('commit.suggestTruncated'))
@@ -721,9 +751,12 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         setError(suggestErrorText(res.error.code, res.error.message))
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('error.generic'))
+      const current = pendingScope.current
+      if (seq === suggestSeq.current && current.remote === started.remote && current.selected === started.selected && current.message === started.message) {
+        setError(e instanceof Error ? e.message : t('error.generic'))
+      }
     } finally {
-      setSuggesting(false)
+      if (seq === suggestSeq.current) setSuggesting(false)
     }
   }
 
@@ -1111,7 +1144,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   ]
 
   const diffBlock = h(ChangesDiffPane, {
-    diffPath, diffData, summary,
+    diffPath, diffData, diffError, onRetryDiff: retryDiff, summary,
     card: diffCard,
     mode: { options: diffModes, current: effDiffMode, onChange: setDiffMode },
     copy: { feedback: pathCopy.feedback, onCopy: () => pathCopy.copy() },

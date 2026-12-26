@@ -37,6 +37,9 @@ interface ChangesDiffPaneProps {
   /** The open diff target, or null when no file is selected. */
   readonly diffPath: { readonly path: string; readonly base: 'worktree' | 'staged' } | null
   readonly diffData: { readonly text: string; readonly newLines: number; readonly truncated?: boolean } | null
+  /** The last read failed; previous diffData (if any) remains on screen. */
+  readonly diffError?: boolean
+  readonly onRetryDiff?: () => void
   readonly summary: { readonly add: number; readonly del: number } | null
   readonly card: DiffCard
   readonly mode: DiffModeSwitch
@@ -62,7 +65,7 @@ interface ChangesDiffPaneProps {
 
 /** The diff area. `keys` stay on the returned nodes so React reuses them. */
 export function ChangesDiffPane(props: ChangesDiffPaneProps): JSX.Element {
-  const { diffPath, diffData, summary, card, mode: modeSwitch, copy, expanded, diffExpanded, compact, queryVisible, remote, sessionId, t, onToggleExpand, onBackToList, review, onOpenReviewView } = props
+  const { diffPath, diffData, diffError = false, onRetryDiff, summary, card, mode: modeSwitch, copy, expanded, diffExpanded, compact, queryVisible, remote, sessionId, t, onToggleExpand, onBackToList, review, onOpenReviewView } = props
   const { visible: cardOpen, cardRef } = card
   return diffPath === null
     ? h('div', { className: 'gp-empty' }, t('changes.selectFile'))
@@ -164,8 +167,19 @@ export function ChangesDiffPane(props: ChangesDiffPaneProps): JSX.Element {
         }
         return [back, path, sum, expand, reviewBtn, modalBtn, modes, cardClose]
       })()),
+      diffError && diffData !== null
+        ? h('div', { key: 'diff-error', className: 'gp-feedback gp-diff__error-bar', role: 'alert' }, [
+          t('overview.diffFailed'),
+          ...(onRetryDiff === undefined ? [] : [h('button', { key: 'retry', type: 'button', className: 'gp-btn', onClick: onRetryDiff }, t('common.retry'))]),
+        ])
+        : null,
       diffData === null
-        ? h('div', { key: 'scroll', className: 'gp-diff__scroll' }, h('div', { className: 'gp-empty' }, t('common.loading')))
+        ? diffError
+          ? h('div', { key: 'scroll', className: 'gp-diff__scroll' }, h('div', { className: 'gp-empty gp-diff__error', role: 'alert' }, [
+            t('overview.diffFailed'),
+            ...(onRetryDiff === undefined ? [] : [h('button', { key: 'retry', type: 'button', className: 'gp-btn', onClick: onRetryDiff }, t('common.retry'))]),
+          ]))
+          : h('div', { key: 'scroll', className: 'gp-diff__scroll' }, h('div', { className: 'gp-empty' }, t('common.loading')))
         : h(DiffView, { key: 'diff', visible: queryVisible, text: diffData.text, mode: modeSwitch.current, path: diffPath.path, remote, sessionId, base: diffPath.base, expanded: diffExpanded, truncated: diffData.truncated === true, newLines: diffData.newLines, ...(review === undefined ? {} : { review }), t }),
     ])
 }

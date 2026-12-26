@@ -23,7 +23,7 @@ import type { FileState } from './files-preview.js'
 import { checkJson, checkXml, checkedLanguageFor, editAvailability, editBlockKey, editorLanguageFor, inferIndentUnit, toEditBuffer, type EditAvailability } from './edit-buffer.js'
 import { editorChunkIfLoaded, FileEditor, loadEditorChunk, type EditorChunk, type EditorHandle } from './FileEditor.js'
 import { opErrorText, renderConfirmModal } from './ops-modals.js'
-import { newDraftId, registerEditMount, restoreStashedDraft, type EditDraft, type EditMount } from './edit-store.js'
+import { announceDraftSaved, newDraftId, registerEditMount, restoreStashedDraft, subscribeDraftSaved, takeDraftSaved, type DraftSavedEvent, type EditDraft, type EditMount } from './edit-store.js'
 import { renderDetachedNote, renderEditNotice, type EditNotice } from './edit-notice.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import { withRepo } from './repo-select.js'
@@ -57,6 +57,8 @@ export interface FileEditApi {
   readonly draft: EditDraft | null
   readonly dirty: boolean
   readonly saving: boolean
+  /** A conflict reload is in flight: editing and saving are locked until it settles. */
+  readonly reloading: boolean
   readonly starting: boolean
   /** The browser has moved to another root since the draft was read. */
   readonly detached: boolean
@@ -116,6 +118,7 @@ export function useFileEdit(options: {
   const [draft, setDraft] = useState<EditDraft | null>(restored.current)
   const [dirty, setDirty] = useState(restored.current?.dirty === true)
   const [saving, setSaving] = useState(false)
+  const [reloading, setReloading] = useState(false)
   const [starting, setStarting] = useState(false)
   const [chunk, setChunk] = useState<EditorChunk | null>(() => editorChunkIfLoaded())
   const [notice, setNotice] = useState<EditNotice | null>(null)
@@ -128,7 +131,9 @@ export function useFileEdit(options: {
   // Synchronous twin of `saving`: two clicks in one frame must not send two
   // writes, and a leave asked mid-save is parked here until the answer.
   const savingRef = useRef(false)
+  const reloadingRef = useRef(false)
   const afterSaveRef = useRef<(() => void) | null>(null)
+  const saveSource = useRef(Symbol('edit-save-source'))
   const live = useRef(options)
   // An unresolved address does not erase a root already observed for the
   // same selector (e.g. while the panel waits for a replacement sample).
@@ -225,6 +230,33 @@ export function useFileEdit(options: {
 
   const currentText = useCallback((): string => handleRef.current?.getText() ?? draftRef.current?.text ?? '', [])
 
+  // A second mount can restore this draft from the stash before the first
+  // mount's write reply arrives. Apply that success here only when the text is
+  // still exactly what the write sent; newer typing stays the user's draft.
+  useEffect(() => {
+    const handleSaved = (event: DraftSavedEvent): void => {
+      const current = draftRef.current
+      if (current === null || current.id !== event.draftId) return
+      // This mount owns the draft now; consume the receipt even when newer
+      // text makes the saved version inapplicable to it.
+      takeDraftSaved(event.draftId)
+      if (currentText() !== event.submittedText) return
+      const location = live.current
+      const saved = event.value
+      if (draftRootMoved(current, location) || wrongReceiptRoot(current, saved.root)
+        || (saved.root === undefined && draftRootMoved(current, location))) return
+      leaveRef.current()
+      if (current.rootKey === location.rootKey && !draftRootMoved(current, location)) location.onSaved(saved, true)
+    }
+    const unsubscribe = subscribeDraftSaved(handleSaved)
+    const current = draftRef.current
+    if (current !== null) {
+      const receipt = takeDraftSaved(current.id)
+      if (receipt !== null) handleSaved(receipt)
+    }
+    return unsubscribe
+  }, [currentText])
+
   const snapshot = useCallback((): EditDraft | null => {
     const current = draftRef.current
     if (current === null) return null
@@ -236,7 +268,7 @@ export function useFileEdit(options: {
 
   const guard = useCallback((proceed: () => void) => {
     if (draftRef.current === null) { proceed(); return }
-    if (savingRef.current) { afterSaveRef.current = proceed; return }
+    if (savingRef.current || reloadingRef.current) { afterSaveRef.current = proceed; return }
     if (!dirtyRef.current) { leave(); proceed(); return }
     setConfirm({ kind: 'discard', proceed })
   }, [leave])
@@ -245,7 +277,7 @@ export function useFileEdit(options: {
 
   const write = useCallback(async (base: string, skipCheck: boolean): Promise<void> => {
     const current = draftRef.current
-    if (current === null || savingRef.current || draftRootMoved(current, live.current)) return
+    if (current === null || savingRef.current || reloadingRef.current || draftRootMoved(current, live.current)) return
     const text = currentText()
     if (!skipCheck) {
       const language = checkedLanguageFor(current.path)
@@ -275,7 +307,10 @@ export function useFileEdit(options: {
     // selector moved while the request was in flight. Keep the draft then.
     const saved = res.ok && !wrongReceiptRoot(current, res.value.root)
       && !(res.value.root === undefined && draftRootMoved(current, location)) ? res.value : null
-    if (saved !== null) live.current.onWritten()
+    if (saved !== null) {
+      live.current.onWritten()
+      announceDraftSaved(sessionId, current.id, text, saved, saveSource.current)
+    }
     // The draft that sent this write was left meanwhile (dropped, discarded
     // from the panel, or replaced by a new edit of the same path).
     if (draftRef.current?.id !== current.id) { after?.(); return }
@@ -307,31 +342,69 @@ export function useFileEdit(options: {
 
   const reload = useCallback(async () => {
     const current = draftRef.current
-    if (current === null || savingRef.current || draftRootMoved(current, live.current)) return
-    const res = await editRemote(current).query({
-      sessionId, query: {
-        kind: 'file-content', path: current.path, includeLineChanges: true,
-        ...(current.rootPath !== null ? { expectedRoot: current.rootPath } : {}),
-      },
-    })
-    const fc = queryAs(res, 'file-content')
-    if (draftRef.current?.id !== current.id) return
-    if (draftRootMoved(current, live.current) || wrongReceiptRoot(current, fc?.root) || (!res.ok && res.error.code === 'invalid-repo')) {
-      setNotice({ kind: 'root-unavailable' })
-      return
-    }
-    if (fc === null || fc.content === undefined || fc.sha256 === undefined || fc.edit === undefined || !fc.edit.ok) {
-      setNotice(res.ok || res.error.code !== 'file-not-found' ? { kind: 'error', text: t('files.editReloadFailed') } : { kind: 'gone' })
-      return
-    }
-    const baseline = toEditBuffer(fc.content)
-    setDraft({ ...current, baseSha256: fc.sha256, baseline, eol: fc.edit.eol, bom: fc.edit.bom, text: baseline, dirty: false })
-    handleRef.current?.replaceAll(baseline, baseline)
+    if (current === null || savingRef.current || reloadingRef.current || draftRootMoved(current, live.current)) return
+    const startedText = currentText()
+    reloadingRef.current = true
+    setReloading(true)
     setNotice(null)
-    // A detached draft's file is not on screen: the preview keeps the root
-    // the browser shows.
-    if (current.rootKey === live.current.rootKey) live.current.onSaved(fc, false)
-  }, [sessionId, t])
+    let applied = false
+    try {
+      let res: Awaited<ReturnType<GitPanelRemote['query']>>
+      try {
+        res = await editRemote(current).query({
+          sessionId, query: {
+            kind: 'file-content', path: current.path, includeLineChanges: true,
+            ...(current.rootPath !== null ? { expectedRoot: current.rootPath } : {}),
+          },
+        })
+      } catch {
+        if (draftRef.current?.id === current.id) setNotice({ kind: 'error', text: t('files.editReloadFailed') })
+        return
+      }
+      const fc = queryAs(res, 'file-content')
+      if (draftRef.current?.id !== current.id) return
+      if (draftRootMoved(current, live.current) || wrongReceiptRoot(current, fc?.root) || (!res.ok && res.error.code === 'invalid-repo')) {
+        setNotice({ kind: 'root-unavailable' })
+        return
+      }
+      if (fc === null || fc.content === undefined || fc.sha256 === undefined || fc.edit === undefined || !fc.edit.ok) {
+        setNotice(res.ok || res.error.code !== 'file-not-found' ? { kind: 'error', text: t('files.editReloadFailed') } : { kind: 'gone' })
+        return
+      }
+      if (currentText() !== startedText) {
+        // A newer input must win over a stale reload even if a programmatic
+        // editor change bypassed readOnly; keep the draft and ask again later.
+        setNotice({ kind: 'error', text: t('files.editReloadFailed') })
+        return
+      }
+      const baseline = toEditBuffer(fc.content)
+      setDraft({ ...current, baseSha256: fc.sha256, baseline, eol: fc.edit.eol, bom: fc.edit.bom, text: baseline, dirty: false })
+      setDirty(false)
+      dirtyRef.current = false
+      handleRef.current?.replaceAll(baseline, baseline)
+      setNotice(null)
+      applied = true
+      // A detached draft's file is not on screen: the preview keeps the root
+      // the browser shows.
+      if (current.rootKey === live.current.rootKey) live.current.onSaved(fc, false)
+    } finally {
+      reloadingRef.current = false
+      setReloading(false)
+      const after = afterSaveRef.current
+      afterSaveRef.current = null
+      if (after !== null) {
+        if (applied || draftRef.current === null) {
+          leaveRef.current()
+          after()
+        } else if (!dirtyRef.current) {
+          leaveRef.current()
+          after()
+        } else {
+          setConfirm({ kind: 'discard', proceed: after })
+        }
+      }
+    }
+  }, [currentText, sessionId, t])
 
   const copyText = copy.copy
   const copyDraft = useCallback(() => { copyText(currentText()) }, [copyText, currentText])
@@ -364,7 +437,7 @@ export function useFileEdit(options: {
       indentUnit,
       // Read-only while a save is in flight and while a dialog asks about
       // this draft: neither may race a keystroke into the buffer.
-      wrap, readOnly: saving || confirm !== null, dirty, eol: draft.eol, bom: draft.bom, hidden,
+      wrap, readOnly: saving || reloading || confirm !== null, dirty, eol: draft.eol, bom: draft.bom, hidden,
       handleRef, onUnmount, onDirty, onSave: save, t,
     })
   }
@@ -407,7 +480,7 @@ export function useFileEdit(options: {
   const availability = options.allowEdit ? editAvailability(file) : { state: 'hidden' as const }
   return {
     availability,
-    draft, dirty, saving, starting, detached, rootMoved,
+    draft, dirty, saving, reloading, starting, detached, rootMoved,
     start, cancel, save, guard, drop: leave, snapshot, currentText,
     editorNode, noticeNode, confirmNode,
   }

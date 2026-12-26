@@ -13,6 +13,7 @@
  * - A `beforeunload` prompt is armed while any draft anywhere is unsaved.
  */
 import type { GitPanelRemote } from './rpc.js'
+import type { GitQueryResult } from './types.js'
 
 /** One file being edited. `text` / `selection` are refreshed from the editor
  * whenever the draft is stashed; the editor itself is the live copy. */
@@ -58,6 +59,16 @@ interface Mount {
 
 const mounts = new Map<symbol, Mount>()
 const stashed = new Map<string, EditDraft>()
+type SavedFile = Extract<GitQueryResult, { kind: 'file-content' }>
+/** A write finished for a draft. Other mounts (including one that restored the
+ * same draft from the stash) apply it unless their own text has moved on. */
+export interface DraftSavedEvent {
+  readonly draftId: number
+  readonly submittedText: string
+  readonly value: SavedFile
+}
+const saveListeners = new Map<symbol, (event: DraftSavedEvent) => void>()
+const savedReceipts = new Map<number, DraftSavedEvent>()
 let armed = false
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -162,6 +173,53 @@ export function takeStashedDraft(sessionId: string): EditDraft | null {
 }
 
 /**
+ * Announce a successful write by draft id. A parked copy is clean now only
+ * when it is still the exact text that was sent; a newer edited stash keeps
+ * its own unsaved state. Mounted copies subscribed to the draft are notified
+ * separately, so restoring the draft before the reply arrives cannot leave a
+ * stale dirty draft behind.
+ */
+export function announceDraftSaved(
+  sessionId: string,
+  draftId: number,
+  submittedText: string,
+  value: SavedFile,
+  source: symbol,
+): void {
+  const parked = stashed.get(sessionId)
+  if (parked !== undefined && parked.id === draftId && parked.text === submittedText) {
+    stashed.delete(sessionId)
+    syncUnloadPrompt()
+  }
+  const event: DraftSavedEvent = { draftId, submittedText, value }
+  savedReceipts.delete(draftId)
+  savedReceipts.set(draftId, event)
+  while (savedReceipts.size > 32) {
+    const oldest = savedReceipts.keys().next()
+    if (oldest.done === true) break
+    savedReceipts.delete(oldest.value)
+  }
+  for (const [token, listener] of [...saveListeners]) {
+    if (token !== source) listener(event)
+  }
+}
+
+/** A save that landed before a restoring mount subscribed. */
+export function takeDraftSaved(draftId: number): DraftSavedEvent | null {
+  const event = savedReceipts.get(draftId)
+  if (event === undefined) return null
+  savedReceipts.delete(draftId)
+  return event
+}
+
+/** Subscribe one mounted editor to saves completed by another mount. */
+export function subscribeDraftSaved(listener: (event: DraftSavedEvent) => void): () => void {
+  const token = Symbol('edit-save-listener')
+  saveListeners.set(token, listener)
+  return () => { saveListeners.delete(token) }
+}
+
+/**
  * The parked draft as a mount restoring `restoreSelected` may take it: only
  * back into the selection it was made on. A clean draft that no longer matches
  * is expired browser state and is dropped; a dirty one still owns its unsaved
@@ -182,5 +240,7 @@ export function restoreStashedDraft(sessionId: string, restoreSelected: string |
 export function resetEditStore(): void {
   mounts.clear()
   stashed.clear()
+  saveListeners.clear()
+  savedReceipts.clear()
   syncUnloadPrompt()
 }

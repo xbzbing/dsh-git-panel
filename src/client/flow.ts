@@ -109,7 +109,7 @@ export interface FlowBases {
 export function flowBases(local: readonly string[], defaultBranch: string | null): FlowBases {
   const names = new Set(local)
   const preferred = defaultBranch !== null && names.has(defaultBranch) ? defaultBranch : null
-  const main = (preferred !== null && MAIN_CANDIDATES.includes(preferred) ? preferred : null)
+  const main = (preferred !== null && preferred !== DEVELOP_BRANCH && MAIN_CANDIDATES.includes(preferred) ? preferred : null)
     ?? MAIN_CANDIDATES.find((name) => names.has(name))
     ?? preferred
   return { develop: names.has(DEVELOP_BRANCH) ? DEVELOP_BRANCH : null, main }
@@ -122,7 +122,7 @@ export function flowMainlines(local: readonly string[], defaultBranch: string | 
   const names = new Set(local)
   const lines = MAIN_CANDIDATES.filter((name) => names.has(name))
   const resolved = flowBases(local, defaultBranch).main
-  if (resolved !== null && !lines.includes(resolved)) lines.push(resolved)
+  if (resolved !== null && resolved !== DEVELOP_BRANCH && !lines.includes(resolved)) lines.push(resolved)
   return lines
 }
 

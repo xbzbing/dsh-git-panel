@@ -160,8 +160,7 @@ export class GitController {
           // That says nothing about the repository, so the last good sample
           // stays on screen, flagged; only a session with nothing read yet
           // reports the failure.
-          if (this.lastReady !== undefined) this.publishStale()
-          else this.setView({ state: 'error', error: { code: 'transport' } })
+          this.transportFailed()
         } else if (result.error.code === 'git-unavailable') {
           // git not installed → file-browser-only degrade; `isGitRepo` decides
           // whether the panel surfaces the "git not installed" notice.
@@ -176,8 +175,7 @@ export class GitController {
       })
       .catch((error: unknown) => {
         if (this.disposed || requestGeneration !== this.requestGeneration) return
-        if (this.lastReady !== undefined) this.publishStale()
-        else this.setView({ state: 'error', error: { code: 'transport', detail: error instanceof Error ? error.message : String(error) } })
+        this.transportFailed(error instanceof Error ? error.message : String(error))
       })
       .finally(() => {
         // A switch may already own the slot with a newer sample: it schedules
@@ -282,6 +280,11 @@ export class GitController {
       // than blank the panel (the same rule the poll path follows).
       this.lastReady = cached
       this.publish({ state: 'ready', snapshot: cached }, this.unreadySignal())
+    } else {
+      // No replayable sample does not mean the old checkout is still ready:
+      // close the query gate before the new snapshot lands, or visible leaves
+      // would query the new repository against the old root/head/filter.
+      this.publish(this.view, this.unreadySignal())
     }
     return this.refresh()
   }
@@ -342,6 +345,21 @@ export class GitController {
     this.publish(view, this.unreadySignal())
   }
 
+  /** A broken connection keeps an established view; it must not revive a
+   * sample invalidated by a deterministic host answer or replace that answer
+   * with a bare transport error. */
+  private transportFailed(detail?: string): void {
+    if (this.lastReady !== undefined) {
+      this.publishStale()
+      return
+    }
+    if (this.view.state === 'error' || this.view.state === 'no-cwd') {
+      this.publish(this.view, this.unreadySignal())
+      return
+    }
+    this.setView({ state: 'error', error: { code: 'transport', ...(detail !== undefined ? { detail } : {}) } })
+  }
+
   private unreadySignal(): GitQuerySignal {
     return this.querySignal.ready ? { ...this.querySignal, ready: false } : this.querySignal
   }
@@ -361,6 +379,9 @@ export class GitController {
   }
 
   private setView(view: Exclude<GitView, { state: 'ready' }>): void {
+    // A deterministic answer replaces the old checkout's eligibility for stale
+    // replay. `lastReady` is only re-armed by a real snapshot publish.
+    this.lastReady = undefined
     this.viewRepo = this.repo
     this.publish(view, this.unreadySignal())
   }
