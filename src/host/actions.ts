@@ -19,6 +19,14 @@ interface CommandPlan {
 }
 type PlanResult = CommandPlan | { readonly error: GitErrorCode; readonly message?: string }
 
+const KNOWN_ACTION_KINDS = new Set<string>([
+  'stage', 'stage-all', 'unstage', 'unstage-all', 'discard', 'discard-all', 'commit',
+  'branch-checkout', 'fetch', 'pull-ff', 'pull-merge', 'push', 'publish', 'set-upstream',
+  'tag-create', 'tag-delete', 'tag-push', 'branch-delete', 'branch-delete-remote',
+  'branch-create', 'branch-merge', 'cherry-pick', 'stash-push', 'stash-apply', 'stash-pop',
+  'stash-drop', 'revert', 'reset', 'commit-checkout', 'flow-start', 'flow-finish', 'flow-integrate',
+])
+
 function withPaths(prefixes: readonly (readonly string[])[], paths: readonly string[]): PlanResult {
   if (paths.length === 0) return { error: 'invalid-path', message: 'no paths given' }
   for (const path of paths) {
@@ -260,6 +268,8 @@ export function planAction(action: GitAction, unborn: boolean): PlanResult {
       // runner before planning (flow-ops.ts), which needs probes and a
       // multi-step sequence rather than one argv.
       return { error: 'git-error', message: 'flow actions are executed by the flow runner' }
+    default:
+      return { error: 'invalid-name', message: 'unknown action kind' }
   }
 }
 
@@ -491,34 +501,118 @@ async function runIndexOnlyCommit(
     if (!isSafePath(path)) return { ok: false, error: { code: 'invalid-path', message: `unsafe path: ${path}` } }
   }
   if (indexOnly.length === 0) return { ok: false, error: { code: 'invalid-path', message: 'indexOnly needs at least one path' } }
+  const message = action.message.trim()
+  const amend = action.amend === true
+  if (message === '' && !amend) return { ok: false, error: { code: 'empty-message' } }
   const indexOnlySet = new Set(indexOnly)
   const worktreePaths = paths.filter((path) => !indexOnlySet.has(path))
   const indexFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.index`)
-  const env = { GIT_INDEX_FILE: indexFile }
+  const messageFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.message`)
+  const finalMessageFile = join(tmpdir(), `dsh-git-panel-${randomUUID()}.message`)
+  const tempEnv = { GIT_INDEX_FILE: indexFile }
+  type CommandError = Extract<GitActionResult, { ok: false }>['error']
+  type Invoked = { readonly ok: true; readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly stdoutLossy: boolean } | { readonly ok: false; readonly error: CommandError }
+
+  const invoke = async (
+    argv: readonly string[],
+    options?: { readonly data?: string; readonly env?: Readonly<Record<string, string>> },
+  ): Promise<Invoked> => {
+    const extra = options?.data === undefined && options?.env === undefined
+      ? undefined
+      : { ...(options?.data !== undefined ? { data: options.data } : {}), ...(options?.env !== undefined ? { env: options.env } : {}) }
+    const outcome = await runCommand(deps.run, argv, root, 'commit-index', signal, extra)
+    if ('failure' in outcome) {
+      return { ok: false, error: { code: 'git-unavailable', message: outcome.failure instanceof Error ? outcome.failure.message : String(outcome.failure) } }
+    }
+    if (outcome.run.cancelled) return { ok: false, error: { code: 'cancelled' } }
+    if (outcome.run.timedOut) return { ok: false, error: { code: 'timeout' } }
+    return {
+      ok: true,
+      exitCode: outcome.run.exitCode ?? -1,
+      stdout: outcome.run.stdout,
+      stderr: outcome.run.stderr,
+      stdoutLossy: outcome.run.stdoutLossy,
+    }
+  }
 
   /** Run one step of the commit and turn a broken run into a wire error. */
   const step = async (
     argv: readonly string[],
-    extra?: { readonly data?: string; readonly env?: boolean },
-  ): Promise<{ stdout: string } | { error: Extract<GitActionResult, { ok: false }>['error'] }> => {
-    const outcome = await runCommand(
-      deps.run, argv, root, 'commit-index', signal,
-      extra?.data === undefined && extra?.env !== true ? undefined : { ...(extra?.data !== undefined ? { data: extra.data } : {}), ...(extra?.env === true ? { env } : {}) },
-    )
-    if ('failure' in outcome) {
-      return { error: { code: 'git-unavailable', message: outcome.failure instanceof Error ? outcome.failure.message : String(outcome.failure) } }
-    }
-    if (outcome.run.cancelled) return { error: { code: 'cancelled' } }
-    if (outcome.run.timedOut) return { error: { code: 'timeout' } }
-    if (outcome.run.exitCode !== 0) {
-      const failure = classifyActionFailure(outcome.run.stdout, outcome.run.stderr, outcome.run.exitCode ?? -1)
+    extra?: { readonly data?: string; readonly env?: Readonly<Record<string, string>> },
+  ): Promise<{ stdout: string } | { error: CommandError }> => {
+    const outcome = await invoke(argv, extra)
+    if (!outcome.ok) return { error: outcome.error }
+    if (outcome.exitCode !== 0) {
+      const failure = classifyActionFailure(outcome.stdout, outcome.stderr, outcome.exitCode)
       return { error: { code: failure.code, message: failure.message } }
     }
-    return { stdout: outcome.run.stdout }
+    return { stdout: outcome.stdout }
+  }
+
+  /** Run a configured Git hook with the temporary index visible to it. */
+  const runHook = async (name: string, args: readonly string[]): Promise<CommandError | null> => {
+    const outcome = await invoke(['git', 'hook', 'run', '--ignore-missing', name, ...(args.length > 0 ? ['--', ...args] : [])], { env: tempEnv })
+    if (!outcome.ok) return outcome.error
+    if (outcome.exitCode === 0) return null
+    const detail = (outcome.stderr.trim() || outcome.stdout.trim()) || `exit ${String(outcome.exitCode)}`
+    return { code: 'git-error', message: `${name} hook failed: ${detail}` }
   }
 
   try {
-    const base = await step(['git', 'read-tree', unborn ? '--empty' : 'HEAD'], { env: true })
+    // Capture the identity and commit this operation starts from before any
+    // write. The final update-ref below is conditional on this exact commit;
+    // a temporary index seeded from an old HEAD or moved under another actor's
+    // commit would otherwise commit a tree that reverses their changes.
+    const symbolic = await invoke(['git', 'symbolic-ref', '--quiet', 'HEAD'])
+    if (!symbolic.ok) return { ok: false, error: symbolic.error }
+    let headRef: string | null = null
+    if (symbolic.exitCode === 0) {
+      const ref = symbolic.stdout.trim()
+      if (symbolic.stdoutLossy || !ref.startsWith('refs/heads/') || !isSafeBranchName(ref.slice('refs/heads/'.length))) {
+        return { ok: false, error: { code: 'git-error', message: 'HEAD names an unusable branch' } }
+      }
+      headRef = ref
+    } else if (symbolic.exitCode !== 1 || symbolic.stdout.trim() !== '' || symbolic.stderr.trim() !== '') {
+      return { ok: false, error: { code: 'git-error', message: symbolic.stderr.trim() || `git symbolic-ref HEAD exited ${String(symbolic.exitCode)}` } }
+    }
+    const head = await invoke(['git', 'rev-parse', '--verify', '--quiet', 'HEAD'])
+    if (!head.ok) return { ok: false, error: head.error }
+    let capturedOid: string | null
+    if (head.exitCode === 0) {
+      const oid = head.stdout.trim()
+      if (head.stdoutLossy || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(oid)) {
+        return { ok: false, error: { code: 'git-error', message: 'HEAD probe returned no valid commit id' } }
+      }
+      capturedOid = oid
+    } else if (head.exitCode === 1 && head.stdout.trim() === '' && head.stderr.trim() === '') {
+      capturedOid = null
+    } else {
+      return { ok: false, error: { code: 'git-error', message: head.stderr.trim() || `git rev-parse HEAD exited ${String(head.exitCode)}` } }
+    }
+    if ((capturedOid === null) !== unborn) {
+      return { ok: false, error: { code: 'git-error', message: 'HEAD changed before the commit was prepared; refresh and retry' } }
+    }
+    if (amend && capturedOid === null) return { ok: false, error: { code: 'git-error', message: 'cannot amend without an existing commit' } }
+
+    // For an amend the replacement must keep the original author and parents;
+    // its new tree comes from the temporary index. Read the raw commit so the
+    // message and identities are not reinterpreted by a log format.
+    let originalHeaders = ''
+    let originalMessage = ''
+    if (amend && capturedOid !== null) {
+      const raw = await invoke(['git', 'cat-file', 'commit', capturedOid])
+      if (!raw.ok) return { ok: false, error: raw.error }
+      if (raw.exitCode !== 0) {
+        const failure = classifyActionFailure(raw.stdout, raw.stderr, raw.exitCode)
+        return { ok: false, error: { code: failure.code, message: failure.message } }
+      }
+      if (raw.stdoutLossy) return { ok: false, error: { code: 'git-error', message: 'existing commit message exceeded the output limit' } }
+      const split = raw.stdout.indexOf('\n\n')
+      originalHeaders = split === -1 ? raw.stdout : raw.stdout.slice(0, split)
+      originalMessage = split === -1 ? '' : raw.stdout.slice(split + 2)
+    }
+
+    const base = await step(['git', 'read-tree', capturedOid ?? '--empty'], { env: tempEnv })
     if ('error' in base) return { ok: false, error: base.error }
 
     // Whole-file side: stage from the work tree into the real index (the
@@ -532,7 +626,7 @@ async function runIndexOnlyCommit(
     if ('error' in listed) return { ok: false, error: listed.error }
     const lines = listed.stdout.split('\0').filter((record) => record !== '')
     if (lines.length > 0) {
-      const applied = await step(['git', 'update-index', '-z', '--index-info'], { data: listed.stdout, env: true })
+    const applied = await step(['git', 'update-index', '-z', '--index-info'], { data: listed.stdout, env: tempEnv })
       if ('error' in applied) return { ok: false, error: applied.error }
     }
     const present = new Set(lines.map((record) => record.slice(record.indexOf('\t') + 1)))
@@ -542,12 +636,14 @@ async function runIndexOnlyCommit(
     // dropped explicitly or the commit would keep the deleted file.
     const missing = [...new Set([...worktreePaths, ...indexOnly])].filter((path) => !present.has(path))
     if (missing.length > 0) {
-      const removed = await step(['git', 'update-index', '--force-remove', '--', ...missing], { env: true })
+      const removed = await step(['git', 'update-index', '--force-remove', '--', ...missing], { env: tempEnv })
       if ('error' in removed) return { ok: false, error: removed.error }
     }
     // A staged rename carries its deletion on the old path, which the path list
     // may not mention (the list is keyed by the new path): drop it too, or the
     // commit would keep both sides.
+    // Detected against the real index: the temporary one was seeded from HEAD
+    // and cannot see the staged old→new rename that must drop the old path.
     const renamed = await step(['git', 'diff', '--cached', '--name-status', '-z', '-M', '--', ...indexOnly])
     if ('error' in renamed) return { ok: false, error: renamed.error }
     const fields = renamed.stdout.split('\0').filter((field) => field !== '')
@@ -559,19 +655,118 @@ async function runIndexOnlyCommit(
       if (from !== undefined && !indexOnlySet.has(from)) oldPaths.push(from)
     }
     if (oldPaths.length > 0) {
-      const dropped = await step(['git', 'update-index', '--force-remove', '--', ...oldPaths], { env: true })
+      const dropped = await step(['git', 'update-index', '--force-remove', '--', ...oldPaths], { env: tempEnv })
       if ('error' in dropped) return { ok: false, error: dropped.error }
     }
 
-    const message = action.message.trim()
-    const amendFlag = action.amend === true ? ['--amend'] : []
-    // amend + empty message: reuse the previous message (no TTY for an editor).
-    const msgArgs = message === '' ? ['--no-edit'] : ['-m', message]
-    const committed = await step(['git', 'commit', ...amendFlag, ...msgArgs], { env: true })
-    if ('error' in committed) return { ok: false, error: committed.error }
-    return { ok: true, output: committed.stdout.trim() }
+    // The native commit hooks run against the temporary index. The message
+    // file is substituted for the temporary index and read back after the
+    // hooks, just as `git commit` does.
+    const hookFailure = await runHook('pre-commit', [])
+    if (hookFailure !== null) return { ok: false, error: hookFailure }
+    const initialMessage = message === '' ? originalMessage : action.message
+    try {
+      await deps.fs.writeExclusive(messageFile, Buffer.from(initialMessage, 'utf8'), 0o600)
+    } catch (error) {
+      return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : String(error) } }
+    }
+    const prepareArgs = amend && capturedOid !== null ? [messageFile, 'commit', capturedOid] : [messageFile, 'message']
+    const prepareFailure = await runHook('prepare-commit-msg', prepareArgs)
+    if (prepareFailure !== null) return { ok: false, error: prepareFailure }
+    const commitMsgFailure = await runHook('commit-msg', [messageFile])
+    if (commitMsgFailure !== null) return { ok: false, error: commitMsgFailure }
+    let prepared: string
+    try {
+      prepared = (await deps.fs.readFile(messageFile)).toString('utf8')
+    } catch (error) {
+      return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : String(error) } }
+    }
+    const stripped = await invoke(['git', 'stripspace'], { data: prepared })
+    if (!stripped.ok) return { ok: false, error: stripped.error }
+    if (stripped.exitCode !== 0) {
+      const failure = classifyActionFailure(stripped.stdout, stripped.stderr, stripped.exitCode)
+      return { ok: false, error: { code: failure.code, message: failure.message } }
+    }
+    const cleanedMessage = stripped.stdout
+    if (cleanedMessage.trim() === '' && !amend) return { ok: false, error: { code: 'empty-message' } }
+    try {
+      await deps.fs.writeExclusive(finalMessageFile, Buffer.from(cleanedMessage, 'utf8'), 0o600)
+    } catch (error) {
+      return { ok: false, error: { code: 'git-error', message: error instanceof Error ? error.message : String(error) } }
+    }
+
+    const tree = await step(['git', 'write-tree'], { env: tempEnv })
+    if ('error' in tree) return { ok: false, error: tree.error }
+    const treeOid = tree.stdout.trim()
+    if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(treeOid)) return { ok: false, error: { code: 'git-error', message: 'git write-tree returned no valid object id' } }
+
+    const authorEnv: Record<string, string> = {}
+    let parents: string[] = capturedOid === null ? [] : [capturedOid]
+    if (amend && capturedOid !== null) {
+      parents = originalHeaders.split('\n')
+        .filter((line) => line.startsWith('parent '))
+        .map((line) => line.slice('parent '.length).trim())
+      const author = /^author (.*) <([^<>]*)> (\d+) ([+-]\d{4})$/m.exec(originalHeaders)
+      if (author !== null) {
+        authorEnv.GIT_AUTHOR_NAME = author[1]!
+        authorEnv.GIT_AUTHOR_EMAIL = author[2]!
+        authorEnv.GIT_AUTHOR_DATE = `${author[3]} ${author[4]}`
+      }
+    }
+    const signing = await invoke(['git', 'config', '--type=bool', '--get', 'commit.gpgSign'])
+    if (!signing.ok) return { ok: false, error: signing.error }
+    let signArgs: string[] = []
+    if (signing.exitCode === 0) {
+      if (signing.stdout.trim() === 'true') signArgs = ['-S']
+      else if (signing.stdout.trim() !== 'false') return { ok: false, error: { code: 'git-error', message: 'invalid commit.gpgSign configuration' } }
+    } else if (signing.exitCode !== 1) {
+      const failure = classifyActionFailure(signing.stdout, signing.stderr, signing.exitCode)
+      return { ok: false, error: { code: failure.code, message: failure.message } }
+    }
+    const commitTree = await invoke([
+      'git', 'commit-tree', treeOid,
+      ...parents.flatMap((parent) => ['-p', parent]),
+      ...signArgs,
+      '-F', finalMessageFile,
+    ], { env: authorEnv })
+    if (!commitTree.ok) return { ok: false, error: commitTree.error }
+    if (commitTree.exitCode !== 0) {
+      const failure = classifyActionFailure(commitTree.stdout, commitTree.stderr, commitTree.exitCode)
+      return { ok: false, error: { code: failure.code, message: failure.message } }
+    }
+    const newOid = commitTree.stdout.trim()
+    if (commitTree.stdoutLossy || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(newOid)) {
+      return { ok: false, error: { code: 'git-error', message: 'git commit-tree returned no valid commit id' } }
+    }
+
+    // Re-check the checkout's symbolic identity too: a branch switch can leave
+    // the old ref at the captured commit while HEAD now names another branch.
+    const currentSymbolic = await invoke(['git', 'symbolic-ref', '--quiet', 'HEAD'])
+    if (!currentSymbolic.ok) return { ok: false, error: currentSymbolic.error }
+    const sameCheckout = headRef === null
+      ? currentSymbolic.exitCode === 1 && currentSymbolic.stdout.trim() === ''
+      : currentSymbolic.exitCode === 0 && currentSymbolic.stdout.trim() === headRef
+    if (!sameCheckout) return { ok: false, error: { code: 'git-error', message: 'HEAD changed while preparing the commit; nothing was committed. Review the repository and retry.' } }
+
+    // The only branch/HEAD move is conditional on the baseline captured before
+    // the temporary index was built. A concurrent commit on this branch makes
+    // this fail without changing its ref; the new commit object stays unused.
+    const subject = cleanedMessage.split('\n', 1)[0]?.trim() ?? ''
+    const update = capturedOid === null
+      ? await invoke(['git', 'update-ref', '--stdin'], { data: `create ${headRef!} ${newOid}\n` })
+      : await invoke(['git', 'update-ref', '-m', `${amend ? 'commit (amend)' : 'commit'}: ${subject}`, headRef ?? 'HEAD', newOid, capturedOid])
+    if (!update.ok) return { ok: false, error: update.error }
+    if (update.exitCode !== 0) {
+      return { ok: false, error: { code: 'git-error', message: 'HEAD or the checked-out branch changed while preparing the commit; nothing was committed. Review the repository and retry.' } }
+    }
+    // Like git commit, post-commit runs after the ref moved and its exit code
+    // does not turn the landed commit into a failed action.
+    await runHook('post-commit', [])
+    return { ok: true, output: `[${headRef === null ? 'detached HEAD' : headRef.slice('refs/heads/'.length)} ${newOid.slice(0, 7)}] ${subject}` }
   } finally {
     await deps.fs.remove(indexFile).catch(() => undefined)
+    await deps.fs.remove(messageFile).catch(() => undefined)
+    await deps.fs.remove(finalMessageFile).catch(() => undefined)
   }
 }
 
@@ -910,15 +1105,37 @@ export async function runAction(
   config: GitPanelConfig,
   request: GitActionRequest,
 ): Promise<GitActionResult> {
+  const actionKind: unknown = (request?.action as { readonly kind?: unknown } | undefined)?.kind
+  if (typeof actionKind !== 'string' || !KNOWN_ACTION_KINDS.has(actionKind)) {
+    return { ok: false, error: { code: 'invalid-name', message: 'unknown action kind' } }
+  }
   const workspace = await resolveWorkspace(deps, request.sessionId, request.repo, config.codeWorkspace)
   if (!workspace.ok) return { ok: false, error: mapWorkspaceFailure(workspace.failure) }
   const root = workspace.root
 
   if (request.action.kind === 'tag-push') return runTagPush(deps, root, request.action)
 
-  // Detect unborn for correct unstage semantics.
-  const headProbe = await runCommand(deps.run, ['git', 'rev-parse', '--verify', 'HEAD'], root, 'head-probe', deps.signal)
-  const unborn = !('run' in headProbe) || headProbe.run.exitCode !== 0
+  // Detect unborn for correct unstage semantics. A probe that never ran or did
+  // not finish proves nothing about HEAD; neither does an ordinary failure
+  // (corrupt/missing repository). Only exit 0 names a commit and only the
+  // normal "missing revision" exit 1 with no diagnostics establishes an unborn
+  // branch. Folding an unknown answer into unborn turns unstage into
+  // `git rm --cached` and mixed commits into an empty seed index.
+  const headProbe = await runCommand(deps.run, ['git', 'rev-parse', '--verify', '--quiet', 'HEAD'], root, 'head-probe', deps.signal)
+  const headBroke = probeFailure(headProbe)
+  if (headBroke !== null) return headBroke
+  if (!('run' in headProbe)) return { ok: false, error: { code: 'git-unavailable' } }
+  let unborn: boolean
+  if (headProbe.run.exitCode === 0) {
+    if (headProbe.run.stdoutLossy || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(headProbe.run.stdout.trim())) {
+      return { ok: false, error: { code: 'git-error', message: 'HEAD probe returned no valid commit id' } }
+    }
+    unborn = false
+  } else if (headProbe.run.exitCode === 1 && headProbe.run.stdout.trim() === '' && headProbe.run.stderr.trim() === '') {
+    unborn = true
+  } else {
+    return { ok: false, error: { code: 'git-error', message: headProbe.run.stderr.trim() || `git rev-parse HEAD exited ${String(headProbe.run.exitCode)}` } }
+  }
 
   // Publish needs a branch for git to derive the remote destination from. Bare
   // `HEAD` is not enough on a detached HEAD or in an unborn repository: git
