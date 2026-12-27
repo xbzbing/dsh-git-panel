@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 export const dshWebLanes = Object.freeze([
   Object.freeze({ name: 'rc030', version: '0.3.0-rc.1' }),
   Object.freeze({ name: 'alpha040', version: '0.4.0-alpha.1' }),
+  Object.freeze({ name: 'rc040', version: '0.4.0-rc.1' }),
 ])
 export const dshVersions = Object.freeze(Object.fromEntries(dshWebLanes.map(({ name, version }) => [name, version])))
 

@@ -7,6 +7,7 @@
     "@deepseek-ai/dsh-client-modules": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-store": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-dockkit": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-react": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-slots": "0.4.0-alpha.1",

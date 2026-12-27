@@ -83,7 +83,7 @@ async function runLane({ name, version }) {
       page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()) })
       await page.route(/^https?:/, (route) => { external.push(route.request().url()); return route.abort() })
       await page.goto(pathToFileURL(join(temporary, 'index.html')).href)
-      await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{width:1000px;height:620px}#second{height:280px}' })
+      await page.addStyleTag({ content: 'body{margin:0;font:13px system-ui;--dsw-alias-label-primary:#111;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-3:#fff;--dsw-alias-bg-module-platform:#eee;--dsw-alias-label-secondary:#666;--dsw-alias-state-business-primary:#4176e6}#panel,#second{display:flex;flex-direction:column;width:1000px;height:620px;--dsh-composer-height:0px}#second{height:280px}' })
       await page.addStyleTag({ content: 'body{--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#fafafa;--dsw-alias-tooltip-bg:#25272c;--dsw-alias-tooltip-label:#fff;--dsw-specific-menu:#fff;--dsw-alias-hovercard-bg:#fff;--dsw-radius-lg:12px;--dsw-radius-sm:6px;--dsw-elevation-panel:0 8px 24px #0002;--dsw-shadow-lv3:0 8px 24px #0002}' })
       await page.addScriptTag({ path: join(temporary, 'seed.js') })
       await page.evaluate(() => {
@@ -148,7 +148,8 @@ async function runLane({ name, version }) {
       await page.addScriptTag({ path: join(temporary, 'services.js') })
       await page.addScriptTag({ path: join(ROOT, 'test/e2e/mock-rpc.mjs') })
       if (mode === 'main') await installPublishedProofObservers(page)
-      await page.evaluate(({ pollMs, mode }) => {
+      await page.evaluate(({ pollMs, mode, version }) => {
+        window.__DSH_BOOT__ = { rev: 'fixture', release: { version }, entries: [], batches: [] }
         const snap = { root: '/fixture-only', branch: 'main', head: 'abc1234', unborn: false, dirty: true, staged: 0, modified: 1, untracked: 0, ahead: 0, behind: 0, hasUpstream: true, remote: null, changes: [{ path: 'a.txt', status: 'modified', staged: false, isDirectory: false }], stats: { fileCount: 1, staged: 0, modified: 1, untracked: 0, insertions: 1, deletions: 0, lastChangeAt: null, headCommittedAt: null }, truncated: false, refreshIntervalMs: pollMs, showInputPill: true, checkedAt: 1 }
         const mock = window.createGitPanelMock(snap)
         mock.fixture.snapshot.allowFileEdit = true
@@ -219,7 +220,7 @@ async function runLane({ name, version }) {
         window.pillRoot = window.ReactDOM.createRoot(document.getElementById('pill'))
         window.pillRoot.render(window.React.createElement(slots.entries['conversation.input.left'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
         window.disposeFixture = () => { window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
-      }, { pollMs: mode === 'main' ? PROOF_POLL_MS : 600000, mode })
+      }, { pollMs: mode === 'main' ? PROOF_POLL_MS : 600000, mode, version })
     }
     await mountFixture(page)
     await page.waitForSelector('#panel .gp-tabbar [role="tab"]')

@@ -88,6 +88,7 @@ jobs:
         run: |
           npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
           npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
+          npm ci --prefix test/compat/dsh-rc040 --ignore-scripts --include=optional
 
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -147,7 +148,7 @@ jobs:
           E2E_CONCURRENCY: '3'
         run: node test/compat/react-matrix.mjs dev "$REACT_MAJOR"
 
-      - name: DSH 0.3.0-rc.1 + 0.4.0-alpha.1 compatibility gates
+      - name: DSH 0.3.0-rc.1 + 0.4.0-alpha.1 + 0.4.0-rc.1 compatibility gates
         if: matrix.lane == 'dsh'
         run: npm run test:compat:dsh
 
