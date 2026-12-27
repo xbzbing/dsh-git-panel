@@ -88,6 +88,7 @@ jobs:
         run: |
           npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
           npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
+          npm ci --prefix test/compat/dsh-alpha0402 --ignore-scripts --include=optional
           npm ci --prefix test/compat/dsh-rc040 --ignore-scripts --include=optional
 
       - name: Cache Playwright browsers

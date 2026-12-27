@@ -253,7 +253,7 @@ try {
 
       await waitForComposer(140)
       let state = await measure()
-      const modern = lane.version !== '0.3.0-rc.1' && lane.version !== '0.4.0-alpha.1'
+      const modern = lane.layout === 'sticky-composer'
       if (modern) {
         assert.equal(state.panelAttrs.legacyOverlay, false, 'the new host does not use the removed overlay marker')
         assert.equal(state.panelAttrs.conversationLayout, 'sticky-composer')

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversationLayout, conversationLayoutFromBoot, STICKY_COMPOSER_SINCE } from '../../lib/testkit.mjs'
+import { dshWebLanes } from '../compat/dsh-lanes.mjs'
 
 const boot = (version) => ({ rev: 'fixture', release: { version }, entries: [], batches: [] })
 
@@ -68,5 +69,21 @@ test('conversationLayout reads the boot release without touching the sidebar rul
   } finally {
     if (previous === undefined) delete globalThis.__DSH_BOOT__
     else globalThis.__DSH_BOOT__ = previous
+  }
+})
+
+test('pinned host lanes cover the layout threshold and match the client gate', () => {
+  assert.deepEqual(dshWebLanes.map(({ version }) => version), [
+    '0.3.0-rc.1',
+    '0.4.0-alpha.1',
+    '0.4.0-alpha.2',
+    '0.4.0-rc.1',
+  ])
+  assert.ok(
+    dshWebLanes.some(({ version, layout }) => version === STICKY_COMPOSER_SINCE && layout === 'sticky-composer'),
+    'the sticky-composer threshold must stay pinned to a real host lane',
+  )
+  for (const lane of dshWebLanes) {
+    assert.equal(conversationLayoutFromBoot(boot(lane.version)), lane.layout, lane.version)
   }
 })
