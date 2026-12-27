@@ -615,3 +615,33 @@ test('mixed amend feeds post-rewrite stdin when git hook run lacks --to-stdin', 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('mixed commit detects the empty tree in a SHA-256 repository', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gp-mixed-sha256-'))
+  try {
+    await runGit(dir, ['init', '-q', '-b', 'main', '--object-format=sha256'])
+    await runGit(dir, ['config', 'user.email', 'fixture@example.invalid'])
+    await runGit(dir, ['config', 'user.name', 'Fixture'])
+    assert.equal(out(dir, ['rev-parse', '--show-object-format']), 'sha256')
+    write(dir, 'first.txt', 'first\n')
+    await runGit(dir, ['add', '--', 'first.txt'])
+    // The hook leaves the temporary index empty, as a pre-commit hook can on
+    // an unborn branch. Git's empty tree id differs between SHA-1 and SHA-256.
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    writeFileSync(hook, '#!/bin/sh\ngit read-tree --empty\n')
+    chmodSync(hook, 0o755)
+    const refused = await actionOn(dir, undefined, commitAction({ indexOnly: ['first.txt'], paths: [] }))
+    assert.equal(refused.ok, false, JSON.stringify(refused))
+    assert.equal(refused.error.code, 'nothing-to-commit')
+    assert.equal(branchExists(dir, 'main'), false, 'no commit is published')
+    assert.equal(out(dir, ['ls-files', '--', 'first.txt']), 'first.txt', 'the staged file is intact')
+
+    // Without the hook the same SHA-256 repository still creates its first commit.
+    rmSync(hook, { force: true })
+    const created = await actionOn(dir, undefined, commitAction({ indexOnly: ['first.txt'], paths: [] }))
+    assert.equal(created.ok, true, JSON.stringify(created))
+    assert.equal(out(dir, ['show', 'HEAD:first.txt']), 'first')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

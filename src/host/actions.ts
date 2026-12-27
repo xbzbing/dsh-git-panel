@@ -26,7 +26,6 @@ const KNOWN_ACTION_KINDS = new Set<string>([
   'branch-create', 'branch-merge', 'cherry-pick', 'stash-push', 'stash-apply', 'stash-pop',
   'stash-drop', 'revert', 'reset', 'commit-checkout', 'flow-start', 'flow-finish', 'flow-integrate',
 ])
-const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 function withPaths(prefixes: readonly (readonly string[])[], paths: readonly string[]): PlanResult {
   if (paths.length === 0) return { error: 'invalid-path', message: 'no paths given' }
@@ -813,7 +812,15 @@ async function runIndexOnlyCommit(
     if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(treeOid)) return { ok: false, error: { code: 'git-error', message: 'git write-tree returned no valid object id' } }
     if (!amend) {
       if (capturedOid === null) {
-        if (treeOid === EMPTY_TREE_OID) return { ok: false, error: { code: 'nothing-to-commit' } }
+        // The empty tree id depends on the repository's object format
+        // (SHA-1 vs SHA-256); ask Git instead of pinning one hash.
+        const empty = await step(['git', 'hash-object', '-t', 'tree', '--stdin'], { data: '' })
+        if ('error' in empty) return { ok: false, error: empty.error }
+        const emptyTreeOid = empty.stdout.trim()
+        if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(emptyTreeOid)) {
+          return { ok: false, error: { code: 'git-error', message: 'git hash-object returned no valid empty tree id' } }
+        }
+        if (treeOid === emptyTreeOid) return { ok: false, error: { code: 'nothing-to-commit' } }
       } else {
         const headTree = await step(['git', 'rev-parse', '--verify', `${capturedOid}^{tree}`])
         if ('error' in headTree) return { ok: false, error: headTree.error }
