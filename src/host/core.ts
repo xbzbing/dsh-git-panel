@@ -2268,6 +2268,38 @@ function checkoutRoleOf(
   return answered
 }
 
+/** A command that could not produce an answer, mapped to a typed snapshot
+ * failure instead of an empty successful probe. Exit codes are caller-owned
+ * because 0/1 can mean "present/missing" for rev-parse and symbolic-ref. */
+function snapshotProbeFailure(
+  res: Awaited<ReturnType<typeof runCommand>>,
+  config: GitPanelConfig,
+  label: string,
+): GitSnapshotResult | null {
+  if ('failure' in res) {
+    return {
+      ok: false,
+      error: { code: 'git-unavailable', detail: res.failure instanceof Error ? res.failure.message : String(res.failure) },
+      markerStyle: config.markerStyle,
+    }
+  }
+  if (res.run.cancelled) return { ok: false, error: { code: 'cancelled' }, markerStyle: config.markerStyle }
+  if (res.run.timedOut) return { ok: false, error: { code: 'timeout' }, markerStyle: config.markerStyle }
+  void label
+  return null
+}
+
+function snapshotGitError(config: GitPanelConfig, message: string): GitSnapshotResult {
+  return { ok: false, error: { code: 'git-error', message }, markerStyle: config.markerStyle }
+}
+
+/** Exact C-locale stderr shapes from the snapshot's `@{upstream}...HEAD` probe
+ * when there is no configured/resolvable upstream. Anything else is a failed
+ * probe and must not be reported as "no upstream". */
+const NO_UPSTREAM_STDERR = /no upstream configured for branch|no such branch:|HEAD does not point to a branch|ambiguous argument '@\{upstream\}\.\.\.HEAD'/i
+
+const REMOTE_CANDIDATE_CONCURRENCY = 8
+
 /** Produce a full snapshot for a session. */
 export async function snapshotForSession(
   deps: SnapshotDeps,
@@ -2308,13 +2340,13 @@ export async function snapshotForSession(
 
   const [branchRes, headRes, gitDirsRes, statusRes, aheadBehindRes, lastCommitRes, worktreeNumRes, stagedNumRes, remoteRes] = await Promise.all([
     runCommand(deps.run, ['git', 'symbolic-ref', '--quiet', '--short', 'HEAD'], root, 'branch', deps.signal),
-    runCommand(deps.run, ['git', 'rev-parse', '--short', 'HEAD'], root, 'head', deps.signal),
+    runCommand(deps.run, ['git', 'rev-parse', '--verify', '--quiet', '--short', 'HEAD'], root, 'head', deps.signal),
     // A linked worktree's git dir sits under the repository's common dir
     // (`<main>/.git/worktrees/<id>`); in a primary checkout — and in a
     // submodule, whose git dir also *is* its common dir — the two agree.
     runCommand(deps.run, ['git', 'rev-parse', '--git-dir', '--git-common-dir'], root, 'git-dirs', deps.signal),
     runCommand(deps.run, ['git', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], root, 'status', deps.signal),
-    runCommand(deps.run, ['git', 'rev-list', '--count', '--left-right', '@{upstream}...HEAD'], root, 'aheadBehind', deps.signal),
+    runCommand(deps.run, ['git', 'rev-list', '--count', '--left-right', '@{upstream}...HEAD'], root, 'aheadBehind', deps.signal, { env: { LC_ALL: 'C' } }),
     runCommand(deps.run, ['git', 'log', '-1', '--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI'], root, 'lastCommit', deps.signal),
     runCommand(deps.run, ['git', 'diff', '--numstat'], root, 'numstat-worktree', deps.signal),
     runCommand(deps.run, ['git', 'diff', '--numstat', '--cached'], root, 'numstat-staged', deps.signal),
@@ -2323,17 +2355,47 @@ export async function snapshotForSession(
     runCommand(deps.run, ['git', 'remote', '-v'], root, 'remote', deps.signal),
   ])
 
-  const branch = 'run' in branchRes && branchRes.run.exitCode === 0 ? branchRes.run.stdout.trim() || null : null
-  const unborn = 'run' in headRes && headRes.run.exitCode !== 0
-  const head = 'run' in headRes && headRes.run.exitCode === 0 ? headRes.run.stdout.trim() || null : null
+  for (const [res, label] of [[branchRes, 'branch'], [headRes, 'head'], [statusRes, 'status'], [aheadBehindRes, 'aheadBehind'], [remoteRes, 'remote']] as const) {
+    const broke = snapshotProbeFailure(res, config, label)
+    if (broke !== null) return broke
+  }
+  if (!('run' in branchRes) || !('run' in headRes) || !('run' in statusRes) || !('run' in aheadBehindRes) || !('run' in remoteRes)) {
+    return snapshotGitError(config, 'snapshot probe did not run')
+  }
+
+  let branch: string | null
+  if (branchRes.run.exitCode === 0) {
+    const name = branchRes.run.stdout.trim()
+    if (branchRes.run.stdoutLossy || name === '') return snapshotGitError(config, 'git symbolic-ref returned no branch name')
+    branch = name
+  } else if (branchRes.run.exitCode === 1 && branchRes.run.stdout.trim() === '' && branchRes.run.stderr.trim() === '') {
+    branch = null
+  } else {
+    return snapshotGitError(config, branchRes.run.stderr.trim() || `git symbolic-ref exited ${String(branchRes.run.exitCode)}`)
+  }
+
+  let head: string | null
+  let unborn: boolean
+  if (headRes.run.exitCode === 0) {
+    const oid = headRes.run.stdout.trim()
+    if (headRes.run.stdoutLossy || !/^[0-9a-f]{4,64}$/.test(oid)) return snapshotGitError(config, 'HEAD probe returned no valid commit id')
+    head = oid
+    unborn = false
+  } else if (headRes.run.exitCode === 1 && headRes.run.stdout.trim() === '') {
+    head = null
+    unborn = true
+  } else {
+    return snapshotGitError(config, headRes.run.stderr.trim() || `git rev-parse HEAD exited ${String(headRes.run.exitCode)}`)
+  }
+
   const checkoutRole = checkoutRoleOf(deps, root, gitDirsRes)
 
-  let allChanges: GitChange[] = []
-  let statusLossy = false
-  if ('run' in statusRes && !statusRes.run.timedOut && statusRes.run.exitCode === 0) {
-    statusLossy = statusRes.run.stdoutLossy
-    allChanges = parseStatus(statusRes.run.stdout, { lossy: statusLossy })
+  if (statusRes.run.exitCode !== 0) {
+    return snapshotGitError(config, statusRes.run.stderr.trim() || `git status exited ${String(statusRes.run.exitCode)}`)
   }
+  let allChanges: GitChange[] = []
+  let statusLossy = statusRes.run.stdoutLossy
+  allChanges = parseStatus(statusRes.run.stdout, { lossy: statusLossy })
   // `--untracked-files=all` lifts untracked entries to file level, matching what
   // `git add` stages and what the changes list renders. An un-ignored build or
   // deps tree would flood that list (or clip the status stream), so past the list
@@ -2376,21 +2438,29 @@ export async function snapshotForSession(
 
   let ahead = 0
   let behind = 0
-  // A non-zero exit means `@{upstream}` does not resolve: the branch has no
-  // tracking remote, so ahead/behind are undefined (stay 0) and the sync UI
-  // must not offer a pull.
-  const hasUpstream = 'run' in aheadBehindRes && aheadBehindRes.run.exitCode === 0
-  if (hasUpstream && 'run' in aheadBehindRes) {
+  let hasUpstream: boolean
+  if (aheadBehindRes.run.exitCode === 0) {
+    if (aheadBehindRes.run.stdoutLossy) return snapshotGitError(config, 'upstream probe output exceeded the output cap')
     const parts = aheadBehindRes.run.stdout.trim().split(/\s+/)
-    behind = Number(parts[0]) || 0
-    ahead = Number(parts[1]) || 0
+    const parsedBehind = Number(parts[0])
+    const parsedAhead = Number(parts[1])
+    if (parts.length !== 2 || !Number.isSafeInteger(parsedBehind) || !Number.isSafeInteger(parsedAhead) || parsedBehind < 0 || parsedAhead < 0) {
+      return snapshotGitError(config, 'upstream probe returned an invalid ahead/behind count')
+    }
+    behind = parsedBehind
+    ahead = parsedAhead
+    hasUpstream = true
+  } else if (NO_UPSTREAM_STDERR.test(aheadBehindRes.run.stderr)) {
+    hasUpstream = false
+  } else {
+    return snapshotGitError(config, aheadBehindRes.run.stderr.trim() || `upstream probe exited ${String(aheadBehindRes.run.exitCode)}`)
   }
 
-  const remotes = 'run' in remoteRes && remoteRes.run.exitCode === 0 ? parseFetchRemotes(remoteRes.run.stdout) : []
+  if (remoteRes.run.exitCode !== 0) return snapshotGitError(config, remoteRes.run.stderr.trim() || `git remote exited ${String(remoteRes.run.exitCode)}`)
+  if (remoteRes.run.stdoutLossy) return snapshotGitError(config, 'git remote output exceeded the output cap')
+  const remotes = parseFetchRemotes(remoteRes.run.stdout)
   const remote = remotes.find((r) => r.name === 'origin') ?? remotes[0] ?? null
-  const pushRemotes = 'run' in remoteRes && remoteRes.run.exitCode === 0
-    && !remoteRes.run.stdoutLossy && !remoteRes.run.cancelled && !remoteRes.run.timedOut
-    ? parsePushRemoteNames(remoteRes.run.stdout) : undefined
+  const pushRemotes = parsePushRemoteNames(remoteRes.run.stdout)
 
   // A same-named branch already on a remote at HEAD means publishing would push
   // nothing; only the local tracking config is missing, so the panel can offer
@@ -2401,12 +2471,12 @@ export async function snapshotForSession(
   // the state that can use them: no upstream, a real branch, a commit.
   let remoteCandidates: GitRemote[] = []
   if (!hasUpstream && branch !== null && !unborn && head !== null && isSafeBranchName(branch)) {
-    const probes = await Promise.all(
-      remotes
-        .filter((r) => isSafeRemoteName(r.name))
-        .map(async (r) => ({ remote: r, atHead: await probeRemoteBranchAtHead(deps, root, r.name, branch) })),
-    )
-    remoteCandidates = probes.filter((p) => p.atHead).map((p) => p.remote)
+    const eligible = remotes.filter((r) => isSafeRemoteName(r.name))
+    const atHead = new Set<string>()
+    await runConcurrent(eligible, REMOTE_CANDIDATE_CONCURRENCY, async (r) => {
+      if (await probeRemoteBranchAtHead(deps, root, r.name, branch)) atHead.add(r.name)
+    })
+    remoteCandidates = eligible.filter((r) => atHead.has(r.name))
   }
   let lastCommit: GitCommit | null = null
   if ('run' in lastCommitRes && lastCommitRes.run.exitCode === 0) {
@@ -2416,8 +2486,10 @@ export async function snapshotForSession(
   // Worktree statistics fold into the single snapshot (no separate endpoint
   // fan-out): line counts from the two numstat runs above, untracked lines and
   // mtimes best-effort, HEAD time from lastCommit.
-  const wt = 'run' in worktreeNumRes && worktreeNumRes.run.exitCode === 0 ? sumNumstat(worktreeNumRes.run.stdout) : { insertions: 0, deletions: 0 }
-  const stg = 'run' in stagedNumRes && stagedNumRes.run.exitCode === 0 ? sumNumstat(stagedNumRes.run.stdout) : { insertions: 0, deletions: 0 }
+  const wtKnown = 'run' in worktreeNumRes && worktreeNumRes.run.exitCode === 0
+  const stgKnown = 'run' in stagedNumRes && stagedNumRes.run.exitCode === 0
+  const wt = wtKnown ? sumNumstat(worktreeNumRes.run.stdout) : { insertions: 0, deletions: 0 }
+  const stg = stgKnown ? sumNumstat(stagedNumRes.run.stdout) : { insertions: 0, deletions: 0 }
   // The two per-file passes below are O(changes) but differ by orders of
   // magnitude in cost, so they get separate ceilings: mtime (`fs.stat`, cheap)
   // by total changes, untracked line counts (a git process per file) by the
@@ -2451,7 +2523,7 @@ export async function snapshotForSession(
     headCommittedAt: lastCommit?.dateIso ?? null,
     // Collapsed untracked directories have no per-file line counts and count as
     // one entry each, so the stats are an explicit lower bound there too.
-    partial: !statsDetailed || !untrackedCountable || untrackedCollapsed,
+    partial: !statsDetailed || !untrackedCountable || untrackedCollapsed || !wtKnown || !stgKnown,
   }
 
   const snapshot: GitSnapshot = {

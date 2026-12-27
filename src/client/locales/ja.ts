@@ -374,6 +374,7 @@ export const ja: Record<GitKey, string> = {
 
   'stash.title': '現在の変更をスタッシュ',
   'stash.messagePlaceholder': 'スタッシュのメッセージ（任意）',
+  'stash.messageLabel': 'スタッシュのメッセージ',
   'stash.save': 'スタッシュ',
   'stash.section': 'スタッシュ',
   'stash.onBranch': '{branch} 上',
@@ -737,6 +738,7 @@ export const ja: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'リポジトリ切り替え後にリストを折りたたむ',
   'cfg.foldOnPickHint': 'オンにすると、リポジトリリストでリポジトリを選んだ直後にリストを折りたたみ、領域をブランチツリーに戻します。オフにするとリストは開いたままになり、続けて切り替えられます。折りたたむのはタイトル行のクリックだけです。保存した変更はすぐに反映されます。',
   'cfg.cwTitle': 'ワークスペースファイル',
+  'cfg.cwNameLabel': 'ワークスペースファイル名',
   'cfg.cwOff': 'オフ',
   'cfg.cwAuto': '自動検出',
   'cfg.cwCustom': 'ファイル指定',

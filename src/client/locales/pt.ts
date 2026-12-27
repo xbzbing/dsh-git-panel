@@ -374,6 +374,7 @@ export const pt: Record<GitKey, string> = {
 
   'stash.title': 'Fazer stash das alterações atuais',
   'stash.messagePlaceholder': 'Mensagem do stash (opcional)',
+  'stash.messageLabel': 'Mensagem do stash',
   'stash.save': 'Stash',
   'stash.section': 'Stashes',
   'stash.onBranch': 'em {branch}',
@@ -738,6 +739,7 @@ export const pt: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'Recolher a lista ao trocar de repositório',
   'cfg.foldOnPickHint': 'Ativado, escolher um repositório recolhe a lista de repositórios e devolve o espaço à árvore de branches; desativado, a lista fica aberta para trocas rápidas e só a linha de título a recolhe. As alterações salvas entram em vigor imediatamente.',
   'cfg.cwTitle': 'Ficheiro de área de trabalho',
+  'cfg.cwNameLabel': 'Nome do ficheiro de área de trabalho',
   'cfg.cwOff': 'Desativado',
   'cfg.cwAuto': 'Deteção automática',
   'cfg.cwCustom': 'Ficheiro específico',

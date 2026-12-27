@@ -239,6 +239,14 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     className: `gp-ref-chip${r.head ? ' gp-ref-chip--head' : ''}${r.kind === 'remote' ? ' gp-ref-chip--remote' : ''}${r.kind === 'tag' ? ' gp-ref-chip--tag' : ''}`,
   }, r.name))
   const graphCell = h('div', { key: 'g', className: 'gp-graph-cell' }, h(CommitGraph, { row, laneCount: cb.laneCount, rowH: cb.rowH, current: cb.current }))
+  const menuProps = cb.menu?.({ hash: c.hash, shortHash: c.shortHash, subject: c.subject }) ?? {}
+  const onActivateKey = (event: ReactKeyboardEvent<HTMLDivElement>, before: () => void): void => {
+    if (typeof menuProps.onKeyDown === 'function') menuProps.onKeyDown(event)
+    if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+    event.preventDefault()
+    before()
+    cb.onSelect(c)
+  }
   // Compact: two stacked lines (subject / hash·author·time) beside the graph,
   // taller rows for touch, and no hover handlers (tap drills into the detail).
   // Stacked reuses the two-line shape at pointer density with a CSS hover tint:
@@ -249,7 +257,11 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
       className: `gp-commit-row gp-commit-row--compact${cb.selected ? ' gp-commit-row--active' : ''}`,
       style: { gridTemplateColumns: cb.gridTpl, height: `${cb.rowH}px` },
       onClick: () => cb.onSelect(c),
-      ...cb.menu?.({ hash: c.hash, shortHash: c.shortHash, subject: c.subject }),
+      ...menuProps,
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': `${c.subject} · ${c.shortHash}`,
+      onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => onActivateKey(event, () => {}),
     }, [
       graphCell,
       h('div', { key: 'tx', className: 'gp-commit-lines' }, [
@@ -262,7 +274,6 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
       ]),
     ])
   }
-  const menuProps = cb.menu?.({ hash: c.hash, shortHash: c.shortHash, subject: c.subject }) ?? {}
   const anchor = h('div', {
     key: c.hash,
     className: `gp-commit-row${cb.selected ? ' gp-commit-row--active' : ''}`,
@@ -273,11 +284,7 @@ export const CommitRow = memo(function CommitRow({ row, ...cb }: RowProps): JSX.
     tabIndex: 0,
     'aria-label': `${c.subject} · ${c.shortHash}`,
     onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (typeof menuProps.onKeyDown === 'function') menuProps.onKeyDown(event)
-      if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
-      event.preventDefault()
-      cb.onHoverLeave()
-      cb.onSelect(c)
+      onActivateKey(event, () => cb.onHoverLeave())
     },
     // Hover for every real pointer (mouse, pen, trackpad); only a touch tap is
     // excluded: it synthesizes mouseenter without a later mouseleave, so the
@@ -344,7 +351,15 @@ export function renderFileTree(nodes: ReturnType<typeof buildFileTree>, cb: File
           className: `gp-tree-row${active ? ' gp-tree-row--active' : ''}`,
           style: { paddingLeft: 10 + depth * 14 },
           title: cb.openTitle,
+          role: 'button',
+          tabIndex: 0,
+          'aria-label': node.path,
           onClick: () => cb.onOpen(node.path),
+          onKeyDown: (e: KeyboardEvent) => {
+            if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+            e.preventDefault()
+            cb.onOpen(node.path)
+          },
         }, [
           h('span', { key: 'st', className: `gp-status-badge ${statusClass(status)}` }, (statusChar[status] ?? status[0] ?? 'M').toUpperCase()),
           h('span', { key: 'n', className: 'gp-tree-name' }, node.name),

@@ -198,3 +198,26 @@ test('a heavy inline-script page is detected before its frame is mounted', () =>
   // carries no inline cost, and a page whose bytes are all markup is light.
   assert.equal(isHeavyScriptDocument(`<script src="big.js"></script><p>${'y'.repeat(HTML_HEAVY_SCRIPT_BYTES)}</p>`), false)
 })
+
+test('inline script bytes count UTF-8 bytes, so CJK and emoji cross the threshold', () => {
+  assert.equal(inlineScriptBytes('<script>你好</script>'), 6, 'two CJK characters are six UTF-8 bytes')
+  assert.equal(inlineScriptBytes('<script>😀</script>'), 4, 'an emoji is one four-byte code point')
+  const cjk = '你'.repeat(180_000)
+  assert.equal(cjk.length, 180_000)
+  assert.equal(inlineScriptBytes(`<script>${cjk}</script>`), 540_000)
+  assert.equal(isHeavyScriptDocument(`<script>${cjk}</script>`), true,
+    'the review case is heavy by UTF-8 bytes even though its UTF-16 length is below 512 KiB')
+
+  const emojiExact = '😀'.repeat(HTML_HEAVY_SCRIPT_BYTES / 4)
+  assert.equal(emojiExact.length, HTML_HEAVY_SCRIPT_BYTES / 2)
+  assert.equal(new TextEncoder().encode(emojiExact).byteLength, HTML_HEAVY_SCRIPT_BYTES)
+  assert.equal(inlineScriptBytes(`<script>${emojiExact}</script>`), HTML_HEAVY_SCRIPT_BYTES)
+  assert.equal(isHeavyScriptDocument(`<script>${emojiExact}</script>`), true,
+    'exactly at the UTF-8 threshold stays heavy (>=)')
+  assert.equal(isHeavyScriptDocument(`<script>${'😀'.repeat(HTML_HEAVY_SCRIPT_BYTES / 4 - 1)}</script>`), false)
+
+  assert.equal(HTML_HEAVY_SCRIPT_BYTES % 3, 2)
+  const cjkUnder = '你'.repeat(Math.floor(HTML_HEAVY_SCRIPT_BYTES / 3))
+  assert.equal(isHeavyScriptDocument(`<script>${cjkUnder}</script>`), false, 'two bytes below the threshold is light')
+  assert.equal(isHeavyScriptDocument(`<script>${cjkUnder}你</script>`), true, 'two bytes over it is heavy')
+})

@@ -5,11 +5,22 @@
  * localStorage. Mouse/pointer only — the divider is a thin hit area with a
  * hairline center.
  */
-import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
+import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { JSX, RefObject } from 'react'
-import { BLAME_COLUMN_KEY, BLAME_COLUMN_MIN_PX, clampBlameColumnWidth, parseBlameColumnWidth } from './blame-column.js'
+import { BLAME_COLUMN_KEY, BLAME_COLUMN_MIN_PX, blameColumnMax, clampBlameColumnWidth, parseBlameColumnWidth } from './blame-column.js'
 
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))
+
+/** Keyboard resize step in px / percentage points; Shift moves five times. */
+const KEY_STEP = 10
+const SPLIT_STEP = 5
+
+/** The subset of a keyboard event the separator handlers read. */
+interface SeparatorKeyEvent {
+  readonly key: string
+  readonly shiftKey?: boolean
+  preventDefault: () => void
+}
 
 function read(key: string, fallback: number): number {
   try {
@@ -70,6 +81,11 @@ export function useResizableColumn(opts: ResizableOptions): { width: number; div
   const [width, setWidth] = useState<number>(() => read(storageKey, initial))
   const ref = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ x: number; w: number; max: number } | null>(null)
+  const [max, setMax] = useState<number>(() => Math.max(min, typeof window === 'undefined' ? min : window.innerWidth - reserve))
+  const measuredMax = useCallback((): number => {
+    const cw = ref.current?.parentElement?.clientWidth ?? 0
+    return cw > 0 ? Math.max(min, cw - reserve) : min
+  }, [min, reserve])
 
   const onPointerDown = useCallback((e: { clientX: number; preventDefault: () => void }) => {
     const container = ref.current?.parentElement
@@ -107,6 +123,21 @@ export function useResizableColumn(opts: ResizableOptions): { width: number; div
     }
   }, [edge, min, storageKey])
 
+  useEffect(() => {
+    const el = ref.current
+    if (el === null) return
+    const update = (): void => setMax(measuredMax())
+    update()
+    const parent = el.parentElement
+    const observer = parent !== null && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    if (parent !== null) observer?.observe(parent)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [measuredMax])
+
   // Double-click restores the default width — the divider is a 5px hairline, so
   // the gesture has to be discoverable: the title spells it out on hover.
   const onDoubleClick = useCallback(() => {
@@ -114,15 +145,37 @@ export function useResizableColumn(opts: ResizableOptions): { width: number; div
     write(storageKey, initial)
   }, [initial, storageKey])
 
+  // Arrow keys follow the drag direction (edge 'start' divides the other way),
+  // Home / End go to the bounds; the value is stored like a released drag.
+  const onKeyDown = useCallback((e: SeparatorKeyEvent) => {
+    const step = e.shiftKey === true ? KEY_STEP * 5 : KEY_STEP
+    let next: number
+    if (e.key === 'ArrowLeft') next = width + (edge === 'end' ? -step : step)
+    else if (e.key === 'ArrowRight') next = width + (edge === 'end' ? step : -step)
+    else if (e.key === 'Home') next = min
+    else if (e.key === 'End') next = measuredMax()
+    else return
+    e.preventDefault()
+    const clamped = clamp(next, min, measuredMax())
+    setWidth(clamped)
+    write(storageKey, clamped)
+  }, [width, edge, min, measuredMax, storageKey])
+
   const divider = h('div', {
     key: `rz-${storageKey}`,
     ref,
     className: 'gp-resizer',
     role: 'separator',
     'aria-orientation': 'vertical',
+    'aria-valuemin': min,
+    'aria-valuemax': Math.max(max, Math.round(width)),
+    'aria-valuenow': Math.round(width),
+    ...(opts.resetTitle === undefined ? {} : { 'aria-label': opts.resetTitle }),
+    tabIndex: 0,
     title: opts.resetTitle,
     onPointerDown,
     onDoubleClick,
+    onKeyDown,
   })
   return { width, divider }
 }
@@ -167,8 +220,13 @@ function setSplitValue(next: number): void {
 export function useStackedSplit(splitResetTitle?: string): {
   pct: number
   dividerProps: {
+    tabIndex: number
+    'aria-valuemin': number
+    'aria-valuemax': number
+    'aria-valuenow': number
     onPointerDown: (e: { clientY: number; preventDefault: () => void; currentTarget: EventTarget | null }) => void
     onDoubleClick: () => void
+    onKeyDown: (e: SeparatorKeyEvent) => void
     title?: string
   }
 } {
@@ -221,7 +279,36 @@ export function useStackedSplit(splitResetTitle?: string): {
     }
   }, [])
 
-  return { pct, dividerProps: { onPointerDown, onDoubleClick, ...(splitResetTitle === undefined ? {} : { title: splitResetTitle }) } }
+  const onKeyDown = useCallback((e: SeparatorKeyEvent) => {
+    const step = e.shiftKey === true ? SPLIT_STEP * 2 : SPLIT_STEP
+    let next: number
+    if (e.key === 'ArrowUp') next = splitValue() - step
+    else if (e.key === 'ArrowDown') next = splitValue() + step
+    else if (e.key === 'Home') next = SPLIT_MIN
+    else if (e.key === 'End') next = SPLIT_MAX
+    else return
+    e.preventDefault()
+    setSplitValue(next)
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(SPLIT_KEY, String(Math.round(splitValue())))
+    } catch {
+      /* storage unavailable — the ratio just won't persist */
+    }
+  }, [])
+
+  return {
+    pct,
+    dividerProps: {
+      tabIndex: 0,
+      'aria-valuemin': SPLIT_MIN,
+      'aria-valuemax': SPLIT_MAX,
+      'aria-valuenow': Math.round(pct),
+      onPointerDown,
+      onDoubleClick,
+      onKeyDown,
+      ...(splitResetTitle === undefined ? {} : { title: splitResetTitle }),
+    },
+  }
 }
 
 /**
@@ -241,14 +328,50 @@ export function useBlameColumnWidth(frameRef: RefObject<HTMLElement | null>, res
   /** The dragged width in px; null while the layout's default is in use. */
   width: number | null
   handleProps: {
+    tabIndex: number
+    'aria-valuemin': number
+    'aria-valuemax': number
+    'aria-valuenow': number
     onPointerDown: (e: { clientX: number; preventDefault: () => void }) => void
     onDoubleClick: () => void
+    onKeyDown: (e: SeparatorKeyEvent) => void
     title?: string
   }
 } {
   const [width, setWidth] = useState<number | null>(() => parseBlameColumnWidth(readRaw(BLAME_COLUMN_KEY)))
   const [resets, setResets] = useState(0)
+  const [extent, setExtent] = useState<{ readonly current: number; readonly max: number }>({
+    current: BLAME_COLUMN_MIN_PX, max: BLAME_COLUMN_MIN_PX,
+  })
   const stop = useRef<(() => void) | null>(null)
+
+  const measure = useCallback((): { current: number; max: number } => {
+    const frame = frameRef.current
+    if (frame === null) return { current: BLAME_COLUMN_MIN_PX, max: BLAME_COLUMN_MIN_PX }
+    const cell = frame.querySelector<HTMLElement>('.gp-files__row--blame .gp-files__blame')
+    const current = cell === null ? BLAME_COLUMN_MIN_PX : Math.round(cell.getBoundingClientRect().width)
+    return {
+      current: Math.max(BLAME_COLUMN_MIN_PX, current),
+      max: blameColumnMax(frame.getBoundingClientRect().width),
+    }
+  }, [frameRef])
+
+  useLayoutEffect(() => {
+    const update = (): void => {
+      const next = measure()
+      setExtent((prev) => (prev.current === next.current && prev.max === next.max ? prev : next))
+    }
+    update()
+    const frame = frameRef.current
+    if (frame === null) return undefined
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(frame)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [measure, width, resets, frameRef])
 
   // Back to the default. A drag that was cut off may have left a width on the
   // element that no render has written since, so the property is removed here
@@ -305,5 +428,36 @@ export function useBlameColumnWidth(frameRef: RefObject<HTMLElement | null>, res
     writeRaw(BLAME_COLUMN_KEY, null)
   }, [])
 
-  return { width, handleProps: { onPointerDown, onDoubleClick, ...(resetTitle === undefined ? {} : { title: resetTitle }) } }
+  // The handle is a focusable separator: arrows resize like a drag, Home / End
+  // go to the bounds, and the value it exposes is the width currently on screen.
+  const onKeyDown = useCallback((e: SeparatorKeyEvent) => {
+    if (stop.current !== null) return
+    const step = e.shiftKey === true ? KEY_STEP * 5 : KEY_STEP
+    const live = measure()
+    let next: number
+    if (e.key === 'ArrowLeft') next = live.current - step
+    else if (e.key === 'ArrowRight') next = live.current + step
+    else if (e.key === 'Home') next = BLAME_COLUMN_MIN_PX
+    else if (e.key === 'End') next = live.max
+    else return
+    e.preventDefault()
+    const frameWidth = frameRef.current?.getBoundingClientRect().width ?? 0
+    const clamped = clampBlameColumnWidth(next, frameWidth)
+    setWidth(clamped)
+    writeRaw(BLAME_COLUMN_KEY, String(clamped))
+  }, [frameRef, measure])
+
+  return {
+    width,
+    handleProps: {
+      tabIndex: 0,
+      'aria-valuemin': BLAME_COLUMN_MIN_PX,
+      'aria-valuemax': Math.max(extent.max, extent.current),
+      'aria-valuenow': extent.current,
+      onPointerDown,
+      onDoubleClick,
+      onKeyDown,
+      ...(resetTitle === undefined ? {} : { title: resetTitle }),
+    },
+  }
 }

@@ -862,4 +862,32 @@ const restOn = async (page, line) => {
   await older.close()
 }
 
+{
+  // The standing column's separator is a focusable value control: arrows move
+  // it like a drag while the pointer gesture stays unchanged.
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+  await boot(page)
+  await openFiles(page, 'app.txt')
+  await page.mouse.move(2, 2)
+  await blameButton(page).click()
+  await page.locator('.gp-files__row .gp-files__blame').first().waitFor()
+  const handle = page.locator('.gp-files__blame-resize')
+  const valueNow = async () => Number(await handle.getAttribute('aria-valuenow'))
+  const columnWidth = () => row(page, 1).locator('.gp-files__blame').evaluate((el) => el.getBoundingClientRect().width)
+  assert.equal(await handle.getAttribute('role'), 'separator')
+  assert.equal(await handle.getAttribute('tabindex'), '0', 'the blame separator is in the tab order')
+  const beforeValue = await valueNow()
+  const beforeWidth = await columnWidth()
+  assert.ok(beforeValue > 0 && Number(await handle.getAttribute('aria-valuemax')) >= beforeValue,
+    'the separator exposes its current width inside measurable bounds')
+  await handle.focus()
+  assert.equal(await handle.evaluate((el) => document.activeElement === el), true, 'the separator accepts keyboard focus')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction((value) => Number(document.querySelector('.gp-files__blame-resize')?.getAttribute('aria-valuenow')) > value, beforeValue)
+  const afterWidth = await columnWidth()
+  assert.ok((await valueNow()) > beforeValue, 'ArrowRight advances aria-valuenow')
+  assert.ok(Math.abs(afterWidth - beforeWidth - 10) <= 1.5, `ArrowRight widens the column by the keyboard step (${afterWidth - beforeWidth}px)`)
+  await page.close()
+}
+
 await browser.close()

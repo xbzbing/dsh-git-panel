@@ -391,6 +391,7 @@ export const zh = {
   // stash（贮藏；apply=应用、pop=弹出、drop=丢弃，对齐 Git 操作语义）
   'stash.title': '贮藏当前更改',
   'stash.messagePlaceholder': '贮藏说明（可选）',
+  'stash.messageLabel': '贮藏说明',
   'stash.save': '贮藏',
   'stash.section': '贮藏',
   'stash.onBranch': '位于 {branch}',
@@ -764,6 +765,7 @@ export const zh = {
   'cfg.foldOnPickToggle': '切换存储库后收起列表',
   'cfg.foldOnPickHint': '开启后，在存储库列表里点选一个仓库会立即收起列表、把位置还给分支树；关闭时列表保持展开，方便连续切换，只由标题行收起。保存后立即生效。',
   'cfg.cwTitle': '工作区文件',
+  'cfg.cwNameLabel': '工作区文件名',
   'cfg.cwOff': '关闭',
   'cfg.cwAuto': '自动发现',
   'cfg.cwCustom': '指定文件',

@@ -663,14 +663,6 @@ export function useCommitDetail(remote: GitPanelRemote, sessionId: string, defau
     setFileDiffExpanded(false)
   }, [])
 
-  // Esc closes the file-diff modal.
-  useEffect(() => {
-    if (fileDiff === null) return
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') closeFileDiff() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [fileDiff, closeFileDiff])
-
   const [hover, setHover] = useState<CommitHover | null>(null)
   const [hoverBody, setHoverBody] = useState<string | null>(null)
   const [hoverError, setHoverError] = useState(false)

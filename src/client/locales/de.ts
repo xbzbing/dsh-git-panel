@@ -374,6 +374,7 @@ export const de: Record<GitKey, string> = {
 
   'stash.title': 'Aktuelle Änderungen stashen',
   'stash.messagePlaceholder': 'Stash-Nachricht (optional)',
+  'stash.messageLabel': 'Stash-Nachricht',
   'stash.save': 'Stashen',
   'stash.section': 'Stashes',
   'stash.onBranch': 'auf {branch}',
@@ -738,6 +739,7 @@ export const de: Record<GitKey, string> = {
   'cfg.foldOnPickToggle': 'Liste nach dem Repository-Wechsel einklappen',
   'cfg.foldOnPickHint': 'Aktiv klappt die Auswahl eines Repositorys die Repository-Liste ein und gibt den Platz an den Branch-Baum zurück; aus bleibt die Liste für schnelles Wechseln offen und wird nur über ihre Kopfzeile eingeklappt. Gespeicherte Änderungen gelten sofort.',
   'cfg.cwTitle': 'Arbeitsbereichsdatei',
+  'cfg.cwNameLabel': 'Name der Arbeitsbereichsdatei',
   'cfg.cwOff': 'Aus',
   'cfg.cwAuto': 'Automatisch erkennen',
   'cfg.cwCustom': 'Bestimmte Datei',

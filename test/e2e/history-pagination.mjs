@@ -238,6 +238,16 @@ try {
   await request(9, 0)
   await readyRefresh.waitFor()
   await release(9)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  // The list kept its old scroll position at the bottom. Loading the new
+  // checkout's first page may legitimately ask for its next page before the
+  // toolbar refresh; consume that append so it cannot be mistaken for the
+  // refresh below. (The pre-fix duplicate page-zero request no longer exists.)
+  let nextRequest = 10
+  if (await page.evaluate(() => window.pagination.requests.length > 10 && window.pagination.requests[10].skip === 100)) {
+    await release(10)
+    nextRequest = 11
+  }
   await refresh.click()
   await busyRefresh.waitFor()
   assert.deepEqual(await switchReads(), ['', 'other', 'other'], 'another checkout can start its own local refresh')
@@ -246,8 +256,8 @@ try {
   assert.equal(await busyRefresh.count(), 1, 'late completion of the old checkout does not unlock the current button')
   await releaseSwitchRead(2)
   await readyRefresh.waitFor()
-  await request(10, 0)
-  await release(10)
+  await request(nextRequest, 0)
+  await release(nextRequest)
   assert.equal(await page.evaluate(() => window.pagination.fixture.actions.length), 0, 'a local refresh never invokes Git fetch')
   assert.deepEqual(errors, [], 'frontend has no uncaught or console errors')
   console.log('history pagination: 100 → 200, deferred append error & keyboard retry, and local refresh recovery PASS')

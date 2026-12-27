@@ -14,7 +14,7 @@
  */
 import { join } from 'node:path'
 import { isSafePath } from './validate.js'
-import { isInsideRoot } from './queries.js'
+import { resolveInsideRoot } from './queries.js'
 import type { SnapshotDeps } from './core.js'
 import type { GitOpenFileResult } from './types.js'
 
@@ -55,12 +55,19 @@ export async function openWithSystem(
   // to launch a repository's own `.command` / `.app` / `.exe` / `.desktop`.
   if (!/\.html?$/i.test(path)) return { ok: false, error: { code: 'invalid-path', message: path } }
   const file = join(root, path)
-  const inside = await isInsideRoot(deps, root, file, true)
-  if (inside === 'missing') return { ok: false, error: { code: 'file-not-found', message: path } }
-  if (inside !== 'inside') return { ok: false, error: { code: 'invalid-path', message: path } }
-  const argv = openerArgv(platform, file)
+  const resolved = await resolveInsideRoot(deps, root, file, true)
+  if (resolved.state === 'missing') return { ok: false, error: { code: 'file-not-found', message: path } }
+  if (resolved.state !== 'inside') return { ok: false, error: { code: 'invalid-path', message: path } }
+  // The extension allow-list must describe the target the OS opener receives,
+  // not only the request spelling: a repository symlink named `preview.html`
+  // can point at a regular `.command` / `.exe` file inside the same root.
+  if (!/\.html?$/i.test(resolved.real)) return { ok: false, error: { code: 'invalid-path', message: path } }
+  const stat = await deps.fs.stat(resolved.real).catch(() => null)
+  if (stat === null) return { ok: false, error: { code: 'file-not-found', message: path } }
+  if (!stat.isFile()) return { ok: false, error: { code: 'invalid-path', message: path } }
+  const argv = openerArgv(platform, resolved.real)
   if (argv === null) return { ok: false, error: { code: 'git-error', message: 'no system opener on this platform' } }
   const code = await spawn(argv)
   if (code !== 0) return { ok: false, error: { code: 'git-error', message: `the system opener exited ${String(code)}` } }
-  return { ok: true, absolutePath: file }
+  return { ok: true, absolutePath: resolved.real }
 }

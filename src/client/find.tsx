@@ -4,7 +4,7 @@
  * close) and the helpers that mark matches inside syntax-highlighted content.
  */
 import { createElement as h, useEffect, useState } from 'react'
-import type { JSX } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GitKey } from './locales.js'
 import { ShortTip } from './platform-tip.js'
@@ -120,15 +120,27 @@ export interface FindBarProps {
 
 /** The shared Find bar. Esc closes; Enter/Shift+Enter walks matches. */
 export function FindBar(p: FindBarProps): JSX.Element {
+  const composing = (e: ReactKeyboardEvent<HTMLElement>): boolean =>
+    e.nativeEvent.isComposing === true || e.nativeEvent.keyCode === 229
   return h('div', {
     key: 'find', className: 'gp-find',
     // Escape lives on the bar, not the input: the dialog layer exempts targets
     // inside `.gp-find`, so a handler only on the input would leave Esc dead
     // while focus sits on Aa / ‹ / › / ✕.
-    onKeyDown: (e: KeyboardEvent) => {
+    onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'Escape') return
+      if (composing(e)) {
+        // The IME owns Escape while a composition is up: do not close the bar
+        // or let a host dialog close behind it, but leave the key's default to
+        // the input method.
+        e.stopPropagation()
+        return
+      }
       // stopPropagation so Esc dismisses Find without also closing a host
       // modal that listens for Escape.
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); p.onClose() }
+      e.preventDefault()
+      e.stopPropagation()
+      p.onClose()
     },
   }, [
     h('input', {
@@ -136,7 +148,8 @@ export function FindBar(p: FindBarProps): JSX.Element {
       placeholder: p.t('files.findPlaceholder'), value: p.query, spellCheck: false,
       'aria-label': p.t('files.findPlaceholder'),
       onChange: (e: { target: { value: string } }) => p.onChange(e.target.value),
-      onKeyDown: (e: KeyboardEvent) => {
+      onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
+        if (composing(e)) return
         if (e.key === 'Enter') { e.preventDefault(); p.onStep(e.shiftKey ? -1 : 1) }
       },
     }),

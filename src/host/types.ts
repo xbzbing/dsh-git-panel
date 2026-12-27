@@ -166,6 +166,9 @@ export type GitFailure =
   // whether to surface the "git not installed" notice (inside a repo) or
   // degrade silently to the file browser (outside one).
   | { readonly code: 'git-unavailable'; readonly detail: string; readonly cwd?: string; readonly isGitRepo?: boolean }
+  // A probe that ran but did not produce a trustworthy repository state
+  // (spawned git returned a failure instead of a definite answer).
+  | { readonly code: 'git-error'; readonly message?: string }
   | { readonly code: 'timeout' }
   | { readonly code: 'cancelled' }
 

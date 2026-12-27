@@ -16,6 +16,10 @@ export interface ActionReply {
   readonly error?: string
   readonly errorCode?: GitErrorCode
   readonly snapshot?: GitSnapshot
+  /** The repository/session scope this action started in changed before its
+   * reply landed. The action may have happened there, but the reply must not
+   * mutate drafts or feedback belonging to the newly visible scope. */
+  readonly switched?: true
 }
 
 export interface OpEnv {

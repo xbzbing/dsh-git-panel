@@ -7,7 +7,7 @@ import { snapshotFingerprint } from '../../lib/host/snapshot-fingerprint.js'
 const status = ' M a.txt\0M  b.txt\0'
 const date = '2020-01-01T00:00:00Z'
 
-async function fixture({ root = '/fixture', statusExitCode = 0, statusLossy = false, config = {} } = {}) {
+async function fixture({ root = '/fixture', statusExitCode = 0, statusLossy = false, config = {}, expectOk = true } = {}) {
   const commands = []
   const deps = {
     run: { run: async (argv) => {
@@ -33,7 +33,8 @@ async function fixture({ root = '/fixture', statusExitCode = 0, statusLossy = fa
     sessions: { liveCwd: () => root, persistedMeta: async () => undefined },
   }
   const result = await snapshotForSession(deps, { ...DEFAULT_CONFIG, ...config }, 's')
-  assert.equal(result.ok, true)
+  if (!expectOk) return { result, commands }
+  assert.equal(result.ok, true, JSON.stringify(result))
   return { snapshot: result.value, commands }
 }
 
@@ -126,10 +127,10 @@ test('undefined object fields and non-finite array values follow JSON wire seman
   assert.notEqual(snapshotFingerprint({ ...snapshot, extension: null }), snapshotFingerprint(snapshot))
 })
 
-test('equal status stdout with lossy or failed delivery fingerprints the changed final state', async () => {
+test('a clipped status read is flagged, while a failed status probe is a typed error', async () => {
   const regular = await fixture()
   const lossy = await fixture({ statusLossy: true })
-  const failed = await fixture({ statusExitCode: 1 })
+  const failed = await fixture({ statusExitCode: 1, expectOk: false })
   // A clipped read keeps the stream's tail, so the first NUL field is a
   // fragment: parsing it as XY would invent a change on a real path. The
   // surviving whole records are kept.
@@ -139,14 +140,13 @@ test('equal status stdout with lossy or failed delivery fingerprints the changed
   assert.equal(regular.snapshot.truncatedReason, undefined)
   assert.equal(lossy.snapshot.truncated, true)
   assert.equal(lossy.snapshot.truncatedReason, 'lossy')
-  assert.equal(failed.snapshot.dirty, false)
-  assert.deepEqual(failed.snapshot.changes, [])
   assert.notEqual(lossy.snapshot.stateFingerprint, regular.snapshot.stateFingerprint)
-  assert.notEqual(failed.snapshot.stateFingerprint, regular.snapshot.stateFingerprint)
+  assert.equal(failed.result.ok, false, 'a non-zero status probe must not be published as a clean snapshot')
+  assert.equal(failed.result.error.code, 'git-error')
   // A clipped expanded stream triggers the collapsed fallback; here that read is
   // clipped too, so the final state keeps the lossy list and says why.
   assert.deepEqual(lossy.commands, [...regular.commands, ['git', 'status', '--porcelain=v1', '-z', '--untracked-files=normal']])
-  assert.deepEqual(failed.commands, regular.commands)
+  assert.equal('snapshot' in failed.result, false)
 })
 
 test('maxChanges truncation affects the digest while full counts remain accurate', async () => {

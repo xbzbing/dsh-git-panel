@@ -982,11 +982,92 @@ async function touchHintScenario() {
   return { focused, afterFocus, afterHover, hoverAfterTouch, emptyScroll, ...armed, dismissed, secondTapActions }
 }
 
+/** Row main actions stay keyboard reachable with and without the platform menu. */
+async function rowKeyboardScenario() {
+  for (const menus of [false, true]) {
+    const mode = menus ? 'platform menu' : 'no menu'
+    const page = await openPanel(DIRTY, { menus })
+    const row = page.locator('.gp-file-row', { hasText: 'a.txt' })
+    const main = row.locator('button.gp-file-row__main')
+    const pick = row.locator('input.gp-check')
+    const stage = row.locator('.gp-file-row__actions button').first()
+    const discard = row.locator('.gp-file-row__actions button').last()
+    assert.equal(await main.count(), 1, `${mode}: the row name is its own button`)
+    assert.equal(await main.evaluate((button) => button.tagName), 'BUTTON', `${mode}: it is a native button`)
+    assert.equal(await main.getAttribute('aria-label'), 'a.txt', `${mode}: the button names the row path`)
+
+    // The checkbox and the row's actions keep their existing keyboard order;
+    // the name action follows them instead of swallowing either control.
+    for (let step = 0; step < 80 && !await pick.evaluate((input) => document.activeElement === input); step++) {
+      await page.keyboard.press('Tab')
+    }
+    assert.equal(await pick.evaluate((input) => document.activeElement === input), true, `${mode}: checkbox remains tabbable`)
+    await page.keyboard.press('Tab')
+    assert.equal(await stage.evaluate((button) => document.activeElement === button), true, `${mode}: stage remains next in the tab order`)
+    await page.keyboard.press('Tab')
+    assert.equal(await discard.evaluate((button) => document.activeElement === button), true, `${mode}: discard remains reachable`)
+    await page.keyboard.press('Tab')
+    assert.equal(await main.evaluate((button) => document.activeElement === button), true, `${mode}: the row name action is a keyboard stop`)
+
+    const before = await page.evaluate(() => window.__gpFixture.queries.filter((kind) => kind === 'diff').length)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction((n) => window.__gpFixture.queries.filter((kind) => kind === 'diff').length > n, before)
+    assert.equal(await page.locator('.gp-changes .gp-diff__path-name').textContent(), 'a.txt', `${mode}: Enter opens the row's diff`)
+
+    // Space is the other native button activation key.
+    const stagedMain = page.locator('.gp-file-row', { hasText: 'staged.txt' }).locator('button.gp-file-row__main')
+    await stagedMain.focus()
+    await page.keyboard.press('Space')
+    await page.waitForFunction(() => document.querySelector('.gp-changes .gp-diff__path-name')?.textContent === 'staged.txt')
+    assert.equal(await page.locator('.gp-changes .gp-diff__path-name').textContent(), 'staged.txt', `${mode}: Space opens the row's diff`)
+
+    if (menus) {
+      // The platform trigger still receives the bubbled keyboard gesture from
+      // the row button and captures the same change target.
+      await page.evaluate(() => window.__menuStub.clear())
+      await main.focus()
+      await page.keyboard.press('Shift+F10')
+      await page.evaluate(() => window.__menuStub.resolvePending())
+      const target = await page.evaluate(() => window.__menuStub.state.last)
+      assert.ok(target !== null, 'Shift+F10 on the row button still opens the platform menu')
+      assert.equal(target.kind, 'gitPanel.change')
+      assert.equal(target.value.path, 'a.txt')
+    }
+    await page.close()
+  }
+
+  const page = await openPanel(DIRTY)
+  const separator = page.locator('.gp-changes > [role="separator"][aria-orientation="vertical"]')
+  assert.equal(await separator.getAttribute('tabindex'), '0', 'the column separator is a keyboard stop')
+  assert.equal(Number(await separator.getAttribute('aria-valuemin')), 220)
+  const valueOf = async () => Number(await separator.getAttribute('aria-valuenow'))
+  const widthOf = async () => Math.round(await page.locator('.gp-changes__left').evaluate((el) => el.getBoundingClientRect().width))
+  await separator.focus()
+  assert.equal(await separator.evaluate((el) => document.activeElement === el), true, 'the separator takes focus')
+  const beforeValue = await valueOf()
+  const beforeWidth = await widthOf()
+  assert.ok(beforeValue > 220 && beforeValue < Number(await separator.getAttribute('aria-valuemax')), 'the separator exposes its current value and bounds')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction((value) => Number(document.querySelector('.gp-changes > [role="separator"][aria-orientation="vertical"]')?.getAttribute('aria-valuenow')) === value + 10, beforeValue)
+  assert.equal(await widthOf(), beforeWidth + 10, 'ArrowRight widens the column by one keyboard step')
+  await page.keyboard.press('Home')
+  await page.waitForFunction(() => Number(document.querySelector('.gp-changes > [role="separator"][aria-orientation="vertical"]')?.getAttribute('aria-valuenow')) === 220)
+  assert.equal(await widthOf(), 220, 'Home moves the separator to its minimum')
+  await page.keyboard.press('End')
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.gp-changes > [role="separator"][aria-orientation="vertical"]')
+    return el !== null && el.getAttribute('aria-valuenow') === el.getAttribute('aria-valuemax')
+  })
+  assert.equal(await widthOf(), Number(await separator.getAttribute('aria-valuemax')), 'End moves the separator to its measured maximum')
+  await page.close()
+}
+
 try {
   await geometryScenario()
   await tipsAndStageScenario()
   await rowScrollScenario()
   await rowHintModesScenario()
+  await rowKeyboardScenario()
   await remainingShortHintsScenario()
   await stagePickedScenario()
   await disabledTipScenario()

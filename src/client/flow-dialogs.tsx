@@ -151,6 +151,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
   // checkout; off by default, because switching this checkout is the behaviour
   // every earlier version had and the dialog must not move it silently.
   const [worktree, setWorktree] = useState(false)
+  const nameRef = useRef<HTMLInputElement | null>(null)
   // Two panels of one session can be mounted at once (conversation + sidebar),
   // so the label/field ids are per instance rather than fixed strings.
   const uid = useId()
@@ -197,6 +198,7 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
     portalKey: 'flow-start-modal',
     variant: 'gp-modal--flow',
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
+    initialFocusRef: nameRef,
     t,
     body: [
       // The shell's title already says which flow this is (`Start Feature`), so
@@ -215,9 +217,9 @@ function FlowStartModal({ flow, branches, defaultBase, existing, initialName = '
       h('div', { key: 'name', className: 'gp-flow__field' }, [
         h('label', { key: 'l', className: 'gp-flow__label', htmlFor: nameId }, t('flow.start.nameLabel', { kind })),
         h('input', {
-          key: 'i', id: nameId, className: 'gp-input',
+          key: 'i', id: nameId, ref: nameRef, className: 'gp-input',
           placeholder: t('flow.start.namePlaceholder', { kind }),
-          value: name, autoFocus: true,
+          value: name,
           onChange: (e: { target: { value: string } }) => setName(e.target.value),
           onKeyDown: (e: { key: string }) => { if (e.key === 'Enter') submit() },
         }),
@@ -339,6 +341,7 @@ function FlowFinishModal({ flow, branch, targets, hasUpstream, remote, upstreamR
   // delete has the same contract). The button stays disabled after a refusal
   // until the confirmation is dismissed and the form is adjusted.
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const firstStrategyRef = useRef<HTMLInputElement | null>(null)
   const [ack, setAck] = useState(false)
   const [confirmAttempted, setConfirmAttempted] = useState(false)
   const confirmGuard = useRef(false)
@@ -466,6 +469,8 @@ function FlowFinishModal({ flow, branch, targets, hasUpstream, remote, upstreamR
     portalKey: 'flow-finish-modal',
     variant: 'gp-modal--flow',
     ...(container != null ? { container, contained: true, trapFocus: true } : {}),
+    initialFocusRef: firstStrategyRef,
+    modal: !confirmOpen,
     t,
     body: [
       // The title names the flow and the preview's first node names the branch,
@@ -475,6 +480,7 @@ function FlowFinishModal({ flow, branch, targets, hasUpstream, remote, upstreamR
         h('label', { key: value, className: 'gp-flow__mode' }, [
           h('input', {
             key: 'r', type: 'radio', name: `${uid}-strategy`, className: 'gp-check',
+            ref: value === strategies[0] ? firstStrategyRef : undefined,
             checked: strategy === value, onChange: () => setStrategy(value),
           }),
           h('span', { key: 'l' }, strategyLabel[value]),
@@ -713,6 +719,7 @@ function FlowAboutModal({ onClose, onDisableFlow, t }: FlowAboutArgs): JSX.Eleme
     icon: h(MergeIcon, { size: 15 }),
     portalKey: 'flow-about-modal',
     variant: 'gp-modal--flow gp-modal--flow-about',
+    modal: !confirming,
     t,
     body: [
       h('p', { key: 'intro', className: 'gp-flow-about__intro' }, t('flow.about.intro')),

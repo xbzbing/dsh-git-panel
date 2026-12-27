@@ -3,7 +3,7 @@
  * changes pane renders inline, with the shared toolbar controls both surfaces
  * draw from (`diff-controls.tsx`: `renderDiffExpand` + `renderDiffModes`).
  */
-import { createElement as h } from 'react'
+import { createElement as h, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { JSX } from 'react'
 import { FILE_COPY_MAX_BYTES, type GitDiffPayload } from './types.js'
@@ -12,7 +12,7 @@ import { CheckIcon, CloseIcon, CopyIcon, FileIcon } from './icons.js'
 import { DiffView, diffSummary, type DiffMode } from './DiffView.js'
 import { isBinaryDiff } from './diff.js'
 import { formatBytes } from './bytes.js'
-import { OVERLAY_ATTR } from './dialog-focus.js'
+import { OVERLAY_ATTR, useDialogFocus, useModalBackgroundInert } from './dialog-focus.js'
 import { pathCopyButton } from './path-copy-button.js'
 import type { CopyFeedback } from './copy-feedback.js'
 import type { GitPanelRemote } from './rpc.js'
@@ -69,9 +69,6 @@ export interface FileDiffModalCbs {
   t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
-/** Centered dialog showing a commit's file diff. Portaled to document.body so
- * it floats above the whole panel; Esc / backdrop click / the close button
- * dismiss it (Esc is wired by the caller). */
 /** What a file-diff overlay compares: a commit against its first parent, or a
  * revision against the work tree (the "compare with" flow). */
 export type FileDiffTarget =
@@ -83,8 +80,20 @@ export function renderFileDiffModal(
   cb: FileDiffModalCbs,
 ): JSX.Element | null {
   if (fileDiff === null || typeof document === 'undefined') return null
+  return h(FileDiffModal, { key: 'file-diff-modal', fileDiff, cb })
+}
+
+/** Centered dialog showing a commit's or revision's file diff. Portaled to
+ * document.body so it floats above the whole panel; the shared dialog hook
+ * owns initial focus, Tab containment, Escape and focus restoration, and the
+ * page behind it is inert for as long as this top layer is mounted. */
+function FileDiffModal({ fileDiff, cb }: { readonly fileDiff: FileDiffTarget; readonly cb: FileDiffModalCbs }): JSX.Element {
   const commitSide = 'hash' in fileDiff
   const { visible, data, error, mode, onMode, expanded, dataExpanded, onExpand, onClose, pathFeedback, onCopyPath, remote, sessionId, compact, version, review, t } = cb
+  const backdropRef = useRef<HTMLDivElement | null>(null)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+  useDialogFocus(backdropRef, onClose, closeRef)
+  useModalBackgroundInert(backdropRef)
   const view = version?.view ?? 'diff'
   // Compact drops the side-by-side mode (no room on a phone) and renders split
   // as unified instead; the preference itself is left untouched.
@@ -111,7 +120,7 @@ export function renderFileDiffModal(
     key: 'close',
     label: closeLabel,
     children: h('button', {
-      type: 'button', className: 'gp-icon-btn gp-modal__close',
+      ref: closeRef, type: 'button', className: 'gp-icon-btn gp-modal__close',
       'aria-label': closeLabel, onClick: onClose,
     }, h(CloseIcon, { size: 15 })),
   })
@@ -220,15 +229,15 @@ export function renderFileDiffModal(
         ...(commitSide ? { base: 'commit' as const, commit: fileDiff.hash } : { base: 'rev' as const, rev: fileDiff.rev }),
       })
   const modal = h('div', {
+    ref: backdropRef,
     className: 'gp-modal-backdrop',
     // Declares this dialog as an overlay above the page, so the branch drawer's
     // Escape handler yields the keystroke instead of closing both layers.
     [OVERLAY_ATTR]: '',
     onClick: (e: { target: unknown; currentTarget: unknown }) => { if (e.target === e.currentTarget) onClose() },
-  }, h('div', { className: 'gp-modal', role: 'dialog', 'aria-modal': true }, [
+  }, h('div', { className: 'gp-modal', role: 'dialog', 'aria-modal': true, 'aria-label': fileDiff.path }, [
     h('div', { key: 'bar', className: 'gp-modal__bar' }, barChildren),
     h('div', { key: 'scroll', className: 'gp-modal__scroll' }, body),
   ]))
   return createPortal(modal, document.body, 'file-diff-modal')
 }
-

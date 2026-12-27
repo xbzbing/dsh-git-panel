@@ -44,12 +44,22 @@ const FIRST_PARENT_DIFF = '--diff-merges=first-parent'
  */
 const VISIBLE_REFS: readonly string[] = ['--branches', '--remotes', '--tags', 'HEAD']
 
+const KNOWN_QUERY_KINDS = new Set<string>([
+  'history', 'diff', 'file-lines', 'file-version', 'image-diff', 'dir-list', 'file-content',
+  'blame', 'show', 'branches', 'tags', 'stash-list', 'authors', 'last-commit-message',
+  'worktree-stats', 'pull-preview', 'push-preview', 'model-catalog', 'suggest-prompt', 'repo-list',
+])
+
 export async function runQuery(
   deps: SnapshotDeps,
   config: GitPanelConfig,
   request: GitQueryRequest,
 ): Promise<GitQueryResponse> {
   const q = request.query
+  const kind: unknown = (q as { readonly kind?: unknown } | null | undefined)?.kind
+  if (typeof kind !== 'string' || !KNOWN_QUERY_KINDS.has(kind)) {
+    return { ok: false, error: { code: 'invalid-name', message: 'unknown query kind' } }
+  }
   // Static configuration preview: never resolve a session, repository or model.
   if (q.kind === 'suggest-prompt') {
     const view = q.view === undefined ? 'default' : q.view
@@ -135,6 +145,8 @@ export async function runQuery(
       case 'worktree-stats': return await queryWorktreeStats(deps, config, request.sessionId, request.repo)
       case 'pull-preview': return await queryPullPreview(deps, root)
       case 'push-preview': return await queryPushPreview(deps, root)
+      default:
+        return { ok: false, error: { code: 'invalid-name', message: 'unknown query kind' } }
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -648,7 +660,7 @@ async function queryFileVersion(
     // diff on screen is a different version, silently.
     return { ok: false, error: { code: 'invalid-name', message: 'unsupported base' } }
   }
-  const spec = q.base === 'commit' ? `${q.commit}:${q.path}` : `:${q.path}`
+  const spec = q.base === 'commit' ? `${q.commit}:${q.path}` : indexBlobSpec(q.path)
   const typeRes = await runCommand(deps.run, ['git', 'cat-file', '-t', '--end-of-options', spec], root, 'file-version-type', deps.signal)
   if (!('run' in typeRes)) return { ok: false, error: { code: 'git-unavailable' } }
   if (typeRes.run.cancelled) return { ok: false, error: { code: 'cancelled' } }
@@ -710,6 +722,16 @@ type NewSideRead =
 const ABSENT_SIDE_RE = /does not exist in|does not exist \(neither on disk nor in the index\)|exists on disk, but not in the index|no such path/i
 
 /**
+ * A Git object name for one repository-relative path in the index (stage 0).
+ * `:<path>` is parsed as an optional stage prefix when the path starts with
+ * digits and a colon (`0:note.txt`), resolving a different file. The `./`
+ * form pins the repository-relative path without adding another stage prefix.
+ */
+function indexBlobSpec(path: string): string {
+  return `:./${path}`
+}
+
+/**
  * Read the version a diff's RIGHT side compares against — the single source of
  * truth shared by gap expansion (`file-lines`) and the new-side line count, so
  * a revealed slice and a reported count can never describe different files.
@@ -727,6 +749,9 @@ async function readNewSide(
   q: Extract<GitQueryRequest['query'], { kind: 'diff' | 'file-lines' }>,
   opts?: { readonly worktreeMaxBytes?: number; readonly worktreeTooLargeError?: boolean },
 ): Promise<NewSideRead> {
+  if (q.base !== 'worktree' && q.base !== 'staged' && q.base !== 'commit') {
+    return { ok: false, code: 'invalid-name', message: `unsupported base: ${String(q.base)}` }
+  }
   if (q.base === 'worktree') {
     const read = await readWorktreeSide(deps, root, q.path, opts?.worktreeMaxBytes)
     if ('tooLarge' in read) {
@@ -737,10 +762,10 @@ async function readNewSide(
     return { ok: true, text: 'text' in read ? read.text : null }
   }
   if (q.base === 'commit' && !isSafeRev(q.commit)) return { ok: false, code: 'invalid-name', message: `unsafe commit: ${q.commit}` }
-  // A revision comparison's new side is the work tree; reading the index here
-  // would reveal stale lines. Callers map the base before asking (newSideQuery).
-  if (q.base === 'rev') return { ok: false, code: 'invalid-name', message: 'rev base has no stored new side' }
-  const spec = q.base === 'commit' ? `${q.commit}:${q.path}` : `:${q.path}`
+  // Only stored sides remain here: commit reads its object, staged reads the
+  // index. `worktree` returned above; a revision comparison's new side is the
+  // work tree and never reaches this read.
+  const spec = q.base === 'commit' ? `${q.commit}:${q.path}` : indexBlobSpec(q.path)
   const res = await runCommand(deps.run, ['git', 'show', '--end-of-options', spec], root, 'new-side', deps.signal)
   if (!('run' in res)) return { ok: false, code: 'git-unavailable', message: 'git unavailable' }
   if (res.run.cancelled) return { ok: false, code: 'cancelled', message: 'cancelled' }
@@ -853,6 +878,9 @@ async function queryImageDiff(
 ): Promise<GitQueryResponse> {
   if (!isSafePath(q.path)) return { ok: false, error: { code: 'invalid-path', message: q.path } }
   if (isGitInternalPath(q.path)) return { ok: false, error: { code: 'invalid-path', message: q.path } }
+  if (q.base !== 'worktree' && q.base !== 'staged' && q.base !== 'commit' && q.base !== 'rev') {
+    return { ok: false, error: { code: 'invalid-name', message: `unsupported image-diff base: ${String(q.base)}` } }
+  }
   if (q.base === 'commit' && !isSafeRev(q.commit)) return { ok: false, error: { code: 'invalid-name', message: `unsafe commit: ${q.commit}` } }
   if (q.base === 'rev' && !isSafeRev(q.rev)) return { ok: false, error: { code: 'invalid-name', message: `unsafe rev: ${q.rev}` } }
   const mime = imageMimeFor(q.path)
@@ -873,8 +901,8 @@ async function queryImageDiff(
   // revision comparison, whose picture is read from disk like the work-tree case.
   const oldSpec = q.base === 'staged'
     ? `HEAD:${q.path}`
-    : q.base === 'commit' ? `${q.commit}^1:${q.path}` : q.base === 'rev' ? `${q.rev}:${q.path}` : `:${q.path}`
-  const newSpec = q.base === 'staged' ? `:${q.path}` : q.base === 'commit' ? `${q.commit}:${q.path}` : null
+    : q.base === 'commit' ? `${q.commit}^1:${q.path}` : q.base === 'rev' ? `${q.rev}:${q.path}` : indexBlobSpec(q.path)
+  const newSpec = q.base === 'staged' ? indexBlobSpec(q.path) : q.base === 'commit' ? `${q.commit}:${q.path}` : null
   const [oldOid, newOid] = await Promise.all([
     resolveOid(deps, root, oldSpec),
     newSpec === null ? Promise.resolve(undefined) : resolveOid(deps, root, newSpec),

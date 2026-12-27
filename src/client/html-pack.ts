@@ -59,6 +59,27 @@ export const HTML_READY_MESSAGE = 'dsh-html-ready'
 export const HTML_HEAVY_SCRIPT_BYTES = 512 * 1024
 
 /**
+ * UTF-8 bytes in `text[start, end)`, matching `TextEncoder` (a valid surrogate
+ * pair is one 4-byte code point; an unpaired surrogate becomes U+FFFD, 3
+ * bytes). Stops once `stopAt` is reached so the heavy check does not scan a
+ * multi-megabyte body after it has already tripped the threshold.
+ */
+function utf8BytesInRange(text: string, start: number, end: number, stopAt: number): number {
+  let bytes = 0
+  for (let i = start; i < end; i += 1) {
+    const unit = text.charCodeAt(i)
+    if (unit <= 0x7f) bytes += 1
+    else if (unit <= 0x7ff) bytes += 2
+    else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = i + 1 < end ? text.charCodeAt(i + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i += 1 } else bytes += 3
+    } else bytes += 3
+    if (bytes >= stopAt) return bytes
+  }
+  return bytes
+}
+
+/**
  * Total bytes of inline script bodies in a document.
  *
  * A page's own scripts are the cost the preview cannot avoid, and their size
@@ -66,9 +87,11 @@ export const HTML_HEAVY_SCRIPT_BYTES = 512 * 1024
  * parse: it must stay cheap enough to run on every preview.
  *
  * @param html Complete page text.
- * @returns The summed byte length of the inline `<script>` bodies.
+ * @param stopAt Optional byte count at which the scan can stop (the return
+ *               value is then at least that count; omit for the exact total).
+ * @returns The summed UTF-8 byte length of the inline `<script>` bodies.
  */
-export function inlineScriptBytes(html: string): number {
+export function inlineScriptBytes(html: string, stopAt = Infinity): number {
   let total = 0
   const open = /<script\b[^>]*>/gi
   let match: RegExpExecArray | null
@@ -81,7 +104,8 @@ export function inlineScriptBytes(html: string): number {
     if (type !== undefined && type !== '' && type !== 'module' && type !== 'text/javascript' && type !== 'application/javascript') continue
     const close = html.indexOf('</script', match.index + tag.length)
     if (close === -1) break
-    total += close - (match.index + tag.length)
+    total += utf8BytesInRange(html, match.index + tag.length, close, stopAt - total)
+    if (total >= stopAt) return total
     open.lastIndex = close
   }
   return total
@@ -95,7 +119,7 @@ export function inlineScriptBytes(html: string): number {
  * @returns true when the inline script weight passes {@link HTML_HEAVY_SCRIPT_BYTES}.
  */
 export function isHeavyScriptDocument(html: string): boolean {
-  return inlineScriptBytes(html) >= HTML_HEAVY_SCRIPT_BYTES
+  return inlineScriptBytes(html, HTML_HEAVY_SCRIPT_BYTES) >= HTML_HEAVY_SCRIPT_BYTES
 }
 
 /**

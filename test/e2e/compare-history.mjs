@@ -226,8 +226,58 @@ await page.keyboard.press('Enter')
 await page.waitForFunction(() => document.querySelectorAll('[data-gp-overlay]').length === 2, null, { timeout: 5000 })
 const enterQuery = await page.evaluate(() => window.__queries.filter((q) => q.kind === 'diff' && q.base === 'rev').pop())
 assert.equal(enterQuery?.rev, 'refs/tags/same-name', 'Enter compares against the row under the cursor')
+const diffA11y = await page.evaluate(() => {
+  const overlays = [...document.querySelectorAll('[data-gp-overlay]')]
+  const top = overlays.at(-1) ?? null
+  const close = top?.querySelector('.gp-modal__close') ?? null
+  return {
+    overlays: overlays.length,
+    name: top?.querySelector('[role="dialog"]')?.getAttribute('aria-label') ?? null,
+    modalDialogs: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
+    focusInTop: top !== null && top.contains(document.activeElement),
+    focusOnClose: close !== null && document.activeElement === close,
+    pickerInert: overlays[0]?.hasAttribute('inert') ?? false,
+    panelInert: document.getElementById('panel')?.hasAttribute('inert') ?? false,
+  }
+})
+assert.deepEqual(diffA11y, {
+  overlays: 2,
+  name: 'README.md',
+  modalDialogs: 1,
+  focusInTop: true,
+  focusOnClose: true,
+  pickerInert: true,
+  panelInert: true,
+}, 'the revision diff is the named top modal: it takes focus and makes everything behind it inert')
+// Tab cycles inside the top dialog only; the filter box beneath stays out of
+// the keyboard order while its overlay is inert.
+for (const [key, modifier] of [['Tab'], ['Tab', 'Shift'], ['Tab', 'Shift'], ['Tab']]) {
+  await page.keyboard.press(modifier === undefined ? key : `${modifier}+${key}`)
+  assert.equal(
+    await page.evaluate(() => {
+      const top = [...document.querySelectorAll('[data-gp-overlay]')].at(-1) ?? null
+      return top !== null && top.contains(document.activeElement)
+    }),
+    true,
+    `${modifier ?? ''}${key} stays inside the revision diff dialog`,
+  )
+}
 await page.keyboard.press('Escape')
 await page.waitForTimeout(250)
+const afterDiffClose = await page.evaluate(() => ({
+  overlays: document.querySelectorAll('[data-gp-overlay]').length,
+  modalDialogs: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
+  focusFilter: document.activeElement?.classList.contains('gp-compare__filter') === true,
+  pickerInert: document.querySelector('[data-gp-overlay]')?.hasAttribute('inert') ?? false,
+  panelInert: document.getElementById('panel')?.hasAttribute('inert') ?? false,
+}))
+assert.deepEqual(afterDiffClose, {
+  overlays: 1,
+  modalDialogs: 1,
+  focusFilter: true,
+  pickerInert: false,
+  panelInert: false,
+}, 'closing the diff restores focus to the picker filter and removes inert from the page')
 await page.locator('.gp-compare__filter').fill('')
 await page.waitForTimeout(80)
 

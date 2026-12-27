@@ -120,7 +120,7 @@ async function localBranches(deps: SnapshotDeps, root: string): Promise<{ readon
 async function mainlineCandidates(deps: SnapshotDeps, root: string): Promise<{ readonly ok: true; readonly names: readonly string[] } | Failure> {
   const local = await localBranches(deps, root)
   if (!local.ok) return local
-  const names = MAIN_CANDIDATES.filter((candidate) => local.names.includes(candidate))
+  const names = MAIN_CANDIDATES.filter((candidate) => local.names.includes(candidate) && candidate !== DEVELOP)
   const remotes = await configuredRemotes(deps, root)
   if (!remotes.ok) return remotes
   for (const remote of remotes.names) {
@@ -130,7 +130,7 @@ async function mainlineCandidates(deps: SnapshotDeps, root: string): Promise<{ r
     const rawName = head.stdout.trim()
     const prefix = `${remote}/`
     const name = rawName.startsWith(prefix) ? rawName.slice(prefix.length) : rawName
-    if (name !== '' && local.names.includes(name) && !names.includes(name)) names.push(name)
+    if (name !== '' && name !== DEVELOP && local.names.includes(name) && !names.includes(name)) names.push(name)
   }
   return { ok: true, names }
 }
@@ -162,6 +162,14 @@ async function remoteBranchOid(
 ): Promise<{ readonly ok: true; readonly oid: string | null } | Failure> {
   const outcome = await raw(deps, root, ['git', 'ls-remote', '--refs', remote, `refs/heads/${branch}`], 'flow-remote-ref')
   if (!outcome.ok) return outcome
+  // Exit 0 with no matching line is the only positive proof that the remote
+  // branch does not exist. A non-zero `ls-remote` (network, auth, unreachable
+  // remote) says nothing about the ref and must never be folded into that same
+  // "absent" answer: callers delete local state or skip divergence guards on it.
+  if (outcome.exitCode !== 0) {
+    const failure = classifyActionFailure(outcome.stdout, outcome.stderr, outcome.exitCode)
+    return fail(failure.code, failure.message)
+  }
   const line = outcome.stdout.split('\n').map((value) => value.trim()).find((value) => value !== '')
   if (line === undefined) return { ok: true, oid: null }
   const oid = line.split(/\s+/, 1)[0] ?? ''
@@ -276,7 +284,7 @@ async function rollbackStartedBranch(
   branch: string,
   start: { readonly name: string | null; readonly oid: string | null },
   createdBranchOid: string,
-  createdDevelop: boolean,
+  createdDevelopOid: string | null,
 ): Promise<boolean> {
   if (start.name !== null) {
     const back = await checkout(deps, root, start.name)
@@ -291,10 +299,7 @@ async function rollbackStartedBranch(
   if (!branchOid.ok || branchOid.oid !== createdBranchOid) return false
   const removed = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', branch], 'flow-start-rollback')
   if (!removed.ok) return false
-  if (createdDevelop) {
-    const removedDevelop = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', DEVELOP], 'flow-start-rollback')
-    if (!removedDevelop.ok) return false
-  }
+  if (createdDevelopOid !== null && !(await discardCreatedDevelop(deps, root, createdDevelopOid))) return false
   return true
 }
 
@@ -510,19 +515,22 @@ async function createFlowWorktree(
   return { ok: true, destination }
 }
 
-/** Delete the `develop` a first feature start created, when it still points at
- * the base this request cut it from.
- *
- * `git branch -d` is the wrong tool here: it refuses a branch whose commits the
- * current HEAD does not contain, and the checkout this start came from is
- * exactly the one that may sit elsewhere (a linked worktree on another line).
- * The ref was created moments ago and the caller proved it absent, so its OID is
- * the proof that it is still what this request made — the same rule
- * `discardCreatedBranch` applies to the flow branch. */
-async function discardCreatedDevelop(deps: SnapshotDeps, root: string, base: string): Promise<void> {
-  const baseOid = await localRefOid(deps, root, `refs/heads/${base}`, 'flow-develop-rollback-oid')
-  if (!baseOid.ok || baseOid.oid === null) return
-  await discardCreatedBranch(deps, root, DEVELOP, baseOid.oid)
+/**
+ * Delete the `develop` a first feature start created only while it still points
+ * at the exact commit that creation recorded. A concurrent commit moves that
+ * ref; deleting it then would discard another actor's work. `-D` is intentional
+ * after the OID proof because the current checkout is not on the new branch and
+ * `-d` would refuse commits it cannot see from HEAD; git still refuses a branch
+ * checked out in another worktree. False means the caller must keep the ref and
+ * report a partial rollback.
+ */
+async function discardCreatedDevelop(deps: SnapshotDeps, root: string, createdOid: string): Promise<boolean> {
+  const current = await localRefOid(deps, root, `refs/heads/${DEVELOP}`, 'flow-develop-rollback-oid')
+  if (!current.ok) return false
+  if (current.oid === null) return true
+  if (current.oid !== createdOid) return false
+  const removed = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', DEVELOP], 'flow-start-rollback')
+  return removed.ok
 }
 
 /** Undo a worktree start whose publish failed: remove the checkout this action
@@ -536,7 +544,7 @@ async function rollbackWorktreeStart(
   destination: string,
   branch: string,
   createdBranchOid: string | null,
-  createdDevelop: boolean,
+  createdDevelopOid: string | null,
 ): Promise<boolean> {
   const removed = await git(deps, root, ['git', 'worktree', 'remove', '--force', '--', destination], 'flow-worktree-rollback')
   if (!removed.ok) return false
@@ -547,10 +555,7 @@ async function rollbackWorktreeStart(
   }
   const deleted = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', branch], 'flow-start-rollback')
   if (!deleted.ok) return false
-  if (createdDevelop) {
-    const removedDevelop = await git(deps, root, ['git', 'branch', '-D', '--end-of-options', DEVELOP], 'flow-start-rollback')
-    if (!removedDevelop.ok) return false
-  }
+  if (createdDevelopOid !== null && !(await discardCreatedDevelop(deps, root, createdDevelopOid))) return false
   invalidateCheckoutCertCache(deps)
   return true
 }
@@ -735,11 +740,17 @@ async function startFlow(
   // says so). The new branch is then cut from `develop`, so every later flow
   // shares the same line even if the base was `main`.
   let effectiveBase = action.base
-  let createdDevelop = false
+  let createdDevelopOid: string | null = null
   if (action.flow === 'feature' && !develop.exists) {
     const created = await git(deps, root, ['git', 'branch', '--end-of-options', DEVELOP, `refs/heads/${action.base}`], 'flow-develop')
     if (!created.ok) return created
-    createdDevelop = true
+    const createdOid = await localRefOid(deps, root, `refs/heads/${DEVELOP}`, 'flow-develop-oid')
+    if (!createdOid.ok || createdOid.oid === null) {
+      // The branch command succeeded, so leave its proof unknown rather than
+      // guessing what a later rollback may delete.
+      return partial(createdOid.ok ? fail('git-error', 'created develop branch has no commit') : createdOid)
+    }
+    createdDevelopOid = createdOid.oid
     effectiveBase = DEVELOP
   }
 
@@ -754,7 +765,7 @@ async function startFlow(
     if (!worktree.ok) {
       // Do not leave the repository changed behind a reported failure: the
       // `develop` branch this action created is the only thing to undo.
-      if (createdDevelop) await discardCreatedDevelop(deps, root, action.base)
+      if (createdDevelopOid !== null && !(await discardCreatedDevelop(deps, root, createdDevelopOid))) return partial(worktree)
       return worktree
     }
   } else {
@@ -762,7 +773,7 @@ async function startFlow(
     if (!checkedOut.ok) {
       // Do not leave the repository changed behind a reported failure: the
       // `develop` branch this action created is the only thing to undo.
-      if (createdDevelop) await discardCreatedDevelop(deps, root, action.base)
+      if (createdDevelopOid !== null && !(await discardCreatedDevelop(deps, root, createdDevelopOid))) return partial(checkedOut)
       return checkedOut
     }
     output = checkedOut.stdout
@@ -772,7 +783,7 @@ async function startFlow(
     // Take back what this start created before reporting, so a retry begins
     // from the same state instead of tripping over a half-made branch.
     if (worktree !== null && worktree.ok) {
-      await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, null, createdDevelop)
+      await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, null, createdDevelopOid)
     }
     return fail('git-error', `created flow branch has no commit: ${action.branch}`)
   }
@@ -798,8 +809,8 @@ async function startFlow(
       const remoteOid = await remoteBranchOid(deps, root, action.pushRemote, action.branch)
       if (!remoteOid.ok || remoteOid.oid !== null) return partial(pushed)
       const rolledBack = worktree !== null && worktree.ok
-        ? await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, createdBranchOid.oid, createdDevelop)
-        : await rollbackStartedBranch(deps, root, action.branch, { name: start.name, oid: startOid.oid }, createdBranchOid.oid, createdDevelop)
+        ? await rollbackWorktreeStart(deps, root, worktree.destination, action.branch, createdBranchOid.oid, createdDevelopOid)
+        : await rollbackStartedBranch(deps, root, action.branch, { name: start.name, oid: startOid.oid }, createdBranchOid.oid, createdDevelopOid)
       return rolledBack ? pushed : partial(pushed)
     }
     return snapshotResult(deps, config, request, pushed.stdout, 'flow-partial', created)

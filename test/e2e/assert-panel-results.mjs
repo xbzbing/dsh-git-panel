@@ -291,6 +291,8 @@ export function assertPanelResults(out, realInput, errors) {
   assert.ok(/^1\/\d+$/.test(out.diffFindCount || ''), 'the diff Find shows an active/total count')
   assert.ok(out.diffFindCaseInsensitiveHits >= 1, 'diff Find is case-insensitive by default: COUNT matches count')
   assert.equal(out.diffFindCaseSensitiveHits, 0, 'enabling Match case in the diff Find drops mismatched-case matches')
+  assert.equal(out.diffFindImeStaysOpen, true, 'a composing Escape is left to the IME: Find and its modal stay open')
+  assert.equal(out.diffFindImeNotPrevented, true, 'the composing key keeps its default action')
   assert.equal(out.diffFindClosedModalKept, true, 'Esc closes diff Find without closing the modal')
   assert.equal(out.modalClosedByEsc, true, 'Esc closes the modal')
   assert.equal(out.modalClosedByBtn, true, 'the close button closes the modal')

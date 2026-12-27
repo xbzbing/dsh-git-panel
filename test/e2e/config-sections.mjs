@@ -452,6 +452,10 @@ try {
     title.closest('.gp-cfg__field').querySelectorAll('.gp-seg__btn')[2].click()
   })
   await page.waitForSelector('.gp-cfg__textinput')
+  assert.equal(
+    await page.locator('.gp-cfg__textinput').getAttribute('aria-label'), 'cfg.cwNameLabel',
+    'the workspace file name input carries a persistent label, not only a placeholder',
+  )
   // Blur is the commit point; the empty box means "no name", so nothing is
   // written and the control returns to the value the host has. Focus first —
   // an unfocused input never fires the blur that this path is about.

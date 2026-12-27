@@ -7,7 +7,7 @@
  * and the orchestration stay separately readable.
  */
 import { createElement as h, useState } from 'react'
-import type { JSX } from 'react'
+import type { CSSProperties, JSX } from 'react'
 import type { GitChange } from './types.js'
 import type { StashEntry } from './types.js'
 import type { GitKey } from './locales.js'
@@ -45,7 +45,8 @@ export function StashPushModal({ onClose, onStash, error, t }: StashPushCbs): JS
     ...(saving ? { busy: true } : {}),
     body: [
       h('input', {
-        key: 'msg', className: 'gp-input', placeholder: t('stash.messagePlaceholder'), value: message, autoFocus: true,
+        key: 'msg', className: 'gp-input', placeholder: t('stash.messagePlaceholder'),
+        'aria-label': t('stash.messageLabel'), value: message, autoFocus: true,
         onChange: (e: { target: { value: string } }) => setMessage(e.target.value),
         onKeyDown: (e: { key: string }) => { if (e.key === 'Enter') save() },
       }),
@@ -112,6 +113,14 @@ export interface RowActions {
 
 /** Indent shared by tree rows of every kind: one directory level per step. */
 const INDENT = 14
+
+/** The row's main action is a real button placed visually in the name slot.
+ * `order` keeps the existing Tab order (checkbox, stage, discard, then the
+ * name) while the DOM still follows that same cheap-to-reason order. */
+const FILE_MAIN_STYLE: CSSProperties = {
+  order: 1, border: 0, background: 'transparent', padding: 0, color: 'inherit',
+  font: 'inherit', textAlign: 'left', cursor: 'pointer',
+}
 
 /** Group header label of each list (the row model carries no display text). */
 const GROUP_LABEL: Record<ChangeGroupKey, GitKey> = {
@@ -287,21 +296,9 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
   }, [
     h('input', { key: 'cb', type: 'checkbox', className: 'gp-check', checked: a.selected, disabled: a.busy, onClick: (e: Event) => e.stopPropagation(), onChange: a.onToggle }),
     h('span', { key: 'st', className: `gp-status-badge ${statusClass(c.status)}` }, statusChar[c.status] ?? '?'),
-    h('span', { key: 'nm', className: 'gp-tree-name', title }, [
-      name,
-      // The flat list repeats the directory after the name — unless a rename
-      // already carries its source path, which names a directory too: one
-      // "from" per row, not two.
-      dir !== '' && a.showDir && c.oldPath === undefined
-        ? h('span', { key: 'd', className: 'gp-file-row__aside' }, dir)
-        : null,
-      c.oldPath === undefined
-        ? null
-        : h('span', { key: 'o', className: 'gp-file-row__aside gp-file-row__from' }, `\u2190 ${c.oldPath}`),
-    ]),
     // Stop only after the platform anchor handles activation (and dismisses its
     // hover). Stopping on the button would strand a wrapper-owned tooltip.
-    h('span', { key: 'act', className: 'gp-file-row__actions', onClick: (e: Event) => e.stopPropagation() }, [
+    h('span', { key: 'act', className: 'gp-file-row__actions', style: { order: 2, zIndex: 1 }, onClick: (e: Event) => e.stopPropagation() }, [
       // Icon-only buttons carry their meaning in a platform tooltip + an
       // aria-label, never a bare glyph. The anchor is a non-disabled
       // wrapper so a busy (`disabled`) row still explains itself on hover.
@@ -335,6 +332,28 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
           if (a.onDiscard(detail)) a.showTipNow(e.currentTarget as HTMLElement, a.t('changes.discardTipArmed'))
         },
       }, h('span', { 'aria-hidden': true }, h(TrashIcon, { size: 14 }))) }),
+    ]),
+    // The row name is the row's own open action. It is a focusable button of
+    // its own so the checkbox, stage and discard controls keep their native
+    // semantics and focus order; clicks on the row's padding still open the
+    // same action through the row handler above.
+    h('button', {
+      key: 'nm', type: 'button',
+      className: 'gp-tree-name gp-file-row__main',
+      title, 'aria-label': title,
+      style: FILE_MAIN_STYLE,
+      onClick: (e: Event) => { e.stopPropagation(); a.onOpen() },
+    }, [
+      name,
+      // The flat list repeats the directory after the name — unless a rename
+      // already carries its source path, which names a directory too: one
+      // "from" per row, not two.
+      dir !== '' && a.showDir && c.oldPath === undefined
+        ? h('span', { key: 'd', className: 'gp-file-row__aside' }, dir)
+        : null,
+      c.oldPath === undefined
+        ? null
+        : h('span', { key: 'o', className: 'gp-file-row__aside gp-file-row__from' }, `\u2190 ${c.oldPath}`),
     ]),
   ])
 }
