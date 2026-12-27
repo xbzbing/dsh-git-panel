@@ -19,7 +19,7 @@
 | [ADR-0001](0001-two-halves-and-rpc-boundary.md) | 双半架构与 typert RPC 边界 | 架构 |
 | [ADR-0002](0002-wire-types-single-source.md) | wire 类型单源与向后兼容 | 契约 |
 | [ADR-0003](0003-committed-artifacts-and-install-identity.md) | 安装端零构建、禁止安装期脚本与安装身份 | 分发 |
-| [ADR-0004](0004-build-shape.md) | 构建形态：host 逐模块不压缩 + client 单 bundle + 懒加载 chunk | 构建 |
+| [ADR-0004](0004-build-shape.md) | 构建形态：host 与 shared 逐模块不压缩 + client 单 bundle + 懒加载 chunk | 构建 |
 | [ADR-0005](0005-git-execution-contract.md) | git 执行契约：argv、无 shell、锁仓库根、有界输出 | 安全 |
 | [ADR-0006](0006-trust-boundary-validation.md) | 信任边界单点校验与 `--end-of-options` | 安全 |
 | [ADR-0007](0007-write-operations-stay-in-bounds.md) | 写操作不越权：push / pull / publish / set-upstream / 检出 | 安全 |

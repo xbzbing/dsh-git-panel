@@ -8,6 +8,9 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compareVersions } from '../shared/semver.js'
+
+export { compareVersions }
 
 export type VersionFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 
@@ -56,54 +59,6 @@ export function parseRepository(repository: unknown): { owner: string; repo: str
   const shorthand = raw.match(/^(?:github:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?$/i)
   if (shorthand !== null) return { owner: shorthand[1]!, repo: shorthand[2]! }
   return undefined
-}
-
-/**
- * Compare dotted versions with prerelease handling; returns 1 when a > b, -1
- * when a < b, 0 when equal. A release outranks a prerelease sharing the same
- * core (0.2.0 > 0.2.0-beta.1); prerelease identifiers compare dot-segment by
- * segment, numeric parts numerically (beta.2 > beta.1, 0.2.0-rc.10 > rc.2).
- */
-export function compareVersions(a: string, b: string): number {
-  const split = (value: string): { core: number[]; pre: string[] } => {
-    const trimmed = value.trim().replace(/^v/i, '')
-    const [core, ...rest] = trimmed.split('-')
-    const preRaw = rest.join('-')
-    return {
-      core: core!
-        .split('.')
-        .map((part) => Number.parseInt(part, 10))
-        .filter((part) => Number.isFinite(part)),
-      pre: preRaw === '' ? [] : preRaw.split('.'),
-    }
-  }
-  const left = split(a)
-  const right = split(b)
-  const length = Math.max(left.core.length, right.core.length)
-  for (let index = 0; index < length; index += 1) {
-    const l = left.core[index] ?? 0
-    const r = right.core[index] ?? 0
-    if (l > r) return 1
-    if (l < r) return -1
-  }
-  // Equal core: a version with no prerelease outranks one that has it.
-  if (left.pre.length === 0 && right.pre.length === 0) return 0
-  if (left.pre.length === 0) return 1
-  if (right.pre.length === 0) return -1
-  const preLen = Math.max(left.pre.length, right.pre.length)
-  for (let i = 0; i < preLen; i += 1) {
-    const lp = left.pre[i]
-    const rp = right.pre[i]
-    if (lp === undefined) return -1
-    if (rp === undefined) return 1
-    const ln = Number.parseInt(lp, 10)
-    const rn = Number.parseInt(rp, 10)
-    const lNum = Number.isFinite(ln) && String(ln) === lp
-    const rNum = Number.isFinite(rn) && String(rn) === rp
-    if (lNum && rNum) { if (ln !== rn) return ln > rn ? 1 : -1 }
-    else if (lp !== rp) return lp > rp ? 1 : -1
-  }
-  return 0
 }
 
 let manifestCache: PackageManifest | undefined

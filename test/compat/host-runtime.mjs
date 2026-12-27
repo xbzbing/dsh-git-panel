@@ -60,6 +60,17 @@ try {
     const version = require('@deepseek-ai/dsh-subprocess-local/package.json').version
     assert.equal(version, dshVersions[name])
     const { Context } = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')).href)
+    // The client layout gate trusts __DSH_BOOT__.release.version, so pin that
+    // the real host registry of every lane publishes its package version.
+    const releaseCtx = new Context()
+    try {
+      releaseCtx.provide('loader', { entries: () => [], on: () => () => {} })
+      const { ClientModuleRegistry } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-client-modules')).href)
+      const registry = new ClientModuleRegistry(releaseCtx)
+      assert.equal(registry.graph().release?.version, version, 'the host registry publishes its release version in every boot graph')
+    } finally {
+      await releaseCtx.fiber.dispose()
+    }
     const { default: Local } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-subprocess-local')).href)
     const moduleFile = join(temporary, `${name}.mjs`)
     await build({

@@ -4,12 +4,13 @@
  * install-time lifecycle hook. `lib/` is not committed: the artifacts this
  * writes are what `npm pack` ships (docs/adr/0018).
  *
- * 1. Host half: tsc emits the `lib/host/*.d.ts` declarations (emitDeclarationOnly)
- *    and esbuild transpiles `src/host/*.ts` one file per module into
- *    `lib/host/*.js`, so the shipped tree is a plain ESM package whose relative
- *    `./x.js` imports all resolve inside it (readable per-module output, same
- *    layout as `src/host/`). Never minified — typert reflects on method
- *    parameter names.
+ * 1. Host half: tsc emits the `lib/host/*.d.ts` and `lib/shared/*.d.ts`
+ *    declarations (emitDeclarationOnly) and esbuild transpiles `src/host/*.ts`
+ *    plus the pure `src/shared/*.ts` modules one file per module into
+ *    `lib/host/*.js` and `lib/shared/*.js`, so the shipped tree is a plain ESM
+ *    package whose relative imports all resolve inside it (readable
+ *    per-module output, same layout as `src/`). Never minified — typert
+ *    reflects on method parameter names.
  * 2. Client half: esbuild bundles `src/client/index.ts` into one file
  *    `lib/client.js` wrapped in the `window.__ModuleLoader__.load({id,factory})`
  *    closure the web shell materializes. Platform modules (react, @deepseek-ai/*)
@@ -44,7 +45,8 @@ function run(cmd, args) {
 }
 
 // ── Host half: tsc declarations + per-module esbuild transpile ────────────
-// One output file per source module keeps lib/host/ aligned with src/host/:
+// One output file per source module keeps lib/host and lib/shared aligned with
+// src/host and src/shared:
 // every relative `./x.js` import resolves inside the shipped tree, stack
 // traces name the module that raised, and review stays per file. Platform
 // packages (@deepseek-ai/*) stay bare imports for the DSH install to resolve,
@@ -52,14 +54,16 @@ function run(cmd, args) {
 // tsc through its JS entry rather than `npx`: npx is a shell script (a .cmd
 // shim on Windows) and cannot be spawned as a child process there.
 run(process.execPath, [resolve(ROOT, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.build.json'])
-const hostEntries = readdirSync(resolve(ROOT, 'src/host'))
-  .filter((file) => file.endsWith('.ts'))
-  .map((file) => resolve(ROOT, 'src/host', file))
+const hostEntries = ['host', 'shared'].flatMap((dir) =>
+  readdirSync(resolve(ROOT, 'src', dir))
+    .filter((file) => file.endsWith('.ts'))
+    .map((file) => resolve(ROOT, 'src', dir, file)),
+)
 await esbuild.build({
   entryPoints: hostEntries,
   bundle: false,
-  outdir: resolve(ROOT, 'lib/host'),
-  outbase: resolve(ROOT, 'src/host'),
+  outdir: resolve(ROOT, 'lib'),
+  outbase: resolve(ROOT, 'src'),
   format: 'esm',
   platform: 'node',
   target: 'es2024',

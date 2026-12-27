@@ -10,9 +10,29 @@ export const CSS = `
   /* One selection language across the three list panes (Overview commits,
    * Changes rows, Files tree): primary-tinted fill + a 3px inset left bar. */
   --gp-select-bg:color-mix(in srgb,var(--dsw-alias-state-business-primary) 16%,transparent);
-  --gp-select-bar:inset 3px 0 0 var(--dsw-alias-state-business-primary)}
-.gp-panel[data-font-delta="1"]{zoom:1.08;font-size:14px}
-.gp-panel[data-font-delta="-1"]{zoom:.92;font-size:12px}
+  --gp-select-bar:inset 3px 0 0 var(--dsw-alias-state-business-primary);
+  /* The font-step factor, so host-pixel reserves can be divided by the zoom
+   * applied to this root. */
+  --gp-zoom:1}
+/* DSH 0.4.0-alpha.2 removed the host-side composer-overlay opt-in. A
+ * conversation view now fills the available view area and reaches under the
+ * sticky composer itself, while its body keeps the composer-height reserve
+ * below. The padding reserve must not become an unbounded auto-height panel.
+ * Do not give this root a z-index: it would create a stacking context that
+ * traps the in-place fullscreen reader and diff card (z-index 1000) below the
+ * host composer (z-index 9). The width handles are hidden in the conversation
+ * body instead. The zoom factor divides the host-pixel composer reserve so
+ * font stepping does not enlarge the panel past the host viewport. This rule
+ * is scoped to the versioned conversation marker only: the sidebar still gets
+ * its definite height from the base rule above. */
+.gp-panel[data-gp-conversation-layout="sticky-composer"]{height:auto;flex:1 1 0;min-height:0;margin-block:1px calc(-1 * var(--dsh-composer-height,152px) / var(--gp-zoom,1));overflow:hidden}
+/* The old host hid the width handles when the view opted into the composer
+ * overlay. New hosts have no such opt-in; hide the handles only in the
+ * conversation body that actually contains this panel so the full-bleed view
+ * covers the strip without a root stacking context. */
+[data-conversation-content]:has(.gp-panel[data-gp-conversation-layout="sticky-composer"]) [data-width-handle]{display:none}
+.gp-panel[data-font-delta="1"]{--gp-zoom:1.08;zoom:1.08;font-size:14px}
+.gp-panel[data-font-delta="-1"]{--gp-zoom:.92;zoom:.92;font-size:12px}
 /* The travelling fill behind a list's active row (see row-slider.tsx): one
  * block, drawn once and moved, so a switch reads as the highlight travelling
  * instead of two rows swapping colours in a single frame. Each list supplies
@@ -25,10 +45,12 @@ export const CSS = `
 .gp-rowslider--settled{transition:transform .22s cubic-bezier(.2,.7,.3,1),height .22s cubic-bezier(.2,.7,.3,1)}
 .gp-rowslider--off{opacity:0}
 .gp-tabbar{display:flex;align-items:center;gap:4px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;flex-wrap:nowrap;min-width:0}
-/* The shell floats the input composer over the view's bottom (composer-overlay
- * mode). Reserve that height as bottom padding so the panel's own bottom rows
- * (commit box / commit comment) stay above it instead of being covered. */
-.gp-body{flex:1;min-height:0;display:flex;overflow:hidden;padding-bottom:calc(var(--dsh-composer-height,140px) + 12px);transition:opacity .18s ease}
+/* The composer floats over the view's bottom in both conversation contracts
+ * (the old host overlay and the new view-owned sticky layout). Reserve its
+ * height as bottom padding so the panel's own bottom rows (commit box / commit
+ * comment) stay above it instead of being covered. The reserve is in host
+ * pixels, so divide it by the zoom on the panel root. */
+.gp-body{flex:1;min-height:0;display:flex;overflow:hidden;padding-bottom:calc((var(--dsh-composer-height,140px) + 12px) / var(--gp-zoom,1));transition:opacity .18s ease}
 /* The sidebar has no composer floating over it, so the reserved height would
    be dead space at the bottom of every view. */
 .gp-panel[data-gp-host="sidebar"] .gp-body{padding-bottom:0}

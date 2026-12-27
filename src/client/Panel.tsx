@@ -47,6 +47,7 @@ import { TipSuppressedContext } from './tip-context.js'
 import { contextMenusOf } from './menu-register.js'
 import { insertSessionQuote, quoteAvailable, sessionDraft } from './quote.js'
 import { menuSampleOf } from './menu-sample.js'
+import { conversationLayout } from './conversation-layout.js'
 import { openReviewView, reviewViewAvailable, workingDirectorySource, type ReviewSample } from './review-view.js'
 import type { ReviewHost } from './DiffReviewBar.js'
 import { nextReviewIndex } from './review-quote.js'
@@ -1171,14 +1172,18 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     ? h('div', { style: { display: 'contents' } }, panes)
     : h('div', { className: 'gp-files-wrap' }, [...notices, ...panes])
 
-  // `data-conversation-composer-overlay` opts the view into the shell's
-  // full-height layout: the view area is fixed to the visible height with its
-  // own overflow, and the composer/input bar floats over the bottom. Without
-  // it the view grows with content and the whole conversation scrolls. The
-  // sidebar has no composer under it, so it opts out.
-  const overlay = host === 'conversation' ? { 'data-conversation-composer-overlay': '' } : {}
+  // Hosts through 0.4.0-alpha.1 constrain a view that opts into their
+  // `data-conversation-composer-overlay` contract. From 0.4.0-alpha.2 the
+  // host lays every view out the same way; the conversation view owns the
+  // full-bleed box under the sticky composer (base.ts). Keep the old marker
+  // only for old hosts, and never put the conversation contract on a sidebar.
+  const hostLayout = host === 'conversation' ? conversationLayout() : undefined
+  const layoutAttrs = hostLayout === undefined ? {} : {
+    'data-gp-conversation-layout': hostLayout,
+    ...(hostLayout === 'legacy-overlay' ? { 'data-conversation-composer-overlay': '' } : {}),
+  }
   return h(TipSuppressedContext.Provider, { value: tipsSuppressed },
-    h('div', { className: 'gp-panel', ref: setRootEl, ...overlay, 'data-gp-host': host, 'data-font-delta': fontDelta, 'data-layout': mode, ...(repoSwitching ? { 'data-repo-switching': 'true' } : {}) }, [
+    h('div', { className: 'gp-panel', ref: setRootEl, ...layoutAttrs, 'data-gp-host': host, 'data-font-delta': fontDelta, 'data-layout': mode, ...(repoSwitching ? { 'data-repo-switching': 'true' } : {}) }, [
     // data-tab-count reports how many cells the bar carries (three, or the
     // browser alone); no rule reads it — tests and diagnostics do.
     // browser alone for a cwd without a checkout).

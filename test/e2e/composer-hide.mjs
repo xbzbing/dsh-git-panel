@@ -134,6 +134,8 @@ async function run(page, initial, { declares = true } = {}) {
 
     const raf = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const wait = async () => { await raf(); await raf() }
+    // This fixture models the legacy host styles; make the boot release match it.
+    window.__DSH_BOOT__ = { rev: 'fixture', release: { version: '0.4.0-alpha.1' }, entries: [], batches: [] }
     const composerVar = (scroll) => getComputedStyle(scroll).getPropertyValue('--dsh-composer-height').trim()
     /** The reserve the switch is supposed to collapse. */
     const bodyPadding = (panel) => panel === null ? null : getComputedStyle(panel.querySelector('.gp-body')).paddingBottom

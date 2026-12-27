@@ -16,9 +16,13 @@ function need(path, hint) {
   return path
 }
 
-export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 'lib') } = {}) {
+/**
+ * `minimal` copies only `client.js` and builds `react-runtime.js`; callers that
+ * mount the panel without the editor/image fixtures avoid those extra builds.
+ */
+export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 'lib'), minimal = false } = {}) {
   const require = createRequire(resolve(reactDir, 'package.json'))
-  for (const name of ['client.js', 'client.editor.js']) {
+  for (const name of minimal ? ['client.js'] : ['client.js', 'client.editor.js']) {
     copyFileSync(need(resolve(libDir, name), 'run `node build.mjs` first'), resolve(dir, name))
   }
   await build({
@@ -39,6 +43,11 @@ export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.E2E_REACT_MODE ?? 'production') },
     outfile: resolve(dir, 'react-runtime.js'),
   })
+  const version = require('react/package.json').version
+  if (minimal) {
+    console.log(`e2e fixtures: React ${version} in ${dir}`)
+    return version
+  }
   await build({
     entryPoints: [resolve(ROOT, 'src/client/inert.ts')],
     bundle: true, format: 'iife', globalName: 'inertFixture', external: ['react'],
@@ -54,7 +63,6 @@ export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 
     banner: { js: '(function(){const require = (id) => MOD[id];' },
     footer: { js: 'window.imageFixture = imageFixture;})();' },
   })
-  const version = require('react/package.json').version
   console.log(`e2e fixtures: React ${version} in ${dir}`)
   return version
 }
