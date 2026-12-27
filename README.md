@@ -92,15 +92,16 @@ dsh plugin --profile web add https://github.com/xbzbing/dsh-git-panel/releases/d
 npm ci --prefix test/compat/react19 --ignore-scripts # 独立 React 19 测试依赖
 npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-rc040 --ignore-scripts --include=optional
 node build.mjs           # 构建 host 与 client 产物
 npm run typecheck        # 类型检查
 npm run test:unit        # 纯算法与 host 端点单测
 npm run test:e2e         # 隔离的 file:// 无头浏览器 E2E
 npm run check            # lint + 双版本类型 / hook / E2E + 开发模式回归
-npm run test:compat:dsh  # 双 DSH 版本兼容门禁
+npm run test:compat:dsh  # 三个 DSH 版本兼容门禁
 ```
 
-同一套断言在 React 18 与独立 React 19 依赖上运行。`test:compat:dsh` 验证最低支持的 `0.3.0-rc.1` 与 `0.4.0-alpha.1` 的真实平台类型、宿主服务与发布 UI；浏览器测试使用隔离的服务与 RPC 夹具，不等同于完整 Profile 验收。
+同一套断言在 React 18 与独立 React 19 依赖上运行。`test:compat:dsh` 验证最低支持的 `0.3.0-rc.1`、旧布局 `0.4.0-alpha.1` 与 `0.4.0-rc.1` 的真实平台类型、宿主服务、会话布局 CSS 与发布 UI；浏览器测试使用隔离的服务与 RPC 夹具，不等同于完整 Profile 验收。
 
 `lib/` 是本地构建产物、不入库。host 按 `src/host/` 逐模块输出且不压缩；client 构建后由运行的 DSH 热重载，host 改动需重新加载插件或重启。本地联调：在 web profile 的 `dsh.profile.bundles` 加入本插件，并用 `file:` 依赖指向本目录，`node build.mjs` 后即可生效。
 

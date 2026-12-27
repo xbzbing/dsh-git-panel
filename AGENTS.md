@@ -20,6 +20,7 @@
 - Git 会话的默认根是会话创建时的 `header.cwd`；`followSessionCheckout`（默认开启）只按平台的 `workingDirectory` 投影跟随本仓库自己的检出（主工作树 / 已认证的 linked worktree，进入和退出都跟），自动选择只改内存、不写标签页记录，手动选择优先（挂载、重取窗口和探测失败时都不抢走）；列表不完整（worktree 探测失败）时不修剪记录，也不跟随父行。无关的子仓库、`.code-workspace` 认证的外部根、DSH 工作区环境里的仓库和任意的 `working_directory` 改动仍通过仓库选择器手动切换；外部根只在选中后生效，不改变「一个请求一个根」的模型。见 ADR-0041。
 - host 的 Git 命令经 `git.ts` 调宿主 subprocess；client 的 RPC 统一经 `rpc.ts`，页面数据统一由每 session 一个 `GitController` 提供。
 - 新增纯逻辑放 `src/client/` 的纯函数模块并配单测，不塞进 React 组件；样式规则放对应 `css/` 模块。
+- 版本比较的纯逻辑统一在 `src/shared/semver.ts`（无 Node / host 依赖，host 与 client 各自引入）：host 更新检查在严格 SemVer 与历史宽松 tag 之间回退，client 会话布局判定只用严格 SemVer 并对非法版本回退 legacy；不要复制第二份比较器。
 - `CSS_PARTS` 的顺序是层叠契约，不重排。跨布局覆盖放 `layout.ts`，stacked 覆盖放 `stacked.ts`。
 - 服务键、typert wire 命名空间统一为 `dbGitPanel`（host 的 `SERVICE_KEY`）；client 只有 `namespace.ts` 一个 `NS`，locale 与 RPC 都从它取，契约测试钉住两半一致。不再使用领域通用名；host 默认导出是对象插件，`apply` 对已注册的同名服务保持惰性，守卫必须随 fiber 失效，否则配置变更后服务不会重建。见 ADR-0029。
 
@@ -79,7 +80,7 @@
 - 输入框标记的四档外观（`markerStyle`：关闭 / 胶囊 / 彩色文本 / 纯文本）只分在 CSS 类上，DOM 恒为一个 `<button>`——点击、悬停提示、右键菜单不得因档位分叉；`pill`、`off` 两档的类名与形态保持现状，文本档才有前导图标。图标读 `jump.ts` 的 shown sub-tab：`Panel` 按挂载面（`conversation` / `sidebar`）发布，最后改页者生效，重挂同页不抢、隐藏页不发布，不要在组件里另开一份状态。`markerStyle` 在 schema 里刻意没有默认值、旧布尔 `showInputPill` 保留为非 volatile：这两个约束共同决定旧配置还能不能迁移，改任何一个之前先读 [ADR-0044](docs/adr/0044-marker-appearances.md)。
 - 总览状态栏的状态位只渲染符号：`✓` / `↑n` / `↓n` / `↓n ↑n` / `HEAD`，无上游是一个不带计数的 `↑`（不是文案——`无上游` 33px 能塞进 130px 的列，但 `Unpushed` 54 / `No upstream` 67 / `Нет upstream` 72 塞不进，八份字典里五份会把省略号带回来）；整句只进 `aria-label`（`role="img"`）与提示，不回到文案。宽度降级由状态栏自身实测宽度决定（`STATUSBAR_REPO_BP` / `STATUSBAR_ACTION_BP`，`data-narrow` 丢仓库链接、`data-dense` 让动作只留图标），不要改回按布局档近似。断言口径按对象分：**整句读 `aria-label`，字形读 `textContent`**（两者都要，别只验其中一个）；并保证 `state.scrollWidth <= state.clientWidth`（见 `test/e2e/statusbar-compact.mjs`）。窄栏丢掉仓库链接是**有意的取舍**，不是缺陷：它是 client 里 `remote.webUrl` 的唯一出口，但只是一个便利跳转，状态字形才是这一行存在的理由；阈值按「三位数计数也不裁」的最坏情况定，不要为了找回链接把它调小，那会让 151–175px 区间在计数变大时重新出现省略号。
 - 提交行的 hover 预览是只读浮层：行锚定、`pointer-events:none`、逐行 260ms 驻留；行的滚动祖先一滚（驻留期也取消）就收起；卡片锚定行元素并在每次渲染重读矩形，列表重排时跟着行走，行离开文档就收起。放置与宽度由 `preview-fit.ts` 用锚点元素的实测矩形与面板边界算：优先选放得下的一侧，否则选空间更大的一侧并把高度封顶在该侧空间内，卡片不盖住自己那一行、不画到面板外；空间连 `PREVIEW_MIN_HEIGHT` 都不够时不画预览。正文按 `PREVIEW_MAX_LINES`/`PREVIEW_MAX_CHARS` 截断并显示「点击行查看完整信息」，不要做成指针够不到的滚动条；读取失败显示 `overview.detailFailed`，不得写成「无提交正文」。卡片矩形内、命中的是被它盖住的行时，`mousedown` 必须在捕获阶段阻止默认行为（焦点留在原行，不提前收起），`click`/`auxclick`/`contextmenu` 再吞掉手势并收起卡片，否则键盘聚焦抬起的卡片会把点击放给被它盖住的行；工具栏、列表空白与叠在卡片之上的浮层必须放行。外观沿用公开预览的媒体材质（`--dsw-specific-menu`、`--dsw-menu-backdrop-filter`、`--dsw-radius-lg`、`--dsw-elevation-panel`，内距 18/20px 对应旧卡片 8px + 10/12px 的组合），不要换成不透明底色。不要换回公开 `HoverCard`——它可被指针进入，扫列表时会把光标留在卡片里；完整提交信息由点击行打开的详情提供。
-- 输入框隐藏（`hideComposer`，默认关闭）：平台输入区不能由视图卸载，这个开关只驱动客户端表现——`composer-hide.ts` 从设置镜像读出后给 `<html data-gp-hide-composer>` 打标记，`layout.ts` 的规则在 `[data-conversation-scroll]:has([data-gp-host="conversation"]) > [data-composer-seat]` 上隐藏输入区（`>` 限定直接子节点，避免误伤卡片内部的 composer）。审批 / 提问 / 计划确认三种阻断输入区必须用 `:not(:has([data-approval-key],[data-plan-review-key],[data-question-key]))` 保留——它们是应答等待中 agent 的唯一入口。空间靠平台把 `--dsh-composer-height` 写成 0、`base.ts` 的底部预留随之塌掉（面板本身恒为满高）。侧边栏挂载不隐藏；宽度手柄由平台的 composer-overlay 契约早就隐藏了，本规则不许去恢复。不要改成删平台 DOM 节点，也不要让面板自己决定隐藏：切页会重挂面板，而这是插件级偏好，标记必须挂在 `<html>` 上，「只在 Git 页签生效」由选择器里的 `:has([data-gp-host="conversation"])` 限定。输入区整块隐藏会一并带走执行状态与停止按钮，需要中止或输入时切回「对话」（面板内连按两次 Esc 仍可中止）。旧 host 没有该字段时配置页不渲染开关。
+- 输入框隐藏（`hideComposer`，默认关闭）：平台输入区不能由视图卸载，这个开关只驱动客户端表现——`composer-hide.ts` 从设置镜像读出后给 `<html data-gp-hide-composer>` 打标记，`layout.ts` 的规则在 `[data-conversation-scroll]:has([data-gp-host="conversation"]) > [data-composer-seat]` 上隐藏输入区（`>` 限定直接子节点，避免误伤卡片内部的 composer）。审批 / 提问 / 计划确认三种阻断输入区必须用 `:not(:has([data-approval-key],[data-plan-review-key],[data-question-key]))` 保留——它们是应答等待中 agent 的唯一入口。空间靠平台把 `--dsh-composer-height` 写成 0、`base.ts` 的底部预留与新版会话根的负 margin 随之塌掉。会话根按宿主版本切换布局：旧宿主仍用 `data-conversation-composer-overlay`，`0.4.0-alpha.2+` 用 `data-gp-conversation-layout="sticky-composer"` 的 `flex:1 1 0`、负 margin 与 `overflow:hidden` 根约束；根上的负 margin 与 `.gp-body` 的底部预留都要除以 `--gp-zoom`（字号步进会缩放它们，否则外层会话多出滚动）。不要给会话根加 `z-index`：那会形成 stacking context，把不 portal 的全屏阅读器与差异卡（z-index 1000）压到宿主 composer（z-index 9）之下；宽度手柄改由 `[data-conversation-content]:has(.gp-panel[data-gp-conversation-layout="sticky-composer"]) [data-width-handle]` 隐藏。删除根高度约束或把新布局挂到侧栏都会重新把列表撑到内容高度。侧边栏挂载不隐藏；旧 host 的 composer-overlay 契约隐藏宽度手柄，新 host 由上述作用域规则隐藏，本规则不许去恢复或改变手柄。不要改成删平台 DOM 节点，也不要让面板自己决定隐藏：切页会重挂面板，而这是插件级偏好，标记必须挂在 `<html>` 上，「只在 Git 页签生效」由选择器里的 `:has([data-gp-host="conversation"])` 限定。输入区整块隐藏会一并带走执行状态与停止按钮，需要中止或输入时切回「对话」（面板内连按两次 Esc 仍可中止）。旧 host 没有该字段时配置页不渲染开关。
 
 ## 依赖与构建
 
@@ -95,7 +96,7 @@ npm run typecheck     # 类型检查
 npm run test:unit     # 构建 + 单测
 npm run test:e2e      # 构建 + 隔离 file:// e2e
 npm run check         # lint + typecheck + 单测 + e2e
-npm run test:compat:dsh # 0.3.0-rc.1 + 0.4.0-alpha.1 发布包
+npm run test:compat:dsh # 0.3.0-rc.1 + 0.4.0-alpha.1 + 0.4.0-rc.1 发布包
 ```
 
 ## 验证与测试

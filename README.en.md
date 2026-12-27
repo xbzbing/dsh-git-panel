@@ -92,15 +92,16 @@ The plugin has a host half and a client half communicating over the typert Remot
 npm ci --prefix test/compat/react19 --ignore-scripts # isolated React 19 test dependencies
 npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-rc040 --ignore-scripts --include=optional
 node build.mjs           # build host and client output
 npm run typecheck        # type check
 npm run test:unit        # pure-algorithm and host-endpoint unit tests
 npm run test:e2e         # isolated file:// headless-browser E2E
 npm run check            # lint + dual-version types / hooks / E2E + development-mode checks
-npm run test:compat:dsh  # two pinned DSH compatibility gates
+npm run test:compat:dsh  # three pinned DSH compatibility gates
 ```
 
-The same assertions run on React 18 and an isolated React 19 dependency. `test:compat:dsh` exercises the real platform types, host service and published UI modules of the minimum supported `0.3.0-rc.1` and `0.4.0-alpha.1`; browser tests use isolated fixture services and RPC data and are not full-profile acceptance.
+The same assertions run on React 18 and an isolated React 19 dependency. `test:compat:dsh` exercises the real platform types, host service, conversation-layout CSS and published UI modules of the minimum supported `0.3.0-rc.1`, the legacy-layout `0.4.0-alpha.1`, and `0.4.0-rc.1`; browser tests use isolated fixture services and RPC data and are not full-profile acceptance.
 
 `lib/` is local build output and is not committed. Host files are emitted per `src/host/` module and never minified; rebuilt client output is hot-reloaded by the running DSH, while host changes need the plugin reloaded or DSH restarted. For local development, add the plugin to a web profile's `dsh.profile.bundles` with a `file:` dependency pointing at this directory, then run `node build.mjs`.
 
