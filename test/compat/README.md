@@ -86,9 +86,13 @@ old hosts still constrain the `data-conversation-composer-overlay` view, while
 threshold. The gate checks the bounded commit list, wheel scrolling, hidden
 width handles, in-place fullscreen-overlay stacking above the composer, the
 sidebar mount, composer hiding/blocking, and the font-step reserve in all four
-lanes. Every 0.4.x pinned lane's `@deepseek-ai/dsh-client-modules` publishes
+lanes. Every pinned lane's `@deepseek-ai/dsh-client-modules` publishes
 `release` in each boot graph; the client reads `release.version` and falls
 back to the legacy layout when it is absent or malformed (older hosts).
+`host-runtime.mjs` pins that fact for every lane by instantiating the pinned
+package's real `ClientModuleRegistry` and asserting its composed graph carries
+`release.version` equal to the lane's package version, even though the boot
+graph type keeps the field optional.
 
 DSH evaluates `engines.dsh` with `includePrerelease: true`. The lower bound
 `>=0.3.0-rc.1` excludes earlier 0.3.0 prereleases and 0.2.x. The `<0.5.0-0`
