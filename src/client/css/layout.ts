@@ -201,9 +201,11 @@ export const CSS = `
  *
  * The space itself comes from the platform: hiding the seat makes its
  * ResizeObserver publish --dsh-composer-height:0, which collapses .gp-body's
- * bottom reserve in base.ts (the panel is height:100% either way). The
- * composer-overlay contract already hides the width handles; do not restore
- * them. ChatView measures the seat's top edge, so this must stay scoped to a
+ * bottom reserve in base.ts and the sticky root's negative bottom margin. On
+ * old hosts the composer-overlay contract hides the width handles; on newer
+ * hosts base.ts hides them inside the conversation body that contains this
+ * panel. Do not restore them. ChatView measures the seat's top edge, so this
+ * must stay scoped to a
  * mounted panel and never become a global display:none. An engine without
  * :has() drops the rule and the switch silently does nothing. */
 html[data-gp-hide-composer] [data-conversation-scroll]:has([data-gp-host="conversation"]) > [data-composer-seat]:not(:has([data-approval-key],[data-plan-review-key],[data-question-key])){display:none}
