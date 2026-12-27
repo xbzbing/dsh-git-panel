@@ -87,7 +87,7 @@
 - React、React DOM 和 `@deepseek-ai/*` 由宿主提供并 external；优先复用 `dsh-client-ui-primitives`，不要重复引入同类库。
 - 新平台组件同步加入 `test/e2e/harness.html`。新增依赖前先确认宿主没有，必须 pin 精确版本。
 - 非平台运行时依赖只能进入懒加载 chunk：mermaid 只能由 `MermaidFigure.tsx` 引入 `lib/client.mermaid.js`；CodeMirror / yaml 只能由编辑器链引入 `lib/client.editor.js`，不得进入主 bundle。
-- host 逐文件输出、绝不压缩（typert 依赖参数名）；client 输出主 bundle；testkit / hookkit 必须来自同一构建。
+- host 与 `src/shared/` 纯模块逐文件输出到 `lib/host`、`lib/shared`，绝不压缩（typert 依赖参数名）；client 输出主 bundle；testkit / hookkit 必须来自同一构建。
 - 构建只显式执行，不添加 `prepare` 等安装期脚本；产物契约见 ADR-0003、ADR-0004、ADR-0018。
 
 ```bash
@@ -96,7 +96,7 @@ npm run typecheck     # 类型检查
 npm run test:unit     # 构建 + 单测
 npm run test:e2e      # 构建 + 隔离 file:// e2e
 npm run check         # lint + typecheck + 单测 + e2e
-npm run test:compat:dsh # 0.3.0-rc.1 + 0.4.0-alpha.1 + 0.4.0-rc.1 发布包
+npm run test:compat:dsh # 0.3.0-rc.1 + 0.4.0-alpha.1 + 0.4.0-alpha.2 + 0.4.0-rc.1 发布包
 ```
 
 ## 验证与测试

@@ -50,12 +50,14 @@ table; the separate target-host smoke gate covers that integration.
 ```sh
 npm ci --prefix test/compat/dsh-rc030 --ignore-scripts --include=optional
 npm ci --prefix test/compat/dsh-alpha040 --ignore-scripts --include=optional
+npm ci --prefix test/compat/dsh-alpha0402 --ignore-scripts --include=optional
 npm ci --prefix test/compat/dsh-rc040 --ignore-scripts --include=optional
 npm run test:compat:dsh
 ```
 
 The `rc030` lane pins the minimum supported 0.3.0-rc.1 platform packages;
-`alpha040` pins 0.4.0-alpha.1; `rc040` pins 0.4.0-rc.1. They are the packages
+`alpha040` pins 0.4.0-alpha.1; `alpha0402` pins the layout threshold
+0.4.0-alpha.2; `rc040` pins 0.4.0-rc.1. They are the packages
 needed by the plugin and fixture, not the full CLI.
 The root devDependencies pin the same minimum platform version for ordinary
 typechecking; they are not shipped to plugin consumers.
@@ -78,10 +80,15 @@ test, and does not add entries to the manifest's per-release compatibility table
 `ConversationRoot.module.css` and mounts the plugin inside a fixture that
 mirrors that DOM contract (including the layout-neutral slot wrappers):
 old hosts still constrain the `data-conversation-composer-overlay` view, while
-0.4.0-alpha.2+ requires the view-owned sticky-composer layout. The gate checks
-the bounded commit list, wheel scrolling, hidden width handles, in-place
-fullscreen-overlay stacking above the composer, the sidebar mount, composer
-hiding/blocking, and the font-step reserve in all three lanes.
+0.4.0-alpha.2+ requires the view-owned sticky-composer layout. The
+`alpha0402` and `rc040` lanes now cover that new contract on both sides of the
+0.4.x line, while `alpha040` covers the legacy contract immediately before the
+threshold. The gate checks the bounded commit list, wheel scrolling, hidden
+width handles, in-place fullscreen-overlay stacking above the composer, the
+sidebar mount, composer hiding/blocking, and the font-step reserve in all four
+lanes. Every 0.4.x pinned lane's `@deepseek-ai/dsh-client-modules` publishes
+`release` in each boot graph; the client reads `release.version` and falls
+back to the legacy layout when it is absent or malformed (older hosts).
 
 DSH evaluates `engines.dsh` with `includePrerelease: true`. The lower bound
 `>=0.3.0-rc.1` excludes earlier 0.3.0 prereleases and 0.2.x. The `<0.5.0-0`
