@@ -91,22 +91,24 @@ test('host endpoints keep the typert SRC wire contract', () => {
   }
 })
 
-// The shipped host tree is a plain ESM package: one js per src/host module plus
-// its declaration. Every relative import it carries must therefore resolve to a
-// file that is actually shipped — a missing sibling breaks the runtime import
-// and the published type declarations at the same time.
-test('shipped host tree resolves every relative import', () => {
-  const dir = new URL('../../lib/host/', import.meta.url)
-  const files = readdirSync(dir).filter((file) => file.endsWith('.js') || file.endsWith('.d.ts'))
-  const present = new Set(files)
+// The shipped host half is a plain ESM package: one js per src/host module plus
+// its declaration, and the pure src/shared modules it imports. Every relative
+// import must therefore resolve to a file that is actually shipped — a missing
+// sibling breaks the runtime import and the published type declarations at the
+// same time.
+test('shipped host and shared trees resolve every relative import', () => {
+  const roots = ['host', 'shared'].map((name) => new URL(`../../lib/${name}/`, import.meta.url))
+  const files = roots.flatMap((root) => readdirSync(root)
+    .filter((file) => file.endsWith('.js') || file.endsWith('.d.ts'))
+    .map((file) => new URL(file, root)))
   const specifier = /(?:from\s*|import\s*\(\s*)['"](\.[^'"]+)['"]/g
   const missing = []
   for (const file of files) {
-    const source = readFileSync(new URL(file, dir), 'utf8')
+    const source = readFileSync(file, 'utf8')
     for (const match of source.matchAll(specifier)) {
-      const target = match[1].split(/[?#]/, 1)[0].replace(/^\.\//, '')
-      const candidates = [target, `${target}.js`, `${target}.d.ts`]
-      if (!candidates.some((candidate) => present.has(candidate))) missing.push(`${file} -> ${match[1]}`)
+      const target = new URL(match[1].split(/[?#]/, 1)[0], file)
+      const candidates = [target, new URL(`${target.href}.js`), new URL(`${target.href}.d.ts`)]
+      if (!candidates.some((candidate) => existsSync(candidate))) missing.push(`${file.pathname} -> ${match[1]}`)
     }
   }
   assert.deepEqual(missing, [], 'every relative import must point at a shipped file')

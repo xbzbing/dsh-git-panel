@@ -8,6 +8,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compareVersions, parseRepository, readVersionInfo, checkLatestVersion } from '../../lib/host/index.js'
+import { compareSemver, parseSemver } from '../../lib/shared/semver.js'
 
 test('compareVersions orders core and prerelease correctly', () => {
   assert.equal(compareVersions('1.2.0', '1.1.9'), 1)
@@ -22,6 +23,34 @@ test('compareVersions orders core and prerelease correctly', () => {
   assert.equal(compareVersions('0.2.0-beta.1', '0.2.0-beta.2'), -1)
   assert.equal(compareVersions('0.2.0-rc.10', '0.2.0-rc.2'), 1)
   assert.equal(compareVersions('0.2.0-beta.1', '0.2.0-beta.1'), 0)
+  assert.equal(compareVersions('1.2.3+build.1', '1.2.3+build.2'), 0)
+  assert.equal(compareVersions('1.2', '1.2.0'), 0, 'legacy loose tags keep their dotted comparison')
+})
+
+test('parseSemver rejects non-SemVer numeric identifiers and malformed build metadata', () => {
+  for (const value of [
+    '00.4.0',
+    '0.04.0',
+    '0.4.00',
+    '0.4.0-01',
+    '0.4.0+..',
+    '0.4.0+build..1',
+    '0.4.0-',
+    '0.4.0+',
+  ]) {
+    assert.equal(parseSemver(value), undefined, value)
+  }
+  for (const value of ['v0.4.0-rc.1+build.7', '0.4.0-alpha.2', '1.2.3-0', '1.2.3-x.7.z.92']) {
+    assert.notEqual(parseSemver(value), undefined, value)
+  }
+})
+
+test('compareSemver ignores build metadata and compares long numeric identifiers exactly', () => {
+  const left = parseSemver('0.4.0-rc.99999999999999999999')
+  const right = parseSemver('0.4.0-rc.100000000000000000000')
+  assert.ok(left !== undefined && right !== undefined)
+  assert.equal(compareSemver(left, right), -1)
+  assert.equal(compareSemver(parseSemver('1.2.3+build.1'), parseSemver('1.2.3+build.2')), 0)
 })
 
 test('parseRepository extracts owner/repo from the common forms', () => {

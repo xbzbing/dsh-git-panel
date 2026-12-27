@@ -33,6 +33,7 @@ const REQUIRED = [
   'lib/client.editor.js',
   'lib/host/index.js',
   'lib/host/index.d.ts',
+  'lib/shared/semver.js',
   'locale/zh.json',
   'locale/en.json',
   'locale/ja.json',
@@ -67,17 +68,19 @@ for (const file of REQUIRED) {
   if (!existsSync(join(root, file))) problems.push(`missing required file: ${file}`)
 }
 
-// Every host source module must ship as a .js sibling. The build is one-file-per-
-// module (docs/adr/0004), so a missing sibling is a real import failure, not a
-// cosmetic gap.
+// Every source module in the host half (host + shared) must ship as a .js
+// sibling. The build is one-file-per-module (docs/adr/0004), so a missing
+// sibling is a real import failure, not a cosmetic gap.
 // Resolved against this script, not the caller's cwd: a release step running
 // from another directory must not silently skip the module check.
-const hostSrc = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'host')
-if (existsSync(hostSrc)) {
-  for (const name of readdirSync(hostSrc).filter((f) => f.endsWith('.ts'))) {
+const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src')
+for (const directory of ['host', 'shared']) {
+  const source = join(sourceRoot, directory)
+  if (!existsSync(source)) continue
+  for (const name of readdirSync(source).filter((f) => f.endsWith('.ts'))) {
     const shipped = name.replace(/\.ts$/, '.js')
-    if (!existsSync(join(root, 'lib/host', shipped))) {
-      problems.push(`host module has no shipped build: src/host/${name} -> lib/host/${shipped}`)
+    if (!existsSync(join(root, 'lib', directory, shipped))) {
+      problems.push(`${directory} module has no shipped build: src/${directory}/${name} -> lib/${directory}/${shipped}`)
     }
   }
 }
@@ -170,4 +173,4 @@ if (problems.length > 0) {
   process.exit(1)
 }
 
-console.log(`assert-pack: ${at('')} is loadable (${REQUIRED.length} required files + all host modules present)`)
+console.log(`assert-pack: ${at('')} is loadable (${REQUIRED.length} required files + all host/shared modules present)`)

@@ -4,10 +4,10 @@
     "noEmit": false,
     "declaration": true,
     "emitDeclarationOnly": true,
-    "outDir": "lib/host",
-    "rootDir": "src/host",
+    "outDir": "lib",
+    "rootDir": "src",
     "types": ["node"]
   },
-  "include": ["src/host/**/*.ts"],
+  "include": ["src/host/**/*.ts", "src/shared/**/*.ts"],
   "exclude": ["src/client"]
 }

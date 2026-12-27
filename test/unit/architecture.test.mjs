@@ -209,6 +209,27 @@ test('client never imports a Node built-in', () => {
   assert.deepEqual(violations, [], 'the client bundle runs in the browser')
 })
 
+test('shared modules stay free of Node, platform and half-specific imports', () => {
+  const violations = []
+  for (const module of MODULES) {
+    if (!module.id.startsWith('shared/')) continue
+    for (const specifier of module.specifiers) {
+      const name = specifier.replace(/^node:/, '')
+      if (specifier.startsWith('node:') || NODE_BUILTINS.has(name)
+        || specifier === 'react' || specifier === 'react-dom' || specifier.startsWith('@deepseek-ai/')) {
+        violations.push(`${module.id} -> ${specifier}`)
+      }
+      if (!specifier.startsWith('.')) continue
+      const target = module.relative.find((entry) => entry.specifier === specifier)?.target
+      if (target === undefined) violations.push(`${module.id} -> ${specifier} (unresolved)`)
+      else if (idOf(target).startsWith('host/') || idOf(target).startsWith('client/')) {
+        violations.push(`${module.id} -> ${specifier} (reaches a half)`)
+      }
+    }
+  }
+  assert.deepEqual(violations, [], 'shared modules must be importable by both halves')
+})
+
 test('only the wire bridge and the test barrel reach into host', () => {
   const violations = []
   for (const module of MODULES) {

@@ -41,6 +41,7 @@
     "lib/client.mermaid.js",
     "lib/client.editor.js",
     "lib/host",
+    "lib/shared",
     "locale/*.json",
     "icon.svg",
     "cordis.patch.yml",
