@@ -286,3 +286,28 @@ test('input nested past the depth cap renders as text instead of overflowing', (
   const deepEmphasis = parseMarkdown('**'.repeat(4000) + 'x' + '**'.repeat(4000))
   assert.ok(countNodes(deepEmphasis) < 8000, `a wall of markers stays linear (${countNodes(deepEmphasis)} nodes)`)
 })
+
+// ── Repeated unclosed markers scan linearly, not quadratically ─────────────
+
+test('documents full of unclosed inline markers parse in bounded time without losing text', () => {
+  const inputs = [
+    ['emphasis', '*a '.repeat(16000)],
+    ['underscore', '_a '.repeat(16000)],
+    ['strong', '**a '.repeat(16000)],
+    ['link', '[a '.repeat(16000)],
+    ['image', '![a '.repeat(16000)],
+    ['footnote', '[^a '.repeat(16000)],
+  ]
+  for (const [name, input] of inputs) {
+    const started = performance.now()
+    const doc = parseMarkdown(input)
+    const elapsed = performance.now() - started
+    const text = textOf(doc[0])
+    assert.equal(doc.length, 1, `${name}: one paragraph`)
+    assert.equal(text.replace(/[*_!\[\]^]/g, ''), input.replace(/[*_!\[\]^]/g, ''),
+      `${name}: content characters survive`)
+    assert.ok(text.includes(input.slice(-4096)),
+      `${name}: once the scan budget is spent the tail stays literal text`)
+    assert.ok(elapsed < 1500, `${name}: ${input.length} bytes parse in <1500ms (took ${elapsed.toFixed(1)}ms)`)
+  }
+})

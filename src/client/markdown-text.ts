@@ -42,6 +42,14 @@ export interface MarkdownParseOptions {
  * plain paragraph instead of recursing. */
 export const MAX_MD_DEPTH = 32
 
+/** Remaining characters inline scans may still read across one parse. The
+ * object is shared by reference through every nested inline pass, so the
+ * total scanning of one document stays bounded by a constant multiple of its
+ * length even when many unclosed markers each want to scan to the end. */
+interface ScanBudget {
+  remaining: number
+}
+
 interface InlineContext {
   readonly pathImages?: MarkdownPathImages
   readonly footnotes?: ReadonlyMap<string, string>
@@ -50,7 +58,14 @@ interface InlineContext {
    * (invalid DOM), so those links stay literal text while images inside the
    * label keep rendering (badge syntax: `[![alt](img)](href)`). */
   readonly links: boolean
+  readonly scan: ScanBudget
 }
+
+/** Inline scans may read at most this many times the normalized document
+ * length (plus a small base): enough headroom for ordinary nested markup,
+ * linear in the input for repeated unclosed candidates. */
+const SCAN_BUDGET_FACTOR = 8
+const SCAN_BUDGET_BASE = 1024
 
 /** C0 controls and DEL. The URL parser removes tabs and line feeds from
  * anywhere in a URL and strips leading C0 controls, so a scheme hidden behind
@@ -74,6 +89,35 @@ const BACKSLASH_LEAD = /^(?:\\|\/[\\])/
  * here, so they stay plain text (as the delegate-less platform Markdown did).
  */
 const NAVIGABLE_LINK = /^(?:https?:|mailto:|#)/i
+
+/** Prefix of an autolink, tested at one index with `lastIndex` so a `<` never
+ * slices the rest of the input. */
+const AUTOLINK_PREFIX = /<(?:https?:\/\/|mailto:)/iy
+
+/** An autolink body up to its closing `>`. */
+const AUTOLINK_BODY = /^<((?:https?:\/\/|mailto:)[^ >]+)>/i
+
+/** Charge `count` scanned characters to a parse's shared budget. Once the
+ * budget cannot cover a scan it drops to zero and returns false. */
+function spendScan(scan: ScanBudget, count: number): boolean {
+  if (scan.remaining < count) {
+    scan.remaining = 0
+    return false
+  }
+  scan.remaining -= count
+  return true
+}
+
+/** `indexOf` that charges the characters it reads to a parse's scan budget.
+ * A scan the budget cannot cover returns -1, the same answer as "absent", so
+ * callers fall back to literal text without throwing or dropping input. */
+function scanIndexOf(text: string, needle: string, from: number, scan: ScanBudget): number {
+  if (from >= text.length || scan.remaining <= 0) return -1
+  const found = text.indexOf(needle, from)
+  const scanned = found === -1 ? text.length - from : found - from + needle.length
+  if (!spendScan(scan, scanned)) return -1
+  return found
+}
 
 /** The `href` a link destination may carry, or undefined when the link must
  * not be followed. Relative paths and `#hash` jumps pass; anything else has to
@@ -115,11 +159,23 @@ export function safeImage(destination: string, pathImages: MarkdownPathImages | 
 
 /** Find the matching close for a nested bracket or parenthesis pair. */
 export function findBalanced(text: string, start: number, open: string, close: string): number {
+  return findBalancedWithin(text, start, open, close, undefined)
+}
+
+function findBalancedWithin(
+  text: string,
+  start: number,
+  open: string,
+  close: string,
+  scan: ScanBudget | undefined,
+): number {
   let depth = 1
   for (let i = start; i < text.length; i += 1) {
+    if (scan !== undefined && !spendScan(scan, 1)) return -1
     const char = text[i]!
     if (char === '\\') {
       i += 1
+      if (i < text.length && scan !== undefined && !spendScan(scan, 1)) return -1
       continue
     }
     if (char === open) depth += 1
@@ -172,9 +228,19 @@ export function isWordChar(char: string | undefined): boolean {
 /** The index of the emphasis run that closes the one opening at `start`, or
  * -1. For `_` the closer may not sit next to a word character on the outside. */
 export function emphasisClose(text: string, marker: string, start: number, underscore: boolean): number {
+  return emphasisCloseWithin(text, marker, start, underscore, undefined)
+}
+
+function emphasisCloseWithin(
+  text: string,
+  marker: string,
+  start: number,
+  underscore: boolean,
+  scan: ScanBudget | undefined,
+): number {
   let from = start
   while (from < text.length) {
-    const found = text.indexOf(marker, from)
+    const found = scan === undefined ? text.indexOf(marker, from) : scanIndexOf(text, marker, from, scan)
     if (found === -1) return -1
     const before = text[found - 1]
     const after = text[found + marker.length]
@@ -251,17 +317,28 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       continue
     }
     if (c === '`') {
-      const run = /^(`+)/.exec(text.slice(i))![1]!
-      const end = text.indexOf(run, i + run.length)
-      if (end !== -1) {
-        flush()
-        nodes.push({ tag: 'code', key: nextKey(), text: text.slice(i + run.length, end).replace(/^ | $/g, '') })
-        i = end + run.length
-        continue
+      let runEnd = i + 1
+      let affordable = true
+      while (runEnd < text.length && text[runEnd] === '`') {
+        if (!spendScan(context.scan, 1)) {
+          affordable = false
+          break
+        }
+        runEnd += 1
+      }
+      if (affordable) {
+        const run = text.slice(i, runEnd)
+        const end = scanIndexOf(text, run, runEnd, context.scan)
+        if (end !== -1) {
+          flush()
+          nodes.push({ tag: 'code', key: nextKey(), text: text.slice(runEnd, end).replace(/^ | $/g, '') })
+          i = end + run.length
+          continue
+        }
       }
     }
     if (c === '[' && text[i + 1] === '^' && context.footnotes !== undefined) {
-      const close = text.indexOf(']', i + 2)
+      const close = scanIndexOf(text, ']', i + 2, context.scan)
       if (close !== -1) {
         const id = text.slice(i + 2, close)
         const definition = context.footnotes.get(id)
@@ -292,9 +369,9 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       const image = c === '!'
       const bracketStart = image ? i + 1 : i
       if (text[bracketStart] === '[') {
-        const closeBracket = findBalanced(text, bracketStart + 1, '[', ']')
+        const closeBracket = findBalancedWithin(text, bracketStart + 1, '[', ']', context.scan)
         if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
-          const closeParen = findBalanced(text, closeBracket + 2, '(', ')')
+          const closeParen = findBalancedWithin(text, closeBracket + 2, '(', ')', context.scan)
           if (closeParen !== -1) {
             const label = text.slice(bracketStart + 1, closeBracket)
             const destination = parseDestination(text.slice(closeBracket + 2, closeParen))
@@ -328,7 +405,7 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       const next = text[i + 2]
       const previous = text[i - 1]
       if (next !== undefined && !/\s/.test(next) && (!underscore || !isWordChar(previous))) {
-        const end = emphasisClose(text, marker, i + 2, underscore)
+        const end = emphasisCloseWithin(text, marker, i + 2, underscore, context.scan)
         if (end !== -1) {
           flush()
           nodes.push({
@@ -346,7 +423,7 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       const next = text[i + 1]
       const previous = text[i - 1]
       if (next !== undefined && !/\s/.test(next) && (!underscore || !isWordChar(previous))) {
-        const end = emphasisClose(text, c, i + 1, underscore)
+        const end = emphasisCloseWithin(text, c, i + 1, underscore, context.scan)
         if (end > i + 1) {
           flush()
           nodes.push({
@@ -360,7 +437,7 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       }
     }
     if (text.startsWith('~~', i)) {
-      const end = emphasisClose(text, '~~', i + 2, false)
+      const end = emphasisCloseWithin(text, '~~', i + 2, false, context.scan)
       if (end !== -1) {
         flush()
         nodes.push({
@@ -373,18 +450,24 @@ function inlineNodes(text: string, context: InlineContext, keyPrefix: string, de
       }
     }
     if (c === '<') {
-      const autolink = /^<((?:https?:\/\/|mailto:)[^ >]+)>/i.exec(text.slice(i))
-      if (autolink !== null) {
-        flush()
-        const href = autolink[1]!
-        nodes.push({
-          tag: 'a',
-          key: nextKey(),
-          attrs: { href, ...(href.startsWith('mailto:') ? {} : { target: '_blank', rel: 'noreferrer noopener' }) },
-          children: [textNode('t', href)],
-        })
-        i += autolink[0].length
-        continue
+      AUTOLINK_PREFIX.lastIndex = i
+      if (AUTOLINK_PREFIX.test(text)) {
+        const close = scanIndexOf(text, '>', i + 1, context.scan)
+        if (close !== -1) {
+          const autolink = AUTOLINK_BODY.exec(text.slice(i, close + 1))
+          if (autolink !== null) {
+            flush()
+            const href = autolink[1]!
+            nodes.push({
+              tag: 'a',
+              key: nextKey(),
+              attrs: { href, ...(href.startsWith('mailto:') ? {} : { target: '_blank', rel: 'noreferrer noopener' }) },
+              children: [textNode('t', href)],
+            })
+            i = close + 1
+            continue
+          }
+        }
       }
     }
     if (c === '\n') {
@@ -627,13 +710,15 @@ function renderBlocks(lines: readonly string[], context: InlineContext, keyPrefi
 
 /** Parse a Markdown document into the node tree the renderer consumes. */
 export function parseMarkdown(text: string, options: MarkdownParseOptions = {}): MarkdownNode[] {
-  const extracted = extractFootnotes(text.replace(/\r\n?/g, '\n').split('\n'))
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const extracted = extractFootnotes(normalized.split('\n'))
   const order: string[] = []
   const context: InlineContext = {
     ...(options.pathImages === undefined ? {} : { pathImages: options.pathImages }),
     footnotes: extracted.definitions,
     footnoteOrder: order,
     links: true,
+    scan: { remaining: normalized.length * SCAN_BUDGET_FACTOR + SCAN_BUDGET_BASE },
   }
   const blocks = renderBlocks(extracted.lines, context, 'b', 0)
   if (order.length > 0) {
