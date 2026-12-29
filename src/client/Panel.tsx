@@ -13,7 +13,9 @@
 import { createElement as h, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { inertAttr } from './inert.js'
 import type { JSX } from 'react'
-import { SegmentedTabs, StateDot, writeClipboard, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SegmentedTabs, type SegmentedTab } from './ui/segmented.js'
+import { StateDot } from './ui/state-dot.js'
+import { writeClipboard } from './ui/clipboard.js'
 import { gitPanelRemoteOf, hasSession, type ClientCtx } from './rpc.js'
 import { useGitView, controllerFor } from './registry.js'
 import { takeSubTab, subscribeSubTab, stashSubTab, recentSubTab, publishShownSubTab, clearShownSubTab, type SubTab } from './jump.js'
@@ -649,8 +651,8 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
     if (insertSessionQuote(ctx, sessionId, text)) return
     // The composer is gone (unmounted, another session took it, an old host):
     // keep the text and say where it went instead of failing silently. The
-    // primitives' clipboard face covers the non-secure-origin case that a bare
-    // `navigator.clipboard` does not.
+    // local `writeClipboard` (`ui/clipboard.ts`) covers the non-secure-origin
+    // case that a bare `navigator.clipboard` does not.
     const menus = contextMenusOf(ctx)
     void writeClipboard(text).then((ok) => {
       menus?.notify(ok ? t('menu.quoteFailed') : t('menu.copyFailed'), false)
@@ -774,8 +776,9 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const runRepoFetch = useCallback((live: string, repoTag: string): void => {
     runRemoteFetch(ctx, t, live, repoTag, fetchClaimsRef.current)
   }, [ctx, t])
-  // Read through primitives so the menu owner is not re-registered on every
-  // poll: the sample object changes identity each snapshot, its two facts do not.
+  // Read the two booleans rather than the sample object so the menu owner is
+  // not re-registered on every poll: the sample changes identity each
+  // snapshot, its two facts do not.
   const sampleReady = view.state === 'ready'
   const sampleHasRemote = sampleReady && view.snapshot.remote !== null
   const reposFacts = useCallback((repoTag: string): ReposMenuFacts => {
@@ -830,7 +833,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
   const tabs: [PanelTab, ...PanelTab[]] = filesOnly
     ? [tabFor('files')]
     : [tabFor('overview'), tabFor('changes'), tabFor('files')]
-  // The switcher is the platform SegmentedTabs primitive: it owns the tablist
+  // The switcher is the plugin SegmentedTabs control: it owns the tablist
   // role, the sliding indicator and the keyboard walk; we own the panes and
   // wire them up with instance-scoped ids (a panel can be mounted per session).
   const tabsId = useId()
@@ -1197,7 +1200,7 @@ export function Panel({ ctx, sessionId, t, host = 'conversation', visible, useCo
         label: t('panel.tabs'),
         items: tabItems,
         value: selectedTab,
-        // The primitive hands back a plain string; accept only one of our tabs.
+        // `SegmentedTabs` hands back a plain string; accept only one of our tabs.
         onChange: (next: string) => {
           const picked = tabs.find((tb) => tb.key === next)
           if (picked !== undefined && hasSession(sessionId)) setSelection({ sessionId, tab: picked.key })

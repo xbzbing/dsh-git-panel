@@ -5,7 +5,7 @@
  */
 import { createElement as h, useEffect, useState } from 'react'
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import type { HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { HighlightSpan } from './ui/code.js'
 import type { GitKey } from './locales.js'
 import { ShortTip } from './platform-tip.js'
 

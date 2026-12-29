@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useId, useRef, useState } from 'react'
 import type { ChangeEvent, JSX } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import { useCopyFeedback } from './copy-feedback.js'
 import type { GitKey } from './locales.js'
 import { renderModalShell } from './ops-modals.js'

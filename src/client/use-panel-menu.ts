@@ -16,7 +16,7 @@
  *    longer exists under the root the panel shows now".
  */
 import { useEffect, useId, useMemo, useRef } from 'react'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { writeClipboard } from './ui/clipboard.js'
 import { hasSession, type ClientCtx } from './rpc.js'
 import { menuTriggerFactory, type PanelMenu } from './menu-bindings.js'
 import { MENU_KIND, registerMenuOwner, type GitMenuValue, type MenuValueSeed } from './menu-owners.js'

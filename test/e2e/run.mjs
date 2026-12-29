@@ -155,7 +155,7 @@ const out = await page.evaluate(async (snap) => {
   result.dirtyDefault = document.querySelector('.gp-panel [role="tab"][aria-selected="true"]')?.textContent?.includes('tab.changes') ?? false
   result.noInitialFileListing = fixture.fileQueries.length === 0
 
-  // The sub-tab switcher is the platform SegmentedTabs primitive: a role=tablist
+  // The sub-tab switcher is the local SegmentedTabs control: a role=tablist
   // owning one role=tab button per pane (aria-selected/aria-controls/tabIndex)
   // plus one aria-hidden sliding indicator whose translateX tracks the active
   // index. Asserted on observable DOM only; the click test restores the
@@ -287,7 +287,7 @@ const out = await page.evaluate(async (snap) => {
   result.narrowKeepsIcon = getComputedStyle(panelRoot.querySelector('.gp-tab__icon')).display !== 'none'
   result.narrowHidesVersion = verbar() === null
   result.narrowTabBarRows = Math.round(panelRoot.querySelector('.gp-tabbar').getBoundingClientRect().height)
-  // Compact indicator geometry: the platform slides a direct aria-hidden span
+  // Compact indicator geometry: the tab bar slides a direct aria-hidden span
   // whose width must track the selected column (pinned DOM contract).
   {
     const tabs = [...panelRoot.querySelectorAll('.gp-tabbar__tabs [role="tab"]')]
@@ -457,13 +457,14 @@ const out = await page.evaluate(async (snap) => {
     const amendCb = document.querySelector('.gp-commitbox__amend input')
     result.suggestLocksMessage = msgBox.readOnly === true && msgBox.getAttribute('aria-busy') === 'true'
     result.suggestLocksAmend = amendCb?.disabled === true
-    // The platform loader sits inside the locked message field so the disabled
+    // The loader sits inside the locked message field so the disabled
     // state reads as "generating", not as a broken input.
     const spinner = document.querySelector('.gp-commitbox__msg-wrap .gp-commitbox__spin')
     result.suggestFieldSpinner = spinner !== null
-    // The glyph is the platform's ongoing mark, not a ring the plugin draws:
-    // one loader for the whole APP, so it cannot drift from the shell's.
-    result.suggestFieldSpinnerPlatform = spinner?.querySelector('svg[data-state="ongoing"]') !== null
+    // The glyph is the local StateDot's ongoing ring (ui/state-dot.tsx); the
+    // field only positions it, so it cannot drift from the mark other loaders
+    // in the panel draw.
+    result.suggestFieldSpinnerOngoing = spinner?.querySelector('svg[data-state="ongoing"]') !== null
     result.suggestFieldSpinnerAria = spinner?.getAttribute('aria-hidden') === 'true'
     // Presence in the DOM is not enough: the glyph must render inside the
     // field's own box, otherwise it is invisible where it matters.
@@ -625,7 +626,7 @@ const out = await page.evaluate(async (snap) => {
   // ── branch switch (wide): row switch button → confirm → run payload ──
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
-  // ── filter dropdowns: the official Menu primitive, not a native <select> ──
+  // ── filter dropdowns: the local Menu, not a native <select> ──
   // Opening shows a role="menu" surface; picking an author reaches the next
   // history query (the params, not just the kind) and closes the menu; Escape
   // and an outside pointerdown close without applying anything; the trigger
@@ -898,7 +899,7 @@ const out = await page.evaluate(async (snap) => {
   if (freshFileRow) { freshFileRow.click(); await settle() }
   result.hasModal = document.querySelector('.gp-modal') !== null
   result.modalHasDiff = document.querySelector('.gp-modal .gp-diff__unified') !== null
-  result.modalWordSyntax = [...document.querySelectorAll('.gp-modal .gp-diff-word span')].some((el) => el.style.color.includes('--shiki-keyword'))
+  result.modalWordSyntax = [...document.querySelectorAll('.gp-modal .gp-diff-word span')].some((el) => el.style.color.includes('--shiki-token-constant'))
   // Read-only file view: its own toggle, full version body, and the copy action
   // share one host read. The fixture serves a body for the path the diff is
   // about; copy then reuses that read instead of fetching again.
@@ -923,10 +924,10 @@ const out = await page.evaluate(async (snap) => {
     modes: document.querySelectorAll('.gp-modal .gp-diff__modes [data-diff-mode]').length,
     expand: document.querySelector('.gp-modal .gp-diff__expand') !== null,
   }
-  // The modal's icon controls explain themselves through the platform Tooltip
-  // (instant, dark pill), not the browser's native title. The harness stub
-  // stamps the label it would show as `data-tip`, and whether the bubble is
-  // portalled as `data-tip-portal`.
+  // The modal's icon controls explain themselves through the local Tooltip
+  // (instant, dark pill), not the browser's native title. The anchor carries
+  // the label as `data-tip` and whether the bubble is portalled as
+  // `data-tip-portal`.
   result.modalTooltips = (() => {
     const read = (selector) => {
       const el = document.querySelector(selector)
@@ -1127,30 +1128,6 @@ const out = await page.evaluate(async (snap) => {
   const closeBtn = document.querySelector('.gp-modal__bar .gp-modal__close')
   if (closeBtn) { closeBtn.click(); await new Promise((r) => setTimeout(r, 200)) }
   result.modalClosedByBtn = document.querySelector('.gp-modal') === null
-  // Shells older than the platform Tooltip export: the wrapper must fall back to
-  // the control's native title instead of dropping the hint. Drop the stub
-  // export, reopen the dialog, and read the bar again.
-  const primitivesModule = window.MOD['@deepseek-ai/dsh-client-ui-primitives']
-  const stubbedTooltip = primitivesModule.Tooltip
-  delete primitivesModule.Tooltip
-  if (reopenRow) { reopenRow.click(); await settle() }
-  result.modalFallbackTooltips = (() => {
-    const read = (selector) => {
-      const el = document.querySelector(selector)
-      return el === null ? null : {
-        label: el.getAttribute('aria-label'),
-        title: el.getAttribute('title'),
-        tip: el.getAttribute('data-tip'),
-      }
-    }
-    return {
-      view: read('.gp-modal .gp-modal__view'),
-      close: read('.gp-modal__bar .gp-modal__close'),
-    }
-  })()
-  primitivesModule.Tooltip = stubbedTooltip
-  document.querySelector('.gp-modal__bar .gp-modal__close')?.click()
-  await new Promise((r) => setTimeout(r, 200))
   document.querySelector('#pill .gp-pill')?.click()
   await new Promise((r) => setTimeout(r, 100))
   result.livePillJump = document.querySelector('.gp-panel [role="tab"][aria-selected="true"]')?.textContent?.includes('tab.changes') ?? false
@@ -1216,7 +1193,7 @@ const out = await page.evaluate(async (snap) => {
   })()
   const tsRow = [...document.querySelectorAll('.gp-files__tree .gp-tree-row')].find((r) => (r.textContent || '').includes('index.ts'))
   if (tsRow) { tsRow.click(); await settle() }
-  result.officialCodeHighlight = [...document.querySelectorAll('.gp-files__code .gp-diff-cell span')].some((node) => node.style.color.includes('--shiki-keyword'))
+  result.codeSyntaxHighlight = [...document.querySelectorAll('.gp-files__code .gp-diff-cell span')].some((node) => node.style.color.includes('--shiki-token-keyword'))
   result.codeIconPath = tsRow?.querySelector('[data-file-type]')?.getAttribute('data-file-type')
   // Files refresh: the status bar's button (above the tree) re-lists the
   // expanded directories and re-reads the selected file. Stage a change made
@@ -1551,7 +1528,7 @@ const out = await page.evaluate(async (snap) => {
     && (document.querySelector('.gp-files__path [aria-live]')?.textContent ?? '') === 'files.pathCopyFailed'
   // Markdown defaults to the rendered view; switch to source, then back.
   result.markdownRenderedDefault = document.querySelector('[data-markdown-rendered]')?.textContent === 'Hello Markdown' && document.querySelector('.gp-files__code') === null
-  // The wide toolbar uses the same official SegmentedControl as compact.
+  // The wide toolbar uses the same local SegmentedControl as compact.
   const modeTab = (label) => [...document.querySelectorAll('.gp-files__bar [role="tab"]')].find((b) => b.textContent === label)
   const wideModeTabs = [...document.querySelectorAll('.gp-files__bar [role="tab"]')]
   result.wideModeSegShown = document.querySelector('.gp-files__bar [role="tablist"]') !== null && wideModeTabs.length === 2
@@ -1619,11 +1596,13 @@ const out = await page.evaluate(async (snap) => {
   const renderBtn = modeTab('files.render')
   if (renderBtn) { renderBtn.click(); await new Promise((r) => setTimeout(r, 100)) }
   result.markdownRenderRestored = document.querySelector('[data-markdown-rendered]')?.textContent === 'Hello Markdown'
-  // A sticky code banner (the platform's code-block header) sticks to the
-  // scrollport's CONTENT edge, so the inset has to live on an inner box: padding
-  // on the scroll container leaves a band above the stuck banner that scrolling
-  // code shows through. The harness stubs MarkdownText, so the platform's block
-  // shape is reproduced here and the pane must show nothing above the banner.
+  // A sticky child sticks to the scrollport's CONTENT edge, so the inset has to
+  // live on an inner box: padding on the scroll container leaves a band above
+  // the stuck child that scrolling code shows through. The pane's two boxes are
+  // the local MarkdownPane (`.gp-files__markdown` scrolls with no padding of
+  // its own, `.gp-files__markdown-body` carries the 16px inset); the probe
+  // supplies its own sticky banner and rows, so the contract is measured on the
+  // real pane and nothing may paint above the banner.
   result.markdownStickyBanner = (() => {
     const sc = document.querySelector('.gp-files__markdown')
     const body = document.querySelector('.gp-files__markdown-body')
@@ -2475,10 +2454,9 @@ await browser.close()
 
 try {
   assertPanelResults(out, realInput, errors)
-  // The two Overview filters are the official Menu, not native <select>: opening
+  // The two Overview filters are the local Menu, not native <select>: opening
   // shows the surface, picking applies + closes, Escape/outside dismiss without
-  // applying. Kept in this runner (rather than assert-panel-results.mjs) so the
-  // change stays inside this task's declared write scope.
+  // applying.
   assert.deepEqual(out.filterMenu, {
     nativeSelects: 0,
     triggerCount: 2,
@@ -2498,7 +2476,7 @@ try {
     escapeAppliedNothing: true,
     outsideClickClosesMenu: true,
     outsideClickKeepsFilter: true,
-  }, 'the author/since filters are the official Menu (open / pick / Escape / outside click)')
+  }, 'the author/since filters are the local Menu (open / pick / Escape / outside click)')
   assert.deepEqual(out.segmentedTabs, {
     hasTablist: true,
     ariaLabel: 'panel.tabs',
@@ -2520,7 +2498,7 @@ try {
     activeAfterChanges: 'tab.changes',
     indicatorTransformAtChangesAgain: 'translateX(100%)',
     changesPaneShownAgain: true,
-  }, 'the sub-tab switcher is the official SegmentedTabs (tablist + sliding indicator + pane switch)')
+  }, 'the sub-tab switcher is the local SegmentedTabs (tablist + sliding indicator + pane switch)')
   console.log('e2e run.mjs: PASS', JSON.stringify(out))
 } catch (e) {
   console.error('e2e run.mjs: FAIL', e.message)

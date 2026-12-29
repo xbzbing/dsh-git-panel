@@ -9,7 +9,7 @@
  */
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, JSX } from 'react'
-import { Menu, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, type MenuItem } from './ui/menu.js'
 import { findNamespace, namespaceDeclares, resyncAfterWrite } from './config-write.js'
 import { HIDE_COMPOSER_FIELD, hideComposerFromValue } from './composer-hide.js'
 import { SuggestPromptConfig } from './SuggestPromptConfig.js'

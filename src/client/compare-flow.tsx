@@ -13,7 +13,7 @@
  */
 import { createElement as h, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import type { GitKey } from './locales.js'
 import { renderModalShell, type ModalShellProps } from './ops-modals.js'
 import {

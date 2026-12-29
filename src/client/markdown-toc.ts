@@ -1,7 +1,7 @@
 /**
  * The reader's Markdown outline: the numbers behind the floating table of
  * contents. The rows themselves are read off the rendered document (the
- * platform's `MarkdownText` owns heading markup, so its anchors are not ours to
+ * `MarkdownText` pane owns heading markup, so its anchors are not ours to
  * mint), which keeps this module DOM-free — label cleanup, nesting depth, which
  * row is current, and the cap that stops a heading-heavy document from mounting
  * thousands of buttons all live here.

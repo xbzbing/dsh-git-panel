@@ -1,7 +1,7 @@
 import { createElement as h, useState } from 'react'
 import type { JSX } from 'react'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
-import { CommitIcon, FolderIcon } from './icons.js'
+import { Menu } from './ui/menu.js'
+import { ChevronDownIcon, CommitIcon, FolderIcon } from './icons.js'
 import { HISTORY_PATH_SEARCH_MAX_LENGTH } from './types.js'
 import type { GitKey } from './locales.js'
 import type { PathSearchSupport } from './overview-hooks.js'
@@ -50,7 +50,7 @@ export function HistorySearch({ value, scope, support, labelNarrow, narrow, onCh
     }, [
       h(scope === 'path' ? FolderIcon : CommitIcon, { key: 'icon', size: 14 }),
       labelNarrow ? null : h('span', { key: 'label', className: 'gp-select-trigger__label' }, scopeLabel),
-      h(IconChevronDownOutlineRegular, { key: 'chevron', className: 'gp-select-trigger__chevron', size: 12 }),
+      h(ChevronDownIcon, { key: 'chevron', className: 'gp-select-trigger__chevron', size: 12 }),
     ]),
   })
   return h('div', { className: 'gp-history-search', 'data-search-scope': scope }, [

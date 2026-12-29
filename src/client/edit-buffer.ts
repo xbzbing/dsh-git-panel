@@ -67,10 +67,10 @@ function extensionOf(name: string): string {
 }
 
 /** Whether a path is VS Code's multi-root workspace file: its last extension
- * segment is `code-workspace`. The platform's `languageForPath` has no entry
- * for that extension, so the preview and diff views ask this and fall back to
- * the JSON grammar themselves. A file literally named `.code-workspace` has no
- * extension and is not one. */
+ * segment is `code-workspace`. The local `languageForPath` (in `ui/code.ts`)
+ * has no entry for that extension, so the preview and diff views ask this and
+ * fall back to the JSON grammar themselves. A file literally named
+ * `.code-workspace` has no extension and is not one. */
 export function isCodeWorkspacePath(path: string): boolean {
   return extensionOf(baseName(path)) === 'code-workspace'
 }

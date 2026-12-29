@@ -7,7 +7,7 @@
  * one-target read pipeline (in-flight join, last-answer cache, and a generation
  * that drops replies the view has moved past). The React hook lives in
  * `use-file-version.ts`, so the pipeline can be tested without a renderer or
- * the host's clipboard primitives.
+ * the clipboard write (`ui/clipboard.ts`).
  */
 import type { GitQuery, GitQueryResult } from './types.js'
 import type { CopyFeedback } from './copy-feedback.js'

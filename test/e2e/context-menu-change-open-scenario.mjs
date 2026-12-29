@@ -130,15 +130,14 @@ export async function changeOpenScenario(page, root) {
       const svg = host.querySelector('svg')
       const toolbar = document.querySelector('.gp-diff__review-btn svg')
       return {
-        platformComponent: Icon === window.MOD['@deepseek-ai/dsh-client-ui-primitives'].IconFilesDiffOutlineRegular,
         menuMark: svg?.hasAttribute('data-files-diff'),
         toolbarMark: toolbar?.hasAttribute('data-files-diff'),
         sameMarkup: svg?.outerHTML === toolbar?.outerHTML,
       }
     } finally { root.unmount(); host.remove() }
   }, reviewMenu.actions.find((action) => action.id === 'open-review').icon.key)
-  assert.deepEqual(glyph, { platformComponent: true, menuMark: true, toolbarMark: true, sameMarkup: true },
-    'the real apply/mount registers the same platform glyph rendered by the review toolbar')
+  assert.deepEqual(glyph, { menuMark: true, toolbarMark: true, sameMarkup: true },
+    'the real apply/mount registers the same local glyph rendered by the review toolbar')
 
   // The change target needs its own keyboard regression: the file browser's
   // Shift+F10 binding does not prove checkoutRoot is captured for this family.

@@ -1,6 +1,6 @@
 /**
  * splitMermaidSegments: the rendered-Markdown segment splitter that decides
- * which parts of a document go to the official MarkdownText and which go to
+ * which parts of a document go to the MarkdownText pane and which go to
  * the lazy mermaid chunk. Locks the CommonMark-subset fence contract —
  * top-level mermaid fences only, non-mermaid fences pass through verbatim,
  * an unclosed fence runs to end of input, and a document without mermaid is

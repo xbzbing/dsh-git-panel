@@ -1084,10 +1084,10 @@ try {
   assert.equal(touch.focused, true, 'the finger press leaves focus on the control, so the focus half is exercised')
   assert.equal(touch.afterFocus, 0, 'a touch press never raises a hover hint')
   assert.equal(touch.afterHover, '刷新当前仓库状态', 'a real key restores keyboard hints on a touch device')
-  // This lane drives the fixture's pointer-mouse branch (the stand-in does not
-  // model hover capability); the real touch-only suppression is covered by the
-  // DSH release compatibility gate, which removes hover capability for real.
-  assert.equal(touch.hoverAfterTouch, 1, 'the mouse half still explains controls on a hybrid touch device')
+  // A touch-only surface has no hover-capable pointer; synthetic mouse entry
+  // must not raise a bubble. A hybrid device with real hover is covered by the
+  // DSH release compatibility gate.
+  assert.equal(touch.hoverAfterTouch, 0, 'a touch-only device never raises a hover hint from synthetic mouse entry')
   // Empty pane, phone width: nothing to scroll, so no scrollbar.
   assert.equal(touch.emptyScroll?.layout, 'compact', 'the empty-list check runs in the compact layout')
   assert.equal(touch.emptyScroll?.scrollH, touch.emptyScroll?.clientH, `an empty changes list does not scroll (${touch.emptyScroll?.scrollH} vs ${touch.emptyScroll?.clientH})`)

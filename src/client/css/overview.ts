@@ -139,7 +139,7 @@ a.gp-statusbar__repo:hover{background:var(--dsw-alias-interactive-bg-hover);colo
 .gp-history-search .gp-search-scope__trigger{flex:none;gap:4px;height:28px;padding:0 6px;font-size:12px}
 .gp-search-scope__trigger svg{flex:none}
 .gp-search-scope__reason{display:block;max-width:240px;white-space:normal;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-/* Filter dropdowns are the platform Menu: the wrapper is the Menu's own anchor
+/* Filter dropdowns use the local Menu (ui/menu.tsx): the wrapper is its anchor
  * span (inline-flex, so it still lays out as a toolbar item), and the trigger
  * uses the same module background as the shell's settings selectors. */
 .gp-filter{display:inline-flex;align-items:center;min-width:0;max-width:100%}

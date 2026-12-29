@@ -125,12 +125,11 @@ test('cordis.patch.yml config matches DEFAULT_CONFIG', () => {
 })
 
 /** One React/react-dom stub, shared by every client-factory test. */
-function sandboxRequire(primitives = { MarkdownText: () => ({}) }) {
+function sandboxRequire() {
   return (spec) => {
     if (spec === 'react') return { createElement: () => ({}), useState: () => [null, () => {}], useEffect: () => {}, useRef: () => ({ current: null }), useMemo: (f) => f(), useCallback: (f) => f, useLayoutEffect: () => {}, memo: (c) => c, Fragment: 'fragment', createContext: (value) => ({ _value: value, Provider: 'provider' }), useContext: () => undefined }
     if (spec === 'react-dom') return { createPortal: () => ({}) }
     if (spec === 'react/jsx-runtime') return { jsx: () => ({}), jsxs: () => ({}), Fragment: 'fragment' }
-    if (spec === '@deepseek-ai/dsh-client-ui-primitives') return primitives
     throw new Error('unexpected require: ' + spec)
   }
 }
@@ -174,11 +173,9 @@ test('install identity is consistent across manifest, patch row, bundle id', () 
   assert.equal(rowName, pkg.name, 'cordis.patch.yml row name must equal package name')
   assert.equal(handoff.id, pkg.name, 'ModuleLoader registration id must equal package name')
   // `dsh.client.inject` names client PACKAGE rows — dsh uses the edges to order
-  // factory arrival — so it is not where a platform seed is declared. Seeds
-  // (react, react-dom, @deepseek-ai/dsh-client-ui-primitives) resolve through the
-  // shell's frozen module table, which is why build.mjs keeps the whole
-  // `@deepseek-ai/*` scope external. A seed name here would be a dead edge: dsh
-  // skips an unknown package row, so it can never order anything (ADR-0032).
+  // factory arrival — so it is not where baseline runtime modules are declared.
+  // A seed name here would be a dead edge: dsh skips an unknown package row, so
+  // it can never order anything (ADR-0032).
   assert.deepEqual([...pkg.dsh.client.inject].sort(), [
     '@deepseek-ai/dsh-api-workspace-controller',
     '@deepseek-ai/dsh-client-connection',
@@ -232,8 +229,8 @@ test('apply registers the conversation.view panel and input.left marker', () => 
 
 /** Exercise the shipped apply → deferred mount → keyed slot registration chain,
  * not just registerMenuIcons' ability to accept an arbitrary override. */
-function mountedMenuIcons(primitives) {
-  const plugin = loadClient().factory(sandboxRequire(primitives))
+function mountedMenuIcons() {
+  const plugin = loadClient().factory(sandboxRequire())
   const icons = new Map()
   const disposers = []
   const ctx = {
@@ -254,24 +251,15 @@ function mountedMenuIcons(primitives) {
   return { icons, dispose: () => { for (const off of disposers.reverse()) off() } }
 }
 
-test('shipped menu mount registers the platform review glyph and releases its slots', () => {
-  const platformGlyph = () => null
-  const mounted = mountedMenuIcons({ IconFilesDiffOutlineRegular: platformGlyph })
-  assert.equal(mounted.icons.get(MENU_ICONS.review), platformGlyph,
-    'apply must pass REVIEW_GLYPH to the review key, not leave its fallback')
-  assert.deepEqual([...mounted.icons.keys()].sort(), Object.values(MENU_ICONS).sort())
-  assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.quote))
-  mounted.dispose()
-  assert.equal(mounted.icons.size, 0, 'plugin teardown releases the keyed icon registrations')
-})
-
-test('shipped menu mount without the platform glyph keeps review distinct from quote and diff', () => {
-  const mounted = mountedMenuIcons({})
+test('shipped menu mount registers the local review glyph and releases its slots', () => {
+  const mounted = mountedMenuIcons()
   assert.equal(typeof mounted.icons.get(MENU_ICONS.review), 'function')
+  assert.deepEqual([...mounted.icons.keys()].sort(), Object.values(MENU_ICONS).sort())
   assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.quote),
     'glyph availability cannot make the review entry look like a composer quote')
   assert.notEqual(mounted.icons.get(MENU_ICONS.review), mounted.icons.get(MENU_ICONS.changes))
   mounted.dispose()
+  assert.equal(mounted.icons.size, 0, 'plugin teardown releases the keyed icon registrations')
 })
 
 // DSH STORE's catalog automation blocks install when an install-time lifecycle

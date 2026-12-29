@@ -20,16 +20,16 @@ export const CSS = `
  * their own classes.
  * =================================================================== */
 
-/* Tab bar: stacked is narrow like compact, so it shares the tightened
- * track rules (the primitive's indicator is a DIRECT span child with an
- * inline calc width — same platform DOM contract as compact above).
+/* Tab bar: stacked is narrow like compact, so it shares the tightened track
+ * rules — the indicator is this plugin's own ui/segmented.tsx DIRECT aria-hidden
+ * span child with an inline calc((100% - 2 * var(--gp-seg-tabs-inset)) / n)
+ * width, so re-tightening the one variable to 2px reproduces compact's geometry
+ * for three panes and for the lone browser pane alike (no restated divisor, no
+ * !important; see the contract note in css/layout.ts).
  * The trailing font stepper stays; the version cluster has no room
  * (Panel.tsx drops it). */
-.gp-panel[data-layout="stacked"] .gp-tabbar__tabs{flex:1 1 auto;padding:2px;border-radius:8px}
+.gp-panel[data-layout="stacked"] .gp-tabbar__tabs{flex:1 1 auto;padding:2px;border-radius:8px;--gp-seg-tabs-inset:2px}
 .gp-panel[data-layout="stacked"] .gp-tabbar__tabs--single{flex:0 0 auto}
-.gp-panel[data-layout="stacked"] .gp-tabbar__tabs>span[aria-hidden="true"]{inset:2px auto 2px 2px;width:calc((100% - 4px) / 3) !important}
-/* Same divisor restatement as compact: stacked carries three panes or one. */
-.gp-panel[data-layout="stacked"] .gp-tabbar__tabs--single>span[aria-hidden="true"]{width:calc(100% - 4px) !important}
 .gp-panel[data-layout="stacked"] .gp-tabbar__tabs>[role="tab"]{height:30px;padding:0 8px;font-size:12px}
 .gp-panel[data-layout="stacked"] .gp-tabbar__trailing{display:flex;flex:none;align-items:center;margin-left:auto}
 

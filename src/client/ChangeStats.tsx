@@ -37,7 +37,7 @@ export function ChangeStats({ stats, compact = false, showTimes = true, t }: Sta
   if (stats.untracked > 0) items.push(h('span', { key: 'un', className: 'gp-stats__item gp-stats__chip gp-stats__item--untracked' }, t('stats.untracked', { n: stats.untracked })))
   // On a very large change set the host skips the per-file line/mtime fan-outs
   // (issue #16); flag that the "+/-" count omits untracked lines so it isn't
-  // read as exact. The hint rides the platform tooltip, not a native title.
+  // read as exact. The hint rides the local PlatformTip, not a native title.
   if (stats.partial) items.push(h(PlatformTip, { key: 'partial', label: t('stats.partialHint'), maxWidth: 280, children: h('span', {
     className: 'gp-stats__item gp-stats__chip gp-stats__chip--quiet gp-stats__partial',
     'aria-label': t('stats.partial'),

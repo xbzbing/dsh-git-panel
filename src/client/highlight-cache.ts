@@ -2,17 +2,16 @@
  * Per-fragment cache around a code highlighter.
  *
  * A diff row re-renders whenever its window moves or an ancestor re-renders,
- * and the platform highlighter tokenizes a fragment on every call (shiki
- * `codeToTokens` with the JavaScript regex engine — measured 0.2–13 ms per
- * line, so a full-file diff costs hundreds of milliseconds). The same line text
- * must therefore never be tokenized twice.
+ * and the local highlighter (`ui/code.ts`) tokenizes a fragment on every call
+ * (line-by-line regex tokenization — a full-file diff adds up to hundreds of
+ * milliseconds). The same line text must therefore never be tokenized twice.
  *
  * The cache is bound to one highlighter instance: callers memoize it on the
  * highlighter returned by `useCodeHighlighter`, which changes identity when the
  * grammar or language changes, so a stale cache cannot survive a language
  * switch or a late-loading grammar.
  */
-import type { CodeHighlighter, HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CodeHighlighter, HighlightSpan } from './ui/code.js'
 
 /** Cached fragments before the cache is dropped wholesale. A diff can be huge;
  * this bounds memory without the bookkeeping of an LRU (the next render simply

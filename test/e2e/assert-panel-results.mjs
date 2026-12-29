@@ -127,7 +127,7 @@ export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.suggestLocksAmend, true, 'amend toggle is disabled while AI suggest is in flight')
   assert.equal(out.suggestUnlocksMessage, true, 'message box and amend unlock once the suggestion lands')
   assert.equal(out.suggestFieldSpinner, true, 'a loading indicator renders inside the message field while generating')
-  assert.equal(out.suggestFieldSpinnerPlatform, true, 'the field loader is the platform ongoing mark, not a ring the plugin draws')
+  assert.equal(out.suggestFieldSpinnerOngoing, true, 'the field loader is the local StateDot ongoing ring, not CSS on the field')
   assert.equal(out.suggestFieldSpinnerAria, true, 'the decorative loader is hidden from assistive tech')
   assert.equal(out.suggestFieldSpinnerInside, true, 'the spinner is laid out inside the message field')
   assert.equal(out.suggestFieldSpinnerGone, true, 'the field spinner disappears once the suggestion lands')
@@ -203,7 +203,7 @@ export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.resetModalClosed, true, 'Escape dismisses the reset dialog')
   assert.equal(out.hasModal, true, 'clicking a file opens the diff modal')
   assert.equal(out.modalHasDiff, true, 'the modal renders a unified diff (default view)')
-  assert.equal(out.modalWordSyntax, true, 'word emphasis retains DSH syntax colors')
+  assert.equal(out.modalWordSyntax, true, 'word emphasis keeps the tokenizer\'s constant token color on the changed number')
   assert.equal(out.modalViewLabel, 'diff.fileView', 'the dialog offers a read-only file view')
   assert.equal(out.modalFileView, true, 'the file view renders the shared CodePreview')
   assert.deepEqual(out.modalFileLines, ['line0', 'line1', '', 'line2'], 'the file view shows the complete version body, not the diff rows')
@@ -212,7 +212,7 @@ export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.modalVersionQuery?.base, 'commit', 'a commit overlay reads the commit blob')
   assert.equal(typeof out.modalVersionQuery?.commit, 'string', 'the read carries the commit it belongs to')
   assert.deepEqual(out.modalFileViewControls, { modes: 3, expand: true }, 'the file view keeps the whole toolbar, not a stub of it')
-  // Every icon in that row uses the platform's instant bubble: no native title
+  // Every icon in that row uses the local instant bubble: no native title
   // (its browser delay cannot be shortened), the control's own label as the
   // bubble text, and the bubble portalled out of the modal's clipped box. The
   // expected labels are spelled out so a control that loses its label cannot
@@ -232,18 +232,9 @@ export function assertPanelResults(out, realInput, errors) {
     assert.ok(tip !== null, `the ${name} control is found by its selector`)
     assert.equal(tip.label, expected, `${name}: the accessible name is the control's own label`)
     assert.equal(tip.title, null, `${name}: no native title (the slow browser tooltip)`)
-    assert.equal(tip.tip, expected, `${name}: the platform tooltip carries that label`)
+    assert.equal(tip.tip, expected, `${name}: the local tooltip carries that label`)
     assert.equal(tip.portal, 'true', `${name}: the bubble is portalled out of the clipped modal`)
   }
-  // Without that export the hint must survive as the native title, never vanish.
-  assert.deepEqual(
-    out.modalFallbackTooltips,
-    {
-      view: { label: 'diff.fileView', title: 'diff.fileView', tip: null },
-      close: { label: 'common.close', title: 'common.close', tip: null },
-    },
-    'a shell without the platform Tooltip falls back to the native title',
-  )
   assert.equal(out.modalFileViewReopened, true, 'the file view can be reopened for the control round')
   assert.equal(out.modalFileViewModeReturned, true, 'a diff-mode switch in the file view returns to the diff')
   assert.equal(out.modalFileViewModeApplied, true, 'and applies the mode it names')
@@ -311,8 +302,8 @@ export function assertPanelResults(out, realInput, errors) {
   assert.ok(!out.selectAllWrapNotes.includes('files.selectAllPartial'), 'a fully mounted file needs no partial-selection warning')
   assert.equal(out.txtRowSelected, true, 'the selected file row carries the active class')
   assert.equal(out.selectionStyled, true, 'the travelling fill carries the primary-tinted highlight (shared --gp-select-* token)')
-  assert.equal(out.officialCodeHighlight, true, 'code preview renders syntax spans from the DSH highlighter')
-  assert.equal(out.codeIconPath, 'src/index.ts', 'code file glyph receives its relative path for official type classification')
+  assert.equal(out.codeSyntaxHighlight, true, 'code preview renders syntax spans from the local tokenizer')
+  assert.equal(out.codeIconPath, 'src/index.ts', 'code file glyph receives its relative path as its type marker')
   assert.equal(out.filesRefreshShown, true, 'a refresh control sits in the status bar above the file tree')
   assert.equal(out.refreshRelistedRoot, true, 'refresh re-lists the root directory')
   assert.equal(out.refreshRelistedOpenDir, true, 'refresh re-lists every expanded directory')
@@ -392,7 +383,7 @@ export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.zoomGestureScales, true, "Safari's gesture events scale the image")
   assert.equal(out.zoomDiffPanesIndependent, true, 'each comparison pane zooms on its own')
   assert.equal(out.zoomDiffResetsOnFileSwitch, true, 'a new diff file drops the panes\u2019 zoom instead of carrying it over')
-  assert.equal(out.wideModeSegShown, true, 'the wide toolbar uses the official two-choice segmented control')
+  assert.equal(out.wideModeSegShown, true, 'the wide toolbar uses the local two-choice segmented control')
   assert.equal(out.wideModePanelsResolve, true, 'each wide mode tab controls its own tabpanel')
   assert.equal(out.wideHasFullscreen, true, 'the wide toolbar carries the fullscreen reading entry')
   assert.equal(out.wideFullscreenShown, true, 'the reader shows the live preview restyled as a dialog, not a second render')
@@ -403,7 +394,7 @@ export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.markdownRenderedDefault, true, 'Markdown defaults to the rendered view')
   assert.equal(out.markdownSourceShown, true, 'source button shows the code view')
   assert.equal(out.wideSourceHasWrap, true, 'the wide source toolbar carries the word-wrap toggle')
-  assert.equal(out.markdownRenderRestored, true, 'render button restores official MarkdownText')
+  assert.equal(out.markdownRenderRestored, true, 'render button restores the local MarkdownText')
   // A stuck code banner must sit flush: the pane's inset lives on the inner body,
   // never on the scroll box (padding there leaves a band above the banner).
   // Symptom first, mechanism second: the leak is what the user sees, and the

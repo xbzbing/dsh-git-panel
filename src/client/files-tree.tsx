@@ -5,7 +5,8 @@
 import { createElement as h } from 'react'
 import type { JSX } from 'react'
 import type { GitKey } from './locales.js'
-import { FileTypeIcon, IconFolderCloseRegular, IconFolderOpenRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FileTypeIcon } from './ui/file-type-icon.js'
+import { FolderClosedIcon, FolderOpenIcon } from './icons.js'
 import type { Loaded } from './files-types.js'
 import type { FilesGitStatus } from './files-git-status.js'
 import type { RowMenuBinder } from './menu-bindings.js'
@@ -83,8 +84,8 @@ export function renderTree(dirPath: string, depth: number, cb: TreeCbs): JSX.Ele
         // The official file lists mark expansion with the folder glyph itself
         // instead of a separate chevron.
         h('span', { key: 'i', className: 'gp-tree-ic' }, isOpen
-          ? h(IconFolderOpenRegular, { size: 16 })
-          : h(IconFolderCloseRegular, { size: 16 })),
+          ? h(FolderOpenIcon, { size: 16 })
+          : h(FolderClosedIcon, { size: 16 })),
         h('span', { key: 'n', className: 'gp-tree-name' }, label),
         changed ? h('span', { key: 'st', className: 'gp-files__git-status gp-files__git-status--dir', 'aria-hidden': true }) : null,
       ]))

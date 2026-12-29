@@ -10,9 +10,8 @@
  */
 import { createElement as h } from 'react'
 import type { CSSProperties, JSX } from 'react'
-import { IconCompareSplitOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GitKey } from './locales.js'
-import { AfterIcon, BeforeIcon, ExpandAllIcon } from './icons.js'
+import { AfterIcon, BeforeIcon, CompareSplitIcon, ExpandAllIcon } from './icons.js'
 import { PlatformTip } from './platform-tip.js'
 import type { DiffMode } from './DiffView.js'
 
@@ -81,7 +80,7 @@ export function renderDiffModes(cb: DiffModeCbs): JSX.Element {
         'aria-pressed': split,
         'aria-label': compareLabel,
         onClick: () => cb.onMode(split ? 'unified' : 'split'),
-      }, h(IconCompareSplitOutlineRegular, { key: 'i', size: 15, className: 'gp-diff__compare-icon' })),
+      }, h(CompareSplitIcon, { key: 'i', size: 15, className: 'gp-diff__compare-icon' })),
     })
     : null
   const side = (mode: 'before' | 'after'): JSX.Element | null => {

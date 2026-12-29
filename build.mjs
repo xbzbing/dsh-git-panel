@@ -13,8 +13,9 @@
  *    reflects on method parameter names.
  * 2. Client half: esbuild bundles `src/client/index.ts` into one file
  *    `lib/client.js` wrapped in the `window.__ModuleLoader__.load({id,factory})`
- *    closure the web shell materializes. Platform modules (react, @deepseek-ai/*)
- *    stay external and resolve through the loader-provided `require`.
+ *    closure the web shell materializes. The baseline React modules stay
+ *    external and resolve through the loader-provided `require`; Harness Client
+ *    packages are not imported by the plugin.
  * 3. Lazy chunks: `lib/client.mermaid.js` (mermaid) and `lib/client.editor.js`
  *    (CodeMirror + yaml), each loaded on first use through `require.async`.
  */
@@ -26,11 +27,9 @@ import * as esbuild from 'esbuild'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)))
 
-/** Platform modules the browser loader provides; must stay external. The whole
- * `@deepseek-ai/*` scope is host-provided, matching AGENTS.md's external rule. */
+/** Baseline browser modules the loader provides; must stay external. */
 const PLATFORM_MODULES = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',
-  '@deepseek-ai/*',
 ]
 
 function run(cmd, args) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { writeClipboard } from './ui/clipboard.js'
 
 export type CopyFeedback = 'idle' | 'copied' | 'error'
 

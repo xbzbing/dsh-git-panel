@@ -1,12 +1,12 @@
 /**
- * Information hint: the platform's own text bubble (`Tooltip`), so the hint
+ * Information hint: the plugin's shared text bubble (`Tooltip`), so the hint
  * never intercepts the pointer — information is read-only, and the control it
  * explains (a path, a repository row) stays clickable while the hint is up.
  *
  * The content is plain text; multi-line details are separate strings joined by
- * `\n` (the platform bubble renders `white-space: pre-line`). The owner-level
- * suppression (open menu, hidden page, checkout switch) and the touch guard
- * come from `PlatformTip`. Shells without the export fall back to `title`.
+ * `\n` (the bubble's `.gp-tooltip` rule in `css/controls.ts` renders
+ * `white-space: pre-line`). The owner-level suppression (open menu, hidden
+ * page, checkout switch) and the touch guard come from `PlatformTip`.
  */
 import { createElement as h } from 'react'
 import type { JSX } from 'react'
@@ -18,7 +18,7 @@ interface InfoTipProps {
   readonly children: JSX.Element
   /** Per-anchor suppression (e.g. the root menu owns the row). */
   readonly disabled?: boolean
-  /** Layout of our own anchor shell, never the platform bubble. */
+  /** Layout of our own anchor shell, never the bubble it opens. */
   readonly className?: string
 }
 

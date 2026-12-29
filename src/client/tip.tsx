@@ -1,7 +1,13 @@
 /** Immediate, press-pinned two-step confirmation feedback, never a hover tip.
- * Ordinary hints use PlatformTip. The platform Tooltip has no controlled-open
- * API, so the first discard press keeps this separate feedback (including on
- * touch), dismissible by an outside press or Escape. The owner withdraws it
+ * Two tip systems coexist on purpose; the split is semantic, not a duplicated
+ * implementation. Ordinary hints use PlatformTip (`platform-tip.tsx`): hover
+ * and information hints rendered by `ui/tooltip.tsx`, which withdraws on
+ * pointer leave and gates hover on `(any-hover: hover)` plus the pointer
+ * modality read in `ui/input-modality.ts`. This file is the press path: the
+ * bubble is a two-step confirmation that stays pinned after the gesture that
+ * raised it — the first discard press keeps this separate feedback up
+ * (including on touch) until an outside press or Escape, which a hover hint
+ * that disperses on leave cannot express. The owner withdraws it
  * when the confirmation expires, a menu opens, or its page/checkout changes.
  * Compact panels center the bubble; all positions are clamped to their bounds. */
 import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'

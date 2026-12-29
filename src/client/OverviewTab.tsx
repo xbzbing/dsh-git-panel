@@ -7,7 +7,8 @@
  */
 import { createElement as h, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import { Menu, StateDot, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, type MenuItem } from './ui/menu.js'
+import { StateDot } from './ui/state-dot.js'
 import { type GitPanelRemote } from './rpc.js'
 import { selectTrigger } from './select-trigger.js'
 import { hasOverlay, overlayDepth } from './dialog-focus.js'
@@ -1297,7 +1298,7 @@ export function OverviewTab({ remote, sessionId, visible = true, defaultDiffView
 
   // The history middle column: a toolbar (search / author / since / fetch, plus
   // a filter trigger in compact) over the scrolling commit list.
-  // The two filters are the platform Menu — the same dropdown surface the shell
+  // The two filters use the local Menu (`ui/menu.tsx`) — the same dropdown surface the shell
   // uses for its own selectors (trigger via select-trigger.js) — instead of a
   // native <select>. Menu never closes itself, so onSelect closes.
   const authorItems: readonly MenuItem[] = [

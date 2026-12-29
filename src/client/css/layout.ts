@@ -24,20 +24,22 @@ export const CSS = `
  * Keep the platform track's grey module background and sliding indicator (the
  * animation is transform on the indicator); only tighten the paddings so the
  * short labels get more of the row width. */
-.gp-panel[data-layout="compact"] .gp-tabbar__tabs{flex:1 1 auto;padding:2px;border-radius:8px}
+/* The tab switcher is this plugin's own ui/segmented.tsx, and this is its DOM
+ * contract: the indicator is a DIRECT aria-hidden span child whose inline width
+ * is calc((100% - 2 * var(--gp-seg-tabs-inset)) / n), with css/controls.ts
+ * reading the same variable for its inset. The variable is therefore the single
+ * knob for the indicator's geometry, and the rule below only tightens it from
+ * 4px to 2px — which yields (100% - 4px) / n for every n (three panes, or one
+ * alone when a cwd without a checkout collapses the bar to the browser), so no
+ * rule has to restate the divisor or carry !important. If segmented.tsx stops
+ * making the indicator a direct span or stops reading the variable, compact
+ * geometry breaks silently: test/e2e/repo-switcher.mjs pins the indicator to
+ * (track-4)/3, so run it after touching either side. */
+.gp-panel[data-layout="compact"] .gp-tabbar__tabs{flex:1 1 auto;padding:2px;border-radius:8px;--gp-seg-tabs-inset:2px}
 .gp-panel[data-layout="compact"] .gp-tabbar__tabs--single{flex:0 0 auto}
 /* The switch badge keeps its dot only: the compact bar has no room for a label
  * beside the tabs (base.ts paints the full badge). */
 .gp-panel[data-layout="compact"] .gp-tabbar__switching-label{display:none}
-/* Indicator width is an inline calc((100% - 8px) / n) from the primitive.
- * Platform DOM contract pinned here: the indicator is a DIRECT span child with
- * aria-hidden and that inline width — if the primitive wraps it or changes the
- * width formula, compact indicator geometry breaks silently (watch the e2e).
- * The compact override has to restate the divisor. Compact shows three panes,
- * or one alone when a cwd without a checkout collapses the bar to the browser
- * — those are the only counts it can carry. */
-.gp-panel[data-layout="compact"] .gp-tabbar__tabs>span[aria-hidden="true"]{inset:2px auto 2px 2px;width:calc((100% - 4px) / 3) !important}
-.gp-panel[data-layout="compact"] .gp-tabbar__tabs--single>span[aria-hidden="true"]{width:calc(100% - 4px) !important}
 /* Slightly shorter cells + less side padding so "Overview" fits on a phone. */
 .gp-panel[data-layout="compact"] .gp-tabbar__tabs>[role="tab"]{height:30px;padding:0 8px;font-size:12px}
 .gp-panel[data-layout="compact"] .gp-tabbar__trailing{display:flex;flex:none;align-items:center;margin-left:auto}

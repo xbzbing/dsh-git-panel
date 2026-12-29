@@ -8,7 +8,7 @@ import { createElement as h, memo, useCallback, useEffect, useLayoutEffect, useM
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { GitKey } from './locales.js'
 import type { FileEditInfo, FileLineChange, GitQueryResult } from './types.js'
-import { languageForPath, useCodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
+import { languageForPath, useCodeHighlighter, type HighlightSpan } from './ui/code.js'
 import { FindBar, markContent, matchRangesRaw, useDebounced, FIND_DEBOUNCE_MS, MAX_MATCHES } from './find.js'
 import { isCodeWorkspacePath } from './edit-buffer.js'
 import { ZoomableImage } from './ImageZoom.js'

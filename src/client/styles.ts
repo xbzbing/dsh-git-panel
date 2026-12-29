@@ -10,6 +10,7 @@
  * rules collide.
  */
 import { CSS as BASE } from './css/base.js'
+import { CSS as CONTROLS } from './css/controls.js'
 import { CSS as OVERVIEW } from './css/overview.js'
 import { CSS as CHANGES } from './css/changes.js'
 import { CSS as DIFF } from './css/diff.js'
@@ -28,7 +29,7 @@ import { CSS as STACKED } from './css/stacked.js'
  * or swapping the separator changes which rule wins, silently.
  */
 export const CSS_PARTS: ReadonlyArray<readonly [string, string]> = [
-  ['base', BASE], ['overview', OVERVIEW], ['changes', CHANGES], ['diff', DIFF],
+  ['base', BASE], ['controls', CONTROLS], ['overview', OVERVIEW], ['changes', CHANGES], ['diff', DIFF],
   ['modal', MODAL], ['actions', ACTIONS], ['config', CONFIG], ['info-tip', INFO_TIP], ['layout', LAYOUT],
   ['repos', REPOS], ['stacked', STACKED],
 ]

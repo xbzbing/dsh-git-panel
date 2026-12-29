@@ -78,12 +78,14 @@ function stripComments(source) {
   return out
 }
 
-/** Import specifiers of one module: side-effect, static `from '…'`, `import('…')`. */
+/** Import specifiers of one module: side-effect, static `from '…'`,
+ * `import('…')` and `require('…')` — the four forms the type gate bans too. */
 function specifiersOf(source) {
   const found = []
   for (const match of source.matchAll(/from\s*['"]([^'"]+)['"]/g)) found.push(match[1])
   for (const match of source.matchAll(/(?:^|[\n;])\s*import\s*['"]([^'"]+)['"]/g)) found.push(match[1])
   for (const match of source.matchAll(/import\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) found.push(match[1])
+  for (const match of source.matchAll(/require\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) found.push(match[1])
   return found
 }
 
@@ -157,6 +159,13 @@ function hostForbidden(specifier) {
     || specifier.startsWith('@deepseek-ai/dsh-client-')
 }
 
+/** Bare specifiers the client half may not use: AGENTS.md forbids module
+ * importing any `@deepseek-ai/*` package from `client/**` (React and the host
+ * contract packages are host-provided; no client bundle is reachable either). */
+function clientForbidden(specifier) {
+  return specifier.startsWith('@deepseek-ai/')
+}
+
 /** Client modules allowed to import the host half: the wire bridge and the
  * test-only barrel (`hookkit.ts` imports client modules only). */
 const HOST_IMPORT_ALLOWED = new Set(['client/types.ts', 'client/testkit.ts'])
@@ -167,6 +176,7 @@ const PURE_ALGORITHMS = [
   'edit-buffer.ts', 'file-tree.ts', 'filtered-graph.ts', 'git-graph.ts', 'lang-label.ts', 'mermaid-blocks.ts',
   'model-route.ts', 'panel-fit.ts', 'path-images.ts', 'push-policy.ts', 'selection-keys.ts', 'status.ts', 'time.ts',
   'virtual-list.ts', 'wrap-cap.ts', 'zoom.ts', 'blame-model.ts', 'blame-hover.ts', 'blame-column.ts', 'blame-escape.ts',
+  'ui/tooltip-placement.ts', 'markdown-text.ts',
 ]
 
 test('every source module resolves its relative imports', () => {
@@ -207,6 +217,17 @@ test('client never imports a Node built-in', () => {
     }
   }
   assert.deepEqual(violations, [], 'the client bundle runs in the browser')
+})
+
+test('client never module-imports a Harness package', () => {
+  const violations = []
+  for (const module of MODULES) {
+    if (!module.id.startsWith('client/')) continue
+    for (const specifier of module.bare) {
+      if (clientForbidden(specifier)) violations.push(`${module.id} -> ${specifier}`)
+    }
+  }
+  assert.deepEqual(violations, [], 'client/** keeps every @deepseek-ai/* module reference out (AGENTS.md)')
 })
 
 test('shared modules stay free of Node, platform and half-specific imports', () => {

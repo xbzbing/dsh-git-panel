@@ -7,7 +7,7 @@
  */
 import { createElement as h, useEffect, useMemo, useState } from 'react'
 import type { JSX } from 'react'
-import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SegmentedControl } from './ui/segmented.js'
 import type { GitKey } from './locales.js'
 import type { FileEditApi } from './use-file-edit.js'
 import type { EditAvailability } from './edit-buffer.js'

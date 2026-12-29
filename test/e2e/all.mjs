@@ -34,7 +34,7 @@ const RUNNERS = [
   'react-runtime',
   'image-load',
   // Public-contract fixture interactions and real React preview effect replay.
-  'tooltip-primitives',
+  'tooltip-local',
   // run2 / run4 are scenario modules now, merged into run and run3.
   'run', 'run3', 'run5',
   // A branch/tag row filters the history: a tag pick must stay applied after

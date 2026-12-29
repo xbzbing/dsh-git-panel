@@ -12,7 +12,7 @@
  */
 import { createElement as h } from 'react'
 import type { JSX } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import type { GitKey } from './locales.js'
 import { CheckIcon, CloseIcon, CopyIcon, DiffIcon, LocateIcon } from './icons.js'
 import { absoluteTime } from './time.js'

@@ -1,4 +1,4 @@
-import type { HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { HighlightSpan } from './ui/code.js'
 
 /** Partition complete-line syntax runs at a changed word's UTF-16 offsets. */
 export function splitHighlightSpans(

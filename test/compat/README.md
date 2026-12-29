@@ -69,9 +69,20 @@ The gates compile all plugin source against each selected DSH/React 19
 declarations, build the host source against each pinned provider,
 and check real process collection, spill recovery/overflow, cancellation,
 Cordis activation and endpoint delegation.
-The target type gate excludes the local cross-version primitives shim, verifies
-the declarations actually used by imports, and rejects in-memory API regressions
-and accidental shim reintroduction in its self-test. The ordinary build retains the shim.
+The target type gate has no local cross-version primitives shim to exclude: the
+client half module-imports no `@deepseek-ai/*` package, so there is nothing a
+shim could re-export on its behalf. It verifies the declarations actually used
+by imports, and rejects every way of naming a banned package — in `src/client`
+any `@deepseek-ai/*` bare specifier, in the other halves a Harness Client
+package — spelled as a static `import`, an `export … from`, `require(…)`, a
+dynamic `import(…)`, an `import x = require(…)`, or any of those inside a
+`src/client` declaration file, which `skipLibCheck` would otherwise let compile
+green without a diagnostic. Its self-test pins every one of those branches
+against a parsed synthetic file, replays each import form again by mutating it
+into a real client source file of the lane under test, and compiles an injected
+`src/client/*.d.ts` — served in memory, never written to disk — to prove the
+declaration scope is covered while third-party declarations stay out of the
+scan. Neither the gate nor the ordinary build carries a shim.
 The release-module browser fixture uses the published module loader, React
 provider and UI primitives, while Session, slots and RPC business data are test
 substitutes. This is not a full installed-profile or packed-tarball acceptance

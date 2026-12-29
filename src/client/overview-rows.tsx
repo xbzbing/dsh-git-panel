@@ -7,7 +7,7 @@
 import { createElement as h, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FocusEvent as ReactFocusEvent, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import type { GraphCommit } from './types.js'
 import type { GitKey } from './locales.js'
 import type { CommitHover } from './overview-hooks.js'

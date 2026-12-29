@@ -58,7 +58,7 @@ export async function setup({ dir = DIR, reactDir = DIR, libDir = resolve(ROOT, 
   })
   await build({
     entryPoints: [resolve(ROOT, 'src/client/ImageZoom.tsx')],
-    bundle: true, format: 'iife', globalName: 'imageFixture', external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
+    bundle: true, format: 'iife', globalName: 'imageFixture', external: ['react', 'react-dom'],
     outfile: resolve(dir, 'image-fixture.js'),
     banner: { js: '(function(){const require = (id) => MOD[id];' },
     footer: { js: 'window.imageFixture = imageFixture;})();' },

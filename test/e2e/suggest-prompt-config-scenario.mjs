@@ -27,10 +27,16 @@ async function mount(browser, context, options = {}) {
   await page.addStyleTag({ content: context.theme })
   await page.addScriptTag({ path: resolve(DIR, 'mock-rpc.mjs') })
   await page.evaluate(() => {
-    MOD['@deepseek-ai/dsh-client-ui-primitives'].writeClipboard = async (text) => {
-      window.__promptFixture.copies.push(text)
-      return window.__promptFixture.copyOk
-    }
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.__promptFixture.copies.push(text)
+          if (!window.__promptFixture.copyOk) throw new Error('clipboard denied')
+        },
+      },
+    })
+    document.execCommand = () => false
   })
   await page.addScriptTag({ path: resolve(DIR, 'client.js') })
   await page.evaluate(({ snap, options }) => {
@@ -239,7 +245,7 @@ async function assertPromptToolbar(page, width, { chinese = false, busy = false,
     // share one line box, so a wrapped label would make the final viewer taller.
     assert.ok(Math.abs(boxes.effective.height - boxes.save.height) <= 1, `${width}px trailing action text stays on one line after whole-item wrapping: ${JSON.stringify({ effective: boxes.effective.height, save: boxes.save.height })}`)
   }
-  assert.equal(await page.locator(`${save} svg[data-state="ongoing"]`).count(), busy ? 1 : 0, 'busy fixture includes the real-sized platform loading mark')
+  assert.equal(await page.locator(`${save} svg[data-state="ongoing"]`).count(), busy ? 1 : 0, 'busy fixture includes the real-sized local loading mark')
   return boxes
 }
 

@@ -2,7 +2,7 @@
  * Files tab: a lazy directory tree of the working tree on the left, a preview
  * of the selected file on the right. Directories fetch their children on
  * expand (dir-list); files fetch content on select (file-content). Code/text
- * uses the platform's lazy syntax highlighter; images render inline, other
+ * uses the plugin's syntax highlighter; images render inline, other
  * binaries show a placeholder. Left column width is drag-resizable.
  */
 import { createElement as h, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -13,7 +13,8 @@ import { BLAME_MAX_LINES, type DirEntry, type FileLineChange, type GitSnapshot }
 import type { GitKey } from './locales.js'
 import { ArrowLeftIcon, BlameIcon, CheckIcon, ChevronIcon, CloseIcon, CopyIcon, FolderIcon, FullscreenIcon, InfoIcon, RefreshIcon, RepoIcon, ScreenIcon, SyncIcon, WrapIcon } from './icons.js'
 import { useResizableColumn, useStackedSplit } from './resizable.js'
-import { MarkdownText, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MarkdownText } from './ui/markdown.js'
+import { SegmentedControl } from './ui/segmented.js'
 import { FilePropsModal, type FilePropsInput } from './FilePropsModal.js'
 import { useDialogFocus } from './dialog-focus.js'
 import { canCopyContent } from './copy-content.js'
@@ -276,11 +277,11 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
   const filesSample = useRef(snapshot)
   filesSample.current = snapshot
   const treeScope = useRef<{ readonly key: string; readonly gen: number; readonly root: string | null; readonly head: FilesListedRoot['head']; readonly sampled: boolean; readonly packages: boolean; readonly load: (path: string, force?: boolean) => Promise<void> } | null>(null)
-  // Instance-scoped ids for the official source/render SegmentedControl: its
+  // Instance-scoped ids for the source/render SegmentedControl: its
   // tabs name `<id>-<value>-panel`, so compact keeps one panel per mode.
   const modeId = useId()
   const markdownLabels = useMemo(() => ({ code: { copyLabel: t('files.copy'), copiedLabel: t('files.copied') }, footnotes: t('files.footnotes') }), [t])
-  // Official local-image contract: rendered Markdown resolves relative image
+  // Local-image contract: rendered Markdown resolves relative image
   // destinations beside the document through the authenticated api/file
   // route. Identity stays stable per loaded file so MarkdownText's parse is
   // not repeated on unrelated re-renders (find, toolbar state).
@@ -682,7 +683,7 @@ export function FilesTab({ remote, editBaseRemote, sessionId, compact, visible, 
     [dirs, open, selected, toggleDir, selectFile, gitStatus, statusRoot, statusHead, t, bindMenu],
   )
 
-  // Both copy actions go through the platform helper (inside useCopyFeedback):
+  // Both copy actions go through the shared copy helper (inside useCopyFeedback):
   // its async Clipboard path is unavailable on a remote plain-HTTP origin
   // (non-secure context, no `navigator.clipboard`), where it falls back to
   // `execCommand('copy')`.
@@ -1245,7 +1246,7 @@ function renderContent(
       : renderSourceView({ content: file.content, path: file.path, wrap, visible, t, lineChanges }, blame ?? null, t)
   }
   if (file.kind === 'text' && renderMarkdown && isMarkdownPath(file.path) && markdownSegments !== undefined) {
-    const markdownProps = { labels: markdownLabels, variant: 'body' as const, ...(pathImages !== undefined ? { pathImages } : {}) }
+    const markdownProps = { labels: markdownLabels, ...(pathImages !== undefined ? { pathImages } : {}) }
     // The pane owns the floating outline; the document keeps its two boxes
     // (scrollport + inset body) so a sticky code banner still sticks flush.
     const pane = (body: JSX.Element | JSX.Element[]): JSX.Element => h(MarkdownPane, {
@@ -1255,7 +1256,7 @@ function renderContent(
       return pane(h(MarkdownText, { text: markdownSegments[0].text, ...markdownProps }))
     }
     // Mermaid fences render through the lazy engine chunk; every other
-    // segment stays on the official MarkdownText, in document order, with
+    // segment renders through MarkdownText, in document order, with
     // kbd hints already rewritten (see the memoized markdownSegments).
     return pane(markdownSegments.map((segment, index) => segment.kind === 'mermaid'
       ? h(MermaidFigure, { key: index, source: segment.source, t })

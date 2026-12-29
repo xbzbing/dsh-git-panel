@@ -2,7 +2,7 @@
  * Segment splitter for rendered-Markdown mermaid support. `MarkdownText` has
  * no code-block renderer hook, so a document is split at top-level ```mermaid
  * fences: every mermaid block renders through the lazy mermaid chunk while all
- * other segments stay on the official MarkdownText.
+ * other segments stay on the MarkdownText pane.
  *
  * CommonMark subset, intentionally top-level only: a fence indented into a
  * list or blockquote stays inside its markdown segment (it renders as a plain
@@ -101,10 +101,10 @@ export function splitMermaidSegments(markdown: string): MermaidSegment[] {
 }
 
 /**
- * Render `<kbd>…</kbd>` as inline code. The platform `MarkdownText` returns
- * raw-HTML nodes as their literal value (an intentional escape — inline HTML
- * never executes), so keyboard hints would otherwise show as angle-bracket
- * text. Only prose outside fences and outside inline-code spans changes;
+ * Render `<kbd>…</kbd>` as inline code. The `MarkdownText` pane never parses
+ * raw HTML — inline HTML stays literal text (it never executes), so keyboard
+ * hints would otherwise show as angle-bracket text. Only prose outside fences
+ * and outside inline-code spans changes;
  * fenced examples keep their literal text. Line-granular: an inline-code
  * span crossing a line break is masked per line (rare, cosmetic only).
  */

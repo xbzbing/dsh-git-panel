@@ -296,10 +296,10 @@ export function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
   }, [
     h('input', { key: 'cb', type: 'checkbox', className: 'gp-check', checked: a.selected, disabled: a.busy, onClick: (e: Event) => e.stopPropagation(), onChange: a.onToggle }),
     h('span', { key: 'st', className: `gp-status-badge ${statusClass(c.status)}` }, statusChar[c.status] ?? '?'),
-    // Stop only after the platform anchor handles activation (and dismisses its
+    // Stop only after the row anchor handles activation (and dismisses its
     // hover). Stopping on the button would strand a wrapper-owned tooltip.
     h('span', { key: 'act', className: 'gp-file-row__actions', style: { order: 2, zIndex: 1 }, onClick: (e: Event) => e.stopPropagation() }, [
-      // Icon-only buttons carry their meaning in a platform tooltip + an
+      // Icon-only buttons carry their meaning in a local ShortTip + an
       // aria-label, never a bare glyph. The anchor is a non-disabled
       // wrapper so a busy (`disabled`) row still explains itself on hover.
       h(ShortTip, {

@@ -7,7 +7,7 @@
 import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { JSX, RefObject } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import { CloseIcon } from './icons.js'
 import { isTopOverlay, OVERLAY_ATTR, useDialogFocus } from './dialog-focus.js'
 import type { GitKey } from './locales.js'
@@ -289,7 +289,7 @@ function ModalShell({ onClose, title, icon, hash, body, footer, busy: busyProp, 
 }
 
 /**
- * A busy overlay covering a dialog while an op runs: the platform loader plus a
+ * A busy overlay covering a dialog while an op runs: the local StateDot plus a
  * label. No progress bar — the single-shot `run` RPC returns only on completion,
  * so there is no real progress to report; the label alone states that work is in
  * flight.

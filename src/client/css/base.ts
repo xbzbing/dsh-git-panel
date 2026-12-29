@@ -71,9 +71,11 @@ export const CSS = `
 /* star link: hollow by default, fills to a gold star on hover */
 .gp-verbar__gh--starred:hover{color:var(--dsw-alias-state-warn-primary,#e3b341)}
 .gp-verbar__gh--starred:hover svg{fill:currentColor}
-/* The sub-tab switcher is the platform SegmentedTabs primitive (official track,
- * pill and sliding indicator). We only place the tab list in our flex bar and
- * supply the icon/label spans inside each tab's label. */
+/* The sub-tab switcher is this plugin's own ui/segmented.tsx (grid track, pill
+ * and sliding indicator). We only place the tab list in our flex bar and supply
+ * the icon/label spans inside each tab's label; SegmentedTabs itself owns the
+ * tablist role, the aria-selected / aria-controls / tabindex wiring, the
+ * keyboard walk and the indicator's inline width formula. */
 .gp-tabbar__tabs{flex:0 1 auto;min-width:0}
 .gp-tab__icon{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:none}
 /* The sidebar chip's leading glyph. The chip lays its own title slot out as a
@@ -81,10 +83,10 @@ export const CSS = `
    clips its title. */
 .gp-sidebar-title-icon{flex:none}
 .gp-tab__label{white-space:nowrap}
-/* The primitive sizes every cell to the widest label's max-content, and the
- * selected label turns bold — so without a reserve the whole track widens
- * when a long label (Overview) is the selected one. A zero-height bold copy
- * holds each label at its bold width whatever the selection. */
+/* The selected label turns bold (css/controls.ts), so a label sized by its own
+ * text would change width with the selection and drag the track's geometry with
+ * it. A zero-height bold copy holds each label at its bold width whatever the
+ * selection, so the track keeps one stable width across tab switches. */
 .gp-tab__label{display:inline-flex;flex-direction:column;align-items:center}
 .gp-tab__label::after{content:attr(data-label);height:0;overflow:hidden;visibility:hidden;font-weight:600;pointer-events:none;user-select:none}
 /* Trailing cluster (font stepper + version bar). display:contents makes it
@@ -143,7 +145,7 @@ export const CSS = `
 .gp-toolbar__more{flex:1 1 100%;display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 /* Compact secondary filters: the author / since pickers and the refresh button
  * sit as one content-sized group flushed left, 8px apart. The pickers arrive
- * wrapped by the platform menu root, which stretches when the row is a flex
+ * wrapped by the local Menu root, which stretches when the row is a flex
  * container — a stretched picker keeps its label left-aligned and leaves the
  * rest of the box empty, so the gaps read uneven. */
 .gp-panel[data-layout="compact"] .gp-history .gp-toolbar .gp-toolbar__more>*{flex:0 0 auto}

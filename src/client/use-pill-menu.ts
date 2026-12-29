@@ -13,7 +13,7 @@
  *    a page the pill may not have open.
  */
 import { useEffect, useId, useMemo, useRef } from 'react'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { writeClipboard } from './ui/clipboard.js'
 import { controllerFor } from './registry.js'
 import { runRemoteFetch } from './fetch-report.js'
 import { hasSession, type ClientCtx } from './rpc.js'

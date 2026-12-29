@@ -208,7 +208,7 @@ assert.equal(await basePicker.getAttribute('aria-expanded'), 'false', 'a feature
 await basePicker.press('ArrowDown')
 const baseMenu = page.locator('body > [data-menu-surface]')
 await baseMenu.waitFor()
-assert.equal(await baseMenu.getByRole('menuitem', { name: 'develop', exact: true }).getAttribute('aria-checked'), 'true')
+assert.equal(await baseMenu.getByRole('menuitem', { name: 'develop', exact: true }).getAttribute('data-selected'), 'true')
 assert.equal(await baseMenu.getByRole('menuitem', { name: 'feature/login', exact: true }).evaluate((item) => item === document.activeElement), true)
 await page.keyboard.press('ArrowDown')
 assert.equal(await baseMenu.getByRole('menuitem', { name: 'develop', exact: true }).evaluate((item) => item === document.activeElement), true)

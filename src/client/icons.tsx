@@ -5,7 +5,7 @@ import type { JSX } from 'react'
 
 /** Glyph props. `className` lets a host (e.g. the sidebar guide card) apply
  * its own alignment or theme classes; dropping it would break that styling. */
-interface IconProps { readonly size?: number; readonly className?: string }
+export interface IconProps { readonly size?: number; readonly className?: string }
 export type SyncDirection = 'ahead' | 'behind'
 
 /** Shared glyphs: the tag outline and the star, reused by the branch-row icons. */
@@ -13,14 +13,34 @@ const TAG_PATH = 'M2 7V3h4l8 8-4 4z'
 const STAR_PATH = 'M8 1.8l1.76 3.57 3.94.57-2.85 2.78.67 3.92L8 10.78l-3.52 1.85.67-3.92L2.3 5.94l3.94-.57z'
 
 /** `hidden` marks a purely decorative glyph: its label lives on the wrapper. */
-function svg(path: JSX.Element | JSX.Element[], size = 15, hidden = false, className?: string): JSX.Element {
+export function svg(
+  path: JSX.Element | JSX.Element[],
+  size = 15,
+  hidden = false,
+  className?: string,
+  attrs?: Record<string, string | number | boolean>,
+): JSX.Element {
   return h('svg', {
     width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
     strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
     ...(hidden ? { 'aria-hidden': true } : {}),
     ...(className !== undefined ? { className } : {}),
+    ...attrs,
   }, path)
 }
+
+/** The two outlines of a plain file. Shared with the file tree's FileTypeIcon
+ * so the tree and the file lists can never drift into drawing different
+ * documents; the marker attribute stays with each caller. */
+export const FILE_GLYPH_PATHS: JSX.Element[] = [
+  h('path', { key: 'a', d: 'M4 2h5l3 3v9H4z' }),
+  h('path', { key: 'b', d: 'M9 2v3h3' }),
+]
+
+/** The closed-folder outline, shared the same way. */
+export const FOLDER_CLOSED_GLYPH_PATHS: JSX.Element[] = [
+  h('path', { key: 'folder', d: 'M2 4.6h4l1.4 1.9H14v5.9H2z' }),
+]
 
 export function CommitIcon({ size, className }: IconProps): JSX.Element {
   return svg([h('circle', { key: 'c', cx: 8, cy: 8, r: 2.4 }), h('line', { key: 'l1', x1: 8, y1: 1.5, x2: 8, y2: 5.6 }), h('line', { key: 'l2', x1: 8, y1: 10.4, x2: 8, y2: 14.5 })], size, false, className)
@@ -38,7 +58,7 @@ export function ReviewFallbackIcon({ size, className }: IconProps): JSX.Element 
     h('rect', { key: 'front', x: 2.5, y: 5, width: 8, height: 9, rx: 1.3 }),
     h('path', { key: 'plus', d: 'M6.5 7v3M5 8.5h3' }),
     h('path', { key: 'minus', d: 'M5 11.5h3' }),
-  ], size, true, className)
+  ], size, true, className, { 'data-files-diff': '' })
 }
 
 /** Single-side preview of the old file: a page whose left pane is filled. */
@@ -113,6 +133,25 @@ export function TagIcon({ size }: IconProps): JSX.Element {
 
 export function ChevronIcon({ size, open }: IconProps & { open?: boolean }): JSX.Element {
   return svg([h('path', { key: 'a', d: open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5' })], size)
+}
+
+export function ChevronDownIcon({ size, className }: IconProps): JSX.Element {
+  return svg([h('path', { key: 'a', d: 'M3 6l5 5 5-5' })], size, true, className, { 'data-chevron': '' })
+}
+
+export function CompareSplitIcon({ size, className }: IconProps): JSX.Element {
+  return svg([
+    h('rect', { key: 'frame', x: 2, y: 2.5, width: 12, height: 11, rx: 1.6 }),
+    h('path', { key: 'split', d: 'M8 2.5v11' }),
+  ], size, true, className, { 'data-compare-split': '' })
+}
+
+export function FolderClosedIcon({ size, className }: IconProps): JSX.Element {
+  return svg(FOLDER_CLOSED_GLYPH_PATHS, size, true, className, { 'data-folder': 'closed' })
+}
+
+export function FolderOpenIcon({ size, className }: IconProps): JSX.Element {
+  return svg([h('path', { key: 'folder', d: 'M2 4.6h4l1.4 1.9H14l-1.1 5.9H2z' })], size, true, className, { 'data-folder': 'open' })
 }
 
 export function CloseIcon({ size }: IconProps): JSX.Element {
@@ -285,7 +324,7 @@ export function SlidersIcon({ size }: IconProps): JSX.Element {
 }
 
 export function FileIcon({ size }: IconProps): JSX.Element {
-  return svg([h('path', { key: 'a', d: 'M4 2h5l3 3v9H4z' }), h('path', { key: 'b', d: 'M9 2v3h3' })], size)
+  return svg(FILE_GLYPH_PATHS, size)
 }
 
 /** Folder glyph marking a ref directory row (a group of refs, not a file). */

@@ -8,7 +8,7 @@ import {
   buildSideBySide, flattenToUnified, isBinaryDiff, retargetTrailingGap,
   isImagePath, isSvgPath, summarize, gutterWidth, GAP_STEP, type GapInfo, type SideRow,
 } from './diff.js'
-import { languageForPath, useCodeHighlighter, type CodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
+import { languageForPath, useCodeHighlighter, type CodeHighlighter, type HighlightSpan } from './ui/code.js'
 import { splitHighlightSpans } from './code-spans.js'
 import { memoizeHighlighter } from './highlight-cache.js'
 import { useRevealRow } from './reveal-row.js'

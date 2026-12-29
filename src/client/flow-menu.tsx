@@ -12,7 +12,7 @@
  */
 import { createElement as h, useState } from 'react'
 import type { JSX } from 'react'
-import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, type MenuEntry } from './ui/menu.js'
 import { MergeIcon } from './icons.js'
 import { flowMenuItems, type FlowDialog, type FlowMenuItemId } from './flow.js'
 import type { GitKey } from './locales.js'

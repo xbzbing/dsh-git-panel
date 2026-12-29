@@ -9,7 +9,7 @@
  * and the keyed seats (stage two).
  */
 import type { ComponentType, JSX } from 'react'
-import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IconProps } from './icons.js'
 import type { UseProjection } from './follow-checkout.js'
 
 /**

@@ -9,7 +9,7 @@
  */
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from './ui/state-dot.js'
 import type { GitKey } from './locales.js'
 import { HTML_READY_MESSAGE } from './html-pack.js'
 import { inertAttr } from './inert.js'

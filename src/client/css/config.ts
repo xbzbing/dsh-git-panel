@@ -151,7 +151,7 @@ export const CSS = `
 .gp-cfg__textinput:disabled{opacity:.5;cursor:default}
 .gp-cfg__numunit{flex:none;width:44px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .gp-cfg__rangehint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
-/* Cascading model selects use the platform Menu; the row is label + trigger. */
+/* Cascading model selects use the local Menu; the row is label + trigger. */
 .gp-cfg__menur{display:flex;align-items:center;gap:8px}
 .gp-cfg__menulabel{flex:1;min-width:0;font-size:14px;color:var(--dsw-alias-label-primary)}
 .gp-cfg__select-trigger{max-width:240px;min-height:30px;font-size:13px}

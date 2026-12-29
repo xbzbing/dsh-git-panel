@@ -176,14 +176,13 @@ const out = await page.evaluate(async (snap) => {
   const moreHeights = [...(moreGroup?.querySelectorAll('.gp-select-trigger, button[title="overview.fetch"]') ?? [])]
     .map((n) => Math.round(n.getBoundingClientRect().height))
   result.ovMoreHeights = moreHeights.length === 3 && moreHeights.every((v) => v === 30)
-  // The author / since pickers arrive wrapped by the platform's menu root, which
-  // stretches inside a flex row — the harness stub does not, so the stretch is
-  // emulated to keep this assertion honest: the group must stay content-sized,
+  // The author / since pickers arrive wrapped by the menu root, which stretches
+  // inside a flex row. Emulate that stretch so the group must stay content-sized,
   // flushed left, one even gap apart.
   result.ovMoreFlushLeft = await (async () => {
     if (moreGroup === null) return null
     const style = document.createElement('style')
-    style.textContent = '.gp-toolbar__more>.dsh-menu-root{flex:1 1 0}'
+    style.textContent = '.gp-toolbar__more>.gp-menu-root{flex:1 1 0}'
     document.head.appendChild(style)
     await new Promise((r) => setTimeout(r, 150))
     const box = moreGroup.getBoundingClientRect()

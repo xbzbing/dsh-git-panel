@@ -1,4 +1,4 @@
-/** Information hints reuse the platform text bubble; only the anchor shell is
+/** Information hints use the local Tooltip (ui/tooltip.tsx); only the anchor shell is
  * ours (layout for the row/head/path controls the hint hangs off). */
 export const CSS = `
 .gp-info-tip-anchor{display:inline-flex;flex:none;min-width:0}

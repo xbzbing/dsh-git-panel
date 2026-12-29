@@ -13,7 +13,7 @@
  */
 import { createElement as h, Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { JSX, KeyboardEvent } from 'react'
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu } from './ui/menu.js'
 import { KEYS_OWNER_ATTR, KEYS_OWNER_CLASS } from './dialog-focus.js'
 import { FlowAboutDiagram, FlowPreviewDiagram } from './flow-diagram.js'
 import { BranchIcon, MergeIcon } from './icons.js'

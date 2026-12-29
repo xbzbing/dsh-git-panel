@@ -126,7 +126,7 @@ export const CSS = `
 .gp-files__scripts{font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:0.02em;padding:5px 6px}
 .gp-files__mode-seg{flex:none}
 /* Compact preview toolbar: the relative path and the two copy buttons are gone
- * (they forced three wrapped rows on a phone). Back + the official source/render
+ * (they forced three wrapped rows on a phone). Back + the local source/render
  * control + fullscreen + properties share one row; longer locales wrap instead
  * of squeezing the mode labels. */
 .gp-files__bar--compact{padding:6px 8px}
@@ -139,9 +139,11 @@ export const CSS = `
 .gp-panel[data-layout="compact"] .gp-files__bar-end .gp-files__copy-icon{height:30px;box-sizing:border-box;padding:0 6px}
 .gp-files__bar--compact .gp-files__mode-seg button{padding:0 10px;font-size:12px}
 /* Two boxes on purpose: the outer one scrolls, the inner one carries the inset.
- * A sticky child (the platform's code-block banner) sticks to the scrollport's
- * CONTENT edge, so padding on the scroll container would leave a band above the
- * stuck banner that scrolling code shows through. */
+ * A sticky child sticks to the scrollport's CONTENT edge, so padding on the
+ * scroll container would leave a band above the stuck child that scrolling
+ * content shows through. The local MarkdownText currently positions its code
+ * copy button absolutely, so nothing sticks today; the e2e sticky-banner probe
+ * pins the split for anything that does. */
 .gp-files__markdown{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 /* Focus target for a dismissed outline (tabIndex -1): a script-focus after a
  * click shows no ring, a keyboard close lands here with a visible one. */
@@ -153,11 +155,10 @@ export const CSS = `
  * passes its height through, so the document keeps the whole column and the
  * outline covers a corner of it instead of shrinking the reading measure.
  *
- * z-index 8 is deliberate: the platform's code-block banner is
- * position:sticky, top:0, z-index 6 and the sticky in-document headings are 1,
- * so anything at 5 or below scrolls OVER the outline's rows. It still stays
- * under the panel's own popovers (root menu 40, tips 60+), which must keep
- * covering the document they open over. */
+ * z-index 8 is deliberate: it sits above document content and any sticky
+ * in-document header (the e2e sticky-banner probe uses z-index 6), yet under
+ * the panel's own popovers (root menu 40, tips 60+), which must keep covering
+ * the document they open over. */
 .gp-files__mdwrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 /* Closed by default: one small button in the corner, opening the card below in
  * the same corner so the click does not move anything. */
@@ -220,8 +221,8 @@ export const CSS = `
 .gp-files__html-mask-stop{border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;font:inherit;font-size:12px}
 .gp-files__html-mask-stop:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .gp-files__html-mask-stop:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
-/* The platform loader owns its own animation; a transparent mask must not keep
- * it running behind the finished page. */
+/* The local StateDot loader owns its own animation; a transparent mask must not
+ * keep it running behind the finished page. */
 .gp-files__html-mask-spin{flex:none;display:inline-flex}
 .gp-files__html-mask[data-state="ready"] .gp-files__html-mask-spin *{animation:none}
 .gp-files__html-mask-label{max-width:80%;text-align:center;line-height:1.5}
@@ -524,7 +525,7 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
 .gp-commitbox__msg-wrap{position:relative;display:block}
 .gp-commitbox__msg-wrap--busy .gp-commitbox__msg{padding-right:28px}
 /* Loading indicator inside the disabled field (AI suggest in flight): a
- * positioning box around the platform loader. */
+ * positioning box around the local StateDot. */
 .gp-commitbox__spin{position:absolute;top:8px;right:8px;display:inline-flex;pointer-events:none}
 .gp-commitbox__msg[readonly]{color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-2);cursor:progress}
 .gp-commitbox__msg:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
@@ -556,7 +557,7 @@ button.gp-files__blame--open:focus-visible{outline:2px solid var(--dsw-alias-sta
  * opens the two choices. The pair is one flex item, so a wrapping row never
  * separates the caret from the button it belongs to; both halves take the
  * primary fill and only the caret carries the divider. The wrapper span is the
- * platform Menu's (it renders the anchor) and carries our caretwrap class, so
+ * local Menu's (it renders the anchor) and carries our caretwrap class, so
  * the two halves stay glued instead of inheriting the menu's own layout. */
 .gp-commit-split{display:inline-flex;align-items:stretch;flex:none}
 .gp-commit-split__caretwrap{display:inline-flex;align-items:stretch}

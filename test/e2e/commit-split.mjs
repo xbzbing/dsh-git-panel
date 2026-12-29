@@ -5,10 +5,9 @@
  * choices, and the chosen one is remembered for the session (not the install).
  * The caret keeps the contract it owns (aria-haspopup / aria-expanded, Escape
  * closes and returns focus), the accelerator is announced as aria-keyshortcuts,
- * and the checked row pins the `selectedId` this plugin passes — the real
- * platform Menu paints selection with a class and a check glyph, not
- * aria-checked (that is Switch's attribute), so `menuState().checked` reads the
- * harness stub, not a platform guarantee. The chain must never push after a
+ * and the checked row pins the `selectedId` this plugin passes — the local
+ * Menu paints selection with a class and a check glyph plus `data-selected`, not
+ * aria-checked (that is Switch's attribute). The chain must never push after a
  * failed commit, never push a checkout the commit did not confirm, and never
  * unwind a commit because its push was skipped or rejected.
  *
@@ -122,16 +121,14 @@ async function openMenu(page) {
   await flush(page)
 }
 
-/** The two visible states of the split button, plus the stub's checked row
- * (see the header: aria-checked is how the harness Menu stub exposes
- * `selectedId`; the real Menu only paints the class and glyph). */
+/** The two visible states of the split button, plus the selected row. */
 async function menuState(page) {
   return page.evaluate(() => ({
     expanded: document.querySelector('.gp-commit-split__caret')?.getAttribute('aria-expanded'),
     caretLabel: document.querySelector('.gp-commit-split__caret')?.getAttribute('aria-label'),
     checked: [...document.querySelectorAll('[data-menu-surface] [role="menuitem"]')]
-      .filter((node) => node.getAttribute('aria-checked') === 'true')
-      .map((node) => node.textContent),
+      .filter((node) => node.getAttribute('data-selected') === 'true')
+      .map((node) => node.querySelector('.gp-menu-item__label')?.textContent),
   }))
 }
 
@@ -174,7 +171,7 @@ async function menuState(page) {
   await openMenu(page)
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), '提交', 'the menu focuses its first row')
   await page.keyboard.press('ArrowDown')
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent), '提交并推送')
+  assert.equal(await page.evaluate(() => document.activeElement?.querySelector('.gp-menu-item__label')?.textContent), '提交并推送')
   await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Enter')
   await flush(page)

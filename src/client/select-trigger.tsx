@@ -1,5 +1,5 @@
 /**
- * Trigger button the platform Menu wraps — the overview's author / since
+ * Trigger button the plugin Menu wraps — the overview's author / since
  * filters and the config form's cascading model selects share the same
  * dropdown surface. Menu is controlled and never closes itself: callers own
  * the `open` state and close in `onSelect`. The trigger is ours, so it can be
@@ -8,7 +8,7 @@
  */
 import { createElement as h } from 'react'
 import type { JSX } from 'react'
-import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ChevronDownIcon } from './icons.js'
 
 export function selectTrigger(
   open: boolean,
@@ -29,6 +29,6 @@ export function selectTrigger(
     onClick: toggle,
   }, [
     h('span', { key: 'l', className: 'gp-select-trigger__label' }, label),
-    h(IconChevronDownOutlineRegular, { key: 'c', className: 'gp-select-trigger__chevron', size: 14 }),
+    h(ChevronDownIcon, { key: 'c', className: 'gp-select-trigger__chevron', size: 14 }),
   ])
 }

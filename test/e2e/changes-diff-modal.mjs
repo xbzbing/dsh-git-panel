@@ -177,6 +177,7 @@ await page.mouse.move(0, 0)
 await page.getByRole('tooltip').waitFor({ state: 'detached' })
 await page.evaluate(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } })
+  document.execCommand = () => false
 })
 out.pathDenied = await page.evaluate(async () => {
   document.querySelector('.gp-diff__path')?.click()

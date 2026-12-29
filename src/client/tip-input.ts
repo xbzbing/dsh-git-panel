@@ -1,4 +1,6 @@
-/** Shared input guard for public Tooltip releases that still use mouse events. */
+/** Document-level input-modality subscription behind hover hints: a touch
+ * gesture keeps them off until explicit mouse, pen or keyboard input. The
+ * hover-capability check itself lives in `ui/tooltip.tsx`. */
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
@@ -19,15 +21,18 @@ function inputFor(doc: Document): TooltipInput {
   const update = (next: boolean): void => {
     if (allowed === next) return
     allowed = next
-    // A crossing's pointerover precedes the primitive's enter handler. Publish
-    // the changed disabled prop before that same gesture reaches the anchor.
+    // A crossing's pointerover precedes the local Tooltip's pointerenter
+    // handler on the anchor. Publish the changed snapshot before that same
+    // gesture reaches it, so the hint cannot show from a stale disabled value.
     flushSync(() => { for (const listener of listeners) listener() })
   }
   const onPointer = (event: PointerEvent): void => {
     if (event.pointerType === 'touch') update(false)
     // Compatibility mouseenter/mousemove events from a tap are not pointer
     // events. Only explicit mouse/pen pointer input can leave the touch state;
-    // the public primitive owns its own hover-capability media checks.
+    // the hover-capability media check belongs to the local Tooltip
+    // (`ui/tooltip.tsx`, `(any-hover: hover)`), this module only tracks the
+    // Document-level modality.
     else if (event.pointerType === 'mouse' || event.pointerType === 'pen') update(true)
   }
   const onKeyboard = (): void => update(true)
@@ -55,7 +60,7 @@ function inputFor(doc: Document): TooltipInput {
   return input
 }
 
-/** Toggle only the public disabled prop; a touch never remounts the action. */
+/** Toggle only the hint's `disabled` flag; a touch never remounts the action. */
 export function useTooltipInputAllowed(): boolean {
   const input = typeof document === 'undefined' ? undefined : inputFor(document)
   return useSyncExternalStore(input?.subscribe ?? noSubscription, input?.getSnapshot ?? allowedOnServer, allowedOnServer)

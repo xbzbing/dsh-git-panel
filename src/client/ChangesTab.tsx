@@ -5,8 +5,8 @@
 import { createElement as h, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { IconChevronDownOutlineRegular, Menu, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, type MenuEntry } from './ui/menu.js'
+import { StateDot } from './ui/state-dot.js'
 import { queryAs, type GitPanelRemote } from './rpc.js'
 import { useChangesData } from './changes-hooks.js'
 import { useCopyFeedback } from './copy-feedback.js'
@@ -17,7 +17,7 @@ import { SUGGEST_PROMPT_MAX_BYTES } from './types.js'
 import type { GitKey } from './locales.js'
 import { ChangeStats } from './ChangeStats.js'
 import { diffSummary, type DiffMode } from './DiffView.js'
-import { ChevronIcon, CloseIcon, SparkleIcon } from './icons.js'
+import { ChevronDownIcon, ChevronIcon, CloseIcon, SparkleIcon } from './icons.js'
 import { useResizableColumn, useStackedSplit } from './resizable.js'
 import { renderConfirmModal } from './ops-modals.js'
 import type { ActionReply } from './op-runner.js'
@@ -284,7 +284,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
   const { setEl: setListEl, viewport } = useViewportTracker()
   const [rowTipResetKey, setRowTipResetKey] = useState(0)
   // Only first-press discard feedback is controlled here. Ordinary hover/focus
-  // uses the public platform Tooltip, which has no controlled-open contract.
+  // uses the local Tooltip (ui/tooltip.tsx), which has no controlled-open contract.
   const { tipNode, hideTip, showTipNow } = usePressTip({ placement: 'above', maxWidth: 300 })
   const ownerTipSuppressed = useContext(TipSuppressedContext)
   const feedbackSuppressed = ownerTipSuppressed || !queryVisible || busy || commitMenuOpen || (compact && pane === 'diff')
@@ -845,7 +845,6 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
     onClose: () => setCommitMenuOpen(false),
     items: commitMenuItems,
     selectedId: commitMode,
-    selection: 'check',
     onSelect: (id: string) => {
       setCommitMenuOpen(false)
       if (id !== 'commit' && id !== 'commit-push') return
@@ -865,7 +864,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
       'aria-label': t('commit.chooseAction'),
       disabled: caretDisabled,
       onClick: () => setCommitMenuOpen((v) => !v),
-    }, h(IconChevronDownOutlineRegular, { key: 'chev', size: 12 })) }),
+    }, h(ChevronDownIcon, { key: 'chev', size: 12 })) }),
   })
   // One control in both layouts: the editor row and the folded bar render the
   // same split (only one of them is mounted at a time), so the caret cannot
@@ -902,7 +901,7 @@ export function ChangesTab({ panelMenu, menuCommandsRef, menuFactsRef, menuPickR
         onBlur: () => setMsgFocused(false),
         onChange: (e: { target: { value: string } }) => setMessage(e.target.value),
       }),
-      // The platform loader inside the field itself: the lock should read as
+      // The local StateDot inside the field itself: the lock should read as
       // "working", not as a broken input. Decorative — aria-busy above carries
       // the state.
       suggesting

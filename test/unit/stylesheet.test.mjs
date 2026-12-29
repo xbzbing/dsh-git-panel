@@ -33,14 +33,17 @@ const cssDir = fileURLToPath(new URL('../../src/client/css/', import.meta.url))
 /** The template literal inside one module file, verbatim. */
 function moduleLiteral(name) {
   const source = readFileSync(`${cssDir}${name}.ts`, 'utf8')
-  const start = source.indexOf('`')
+  const anchor = 'export const CSS = `'
+  const open = source.indexOf(anchor)
+  assert.ok(open >= 0, `css/${name}.ts must export its sheet as a template literal`)
+  const start = open + anchor.length - 1
   const end = source.lastIndexOf('`')
   assert.ok(start >= 0 && end > start, `css/${name}.ts must hold one template literal`)
   return source.slice(start + 1, end)
 }
 
 /** Cascade order: base first, layout overrides last. */
-const ORDER = ['base', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'info-tip', 'layout', 'repos', 'stacked']
+const ORDER = ['base', 'controls', 'overview', 'changes', 'diff', 'modal', 'actions', 'config', 'info-tip', 'layout', 'repos', 'stacked']
 
 test('the sheet is exactly the declared modules, in cascade order', () => {
   assert.deepEqual(CSS_PARTS.map(([name]) => name), ORDER)
