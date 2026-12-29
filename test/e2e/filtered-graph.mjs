@@ -77,7 +77,7 @@ try {
     const pick = async (index, label) => {
       document.querySelectorAll('.gp-select-trigger:not(.gp-search-scope__trigger)')[index].click()
       await waitFor(() => document.querySelector('[role="menu"]'))
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent === label)
+      const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) => node.textContent === label)
       if (!item) throw new Error('missing filter option ' + label)
       item.click()
       await flush()

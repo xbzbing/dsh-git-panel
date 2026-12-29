@@ -635,7 +635,7 @@ const out = await page.evaluate(async (snap) => {
     const toolbar = document.querySelector('.gp-history .gp-toolbar')
     const triggers = [...(toolbar?.querySelectorAll('.gp-select-trigger:not(.gp-search-scope__trigger)') || [])]
     const menu = () => document.querySelector('[role="menu"]')
-    const itemWith = (text) => [...(menu()?.querySelectorAll('[role="menuitem"]') || [])]
+    const itemWith = (text) => [...(menu()?.querySelectorAll('[role="menuitemradio"]') || [])]
       .find((b) => (b.textContent || '') === text) || null
     const out = {
       nativeSelects: document.querySelectorAll('.gp-history .gp-toolbar select').length,
@@ -650,7 +650,7 @@ const out = await page.evaluate(async (snap) => {
     authorTrigger.click(); await wait(150)
     out.openShowsMenu = menu() !== null
     out.openAriaExpanded = authorTrigger.getAttribute('aria-expanded')
-    out.itemsListed = [...(menu()?.querySelectorAll('[role="menuitem"]') || [])].map((b) => b.textContent)
+    out.itemsListed = [...(menu()?.querySelectorAll('[role="menuitemradio"]') || [])].map((b) => b.textContent)
 
     const queriesBefore = historyQueries.length
     itemWith('Tester')?.click(); await wait(300)

@@ -49,6 +49,15 @@ test('the sheet is exactly the declared modules, in cascade order', () => {
   assert.deepEqual(CSS_PARTS.map(([name]) => name), ORDER)
 })
 
+test('the local UI sheet styles with host tokens instead of hardcoded colours', () => {
+  const controls = moduleLiteral('controls')
+  const tokens = new Set([...controls.matchAll(/var\((--(?:dsw|ds)-[a-z0-9-]+)/g)].map((match) => match[1]))
+  for (const token of ['--dsw-alias-link', '--dsw-alias-tooltip-bg', '--dsw-alias-tooltip-label', '--dsw-elevation-soft']) {
+    assert.ok(tokens.has(token), `controls.ts must keep using ${token}`)
+  }
+  assert.deepEqual(controls.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/g) ?? [], [], 'controls.ts must not hardcode a colour')
+})
+
 test('each entry is bound to the module file it names (not just labelled)', () => {
   // Names and order alone would pass if two modules were swapped on the same
   // labels — the cascade would change with every assertion still green. Compare

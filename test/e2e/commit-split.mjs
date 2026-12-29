@@ -6,8 +6,9 @@
  * The caret keeps the contract it owns (aria-haspopup / aria-expanded, Escape
  * closes and returns focus), the accelerator is announced as aria-keyshortcuts,
  * and the checked row pins the `selectedId` this plugin passes — the local
- * Menu paints selection with a class and a check glyph plus `data-selected`, not
- * aria-checked (that is Switch's attribute). The chain must never push after a
+ * Menu paints selection with a class and a check glyph plus `data-selected`,
+ * and because it is a selection menu its rows are `menuitemradio` carrying
+ * `aria-checked`. The chain must never push after a
  * failed commit, never push a checkout the commit did not confirm, and never
  * unwind a commit because its push was skipped or rejected.
  *
@@ -112,7 +113,7 @@ async function openPanel(snapshot, { panelWidth = 1000, panelHeight = 764, phone
 const actions = (page) => page.evaluate(() => window.__gpFixture.actions.map((a) => a.kind))
 const label = (page) => page.locator('.gp-commit-split__main').innerText()
 const feedback = (page) => page.locator('.gp-feedback__text').innerText()
-const menuItems = (page) => page.locator('[data-menu-surface] [role="menuitem"]')
+const menuItems = (page) => page.locator('[data-menu-surface] [role="menuitemradio"]')
 
 /** Open the split button's menu and wait for its portaled surface. */
 async function openMenu(page) {
@@ -126,8 +127,8 @@ async function menuState(page) {
   return page.evaluate(() => ({
     expanded: document.querySelector('.gp-commit-split__caret')?.getAttribute('aria-expanded'),
     caretLabel: document.querySelector('.gp-commit-split__caret')?.getAttribute('aria-label'),
-    checked: [...document.querySelectorAll('[data-menu-surface] [role="menuitem"]')]
-      .filter((node) => node.getAttribute('data-selected') === 'true')
+    checked: [...document.querySelectorAll('[data-menu-surface] [role="menuitemradio"]')]
+      .filter((node) => node.getAttribute('aria-checked') === 'true')
       .map((node) => node.querySelector('.gp-menu-item__label')?.textContent),
   }))
 }

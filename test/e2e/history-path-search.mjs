@@ -141,7 +141,7 @@ const inspect = (page) => page.evaluate(() => JSON.stringify(window.historyPath.
 const scope = (page) => page.locator('.gp-history-search')
 const input = (page) => scope(page).locator('input.gp-search')
 const trigger = (page) => scope(page).locator('.gp-search-scope__trigger')
-const pathItem = (page) => page.getByRole('menuitem').filter({ hasText: PATH })
+const pathItem = (page) => page.getByRole('menuitemradio').filter({ hasText: PATH })
 
 async function waitRequest(page, after, expected) {
   await page.waitForFunction(({ after, expected }) => window.historyPath.requests.some((r) => r.id >= after
@@ -166,7 +166,7 @@ async function published(page, request) {
 
 async function pickScope(page, label) {
   await trigger(page).click()
-  await page.getByRole('menuitem', { name: label, exact: true }).click()
+  await page.getByRole('menuitemradio', { name: label, exact: true }).click()
   await page.waitForSelector('[role="menu"]', { state: 'detached' })
 }
 
@@ -285,7 +285,7 @@ async function interactions() {
       setValue('cancelled path')
       trigger.click()
       await frame()
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent === message)
+      const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) => node.textContent === message)
       if (item === undefined) throw new Error('missing scope item ' + message)
       item.click()
       await frame()
@@ -350,13 +350,13 @@ async function interactions() {
     const filterTriggers = page.locator('.gp-history .gp-select-trigger:not(.gp-search-scope__trigger)')
     after = await count(page)
     await filterTriggers.nth(0).click()
-    await page.getByRole('menuitem', { name: 'Tester', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: 'Tester', exact: true }).click()
     const author = await waitRequest(page, after, { pathSearch: 'new/keyword', ref: 'feature', author: 'Tester' })
     await release(page, author)
     await published(page, author)
     after = await count(page)
     await filterTriggers.nth(1).click()
-    await page.getByRole('menuitem', { name: '近 7 天', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: '近 7 天', exact: true }).click()
     const combined = await waitRequest(page, after, { pathSearch: 'new/keyword', ref: 'feature', author: 'Tester', since: '7 days ago', search: '' })
     await release(page, combined)
     await published(page, combined)

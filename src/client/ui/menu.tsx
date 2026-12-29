@@ -45,6 +45,10 @@ interface MenuProps {
 }
 
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+/** Both row roles: a selection menu marks its rows `menuitemradio` because
+ * ARIA only allows `aria-checked` there, while a plain action menu keeps
+ * `menuitem`. Keyboard handling and initial focus accept either. */
+const MENU_ROW_SELECTOR = 'button[role="menuitem"]:not(:disabled), button[role="menuitemradio"]:not(:disabled)'
 
 /** Controlled dropdown surface used by the panel's filter and action menus.
  *
@@ -74,7 +78,7 @@ export function Menu({
     if (portal && position === null) return
     const list = listRef.current
     if (list === null) return
-    list.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus()
+    list.querySelector<HTMLButtonElement>(MENU_ROW_SELECTOR)?.focus()
   }, [open, autoFocus, portal, position])
 
   useLayoutEffect(() => {
@@ -135,7 +139,7 @@ export function Menu({
       if (!(active instanceof Element)) return
       const inRoot = rootRef.current?.contains(active) === true
       const inList = listRef.current?.contains(active) === true
-      const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? [])
+      const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>(MENU_ROW_SELECTOR) ?? [])
       if (rows.length === 0) return
       if (inRoot && !inList) {
         if (event.key === 'Tab') {
@@ -188,7 +192,7 @@ export function Menu({
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
     if (!keys.includes(event.key)) return
-    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'))
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(MENU_ROW_SELECTOR))
     if (rows.length === 0) return
     const current = rows.indexOf(document.activeElement as HTMLButtonElement)
     let next: number
@@ -226,7 +230,7 @@ export function Menu({
     return h('button', {
       key: entry.id,
       type: 'button',
-      role: 'menuitem',
+      role: selecting ? 'menuitemradio' : 'menuitem',
       className: cls('gp-menu-item', selected ? 'gp-menu-item--selected' : undefined, entry.danger === true ? 'gp-menu-item--danger' : undefined),
       'data-selected': selected ? 'true' : undefined,
       // Only a selection menu reports checked state; a plain action menu would

@@ -29,3 +29,5 @@ client 跑在浏览器里，由 loader 按 `window.__ModuleLoader__.load({ id, f
 - 代价：host 与 shared 产物文件数 = 对应源文件数（`lib/host`、`lib/shared` 各一对 js + d.ts），`lib/` 的 diff 噪声大；新增源码层或子目录时需同步 `build.mjs`、`tsconfig.build.json` 与 `package.json.files` 的白名单，否则不会产出或不会打包。
 - mermaid chunk 让主 bundle 保持轻量，但把 5.3 MB 放进版本库与 npm 包（安装包从 133 KB 涨到 1.6 MB）；首次渲染图表时才有一次额外请求，失败回退代码块。
 - client 无 sourcemap，线上堆栈不可读——这是当前已知的运维缺口。
+
+> 2026-12-29 注：DSH 官方要求客户端插件不导入任何 Harness Client 包（`@deepseek-ai/*`）。本 ADR 的「平台模块（react / react-dom / `@deepseek-ai/*`）由宿主提供、client 构建平台模块 external」已按此更新：`build.mjs` 的 client external 只剩 `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`；host 与 shared 的裸 import 仍留给 DSH 安装解析。平台 UI 控件改由插件自研（`src/client/ui/`），客户端不得以模块方式导入 `@deepseek-ai/*`，由类型与架构门禁拒绝。其余构建形态决策不变。

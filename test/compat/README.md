@@ -83,6 +83,10 @@ into a real client source file of the lane under test, and compiles an injected
 `src/client/*.d.ts` — served in memory, never written to disk — to prove the
 declaration scope is covered while third-party declarations stay out of the
 scan. Neither the gate nor the ordinary build carries a shim.
+`theme-tokens.mjs` derives the host design tokens `src/client/css/controls.ts`
+references and checks every one of them appears in each pinned lane's official
+platform CSS, so a token a host does not ship cannot silently drop a colour,
+radius or shadow from the local UI sheet.
 The release-module browser fixture uses the published module loader, React
 provider and UI primitives, while Session, slots and RPC business data are test
 substitutes. This is not a full installed-profile or packed-tarball acceptance

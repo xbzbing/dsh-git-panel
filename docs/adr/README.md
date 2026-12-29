@@ -74,6 +74,8 @@ ADR 记录的是**决策与它的有效期**，不是当前实现的快照。当
 - **ADR-0018** 已生效：`lib/` 不再提交到 main，GitHub 安装走 Release 附件 tgz。
 - **ADR-0001** 的双半边界与端点语义持续有效；其中的命名空间名与端点数量已由 **ADR-0029** 与实现更新（`dbGitPanel`，七个端点）。
 - **ADR-0022** 的「平台包依赖」决策持续有效；其中把 `dsh.client.inject` 括注成「platform seed 包」的说法由 **ADR-0032** 澄清（seed 不在该表声明）。
+- **ADR-0004** 的 client 构建形态与懒加载 chunk 决策持续有效；其中「平台模块（含 `@deepseek-ai/*`）由宿主提供并 external」已按 DSH 官方要求更新（2026-12-29）：client external 只剩 React 四项，客户端不得导入 `@deepseek-ai/*`，UI 控件改为本地实现（见 `AGENTS.md`）。
+- **ADR-0032** 的「`dsh.client.inject` 只声明客户端包行、平台 seed 不由插件声明」持续有效；其中第 2 条里「`build.mjs` 把 `@deepseek-ai/*` 保持 external」的实现已更新为 React 四项 external（2026-12-29），原则不变。
 - **ADR-0007** 的「分叉时 push 与 pull 都不提供」条款由 **ADR-0036** 取代（2026-11-19）：分叉时提供合并式同步；no-force、`pull-ff` 只快进、远程引用字面量等其余边界继续有效。
 
 ## 新增一份 ADR

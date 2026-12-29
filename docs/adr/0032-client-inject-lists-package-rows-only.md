@@ -33,3 +33,5 @@
 - 新增一个真正依赖的客户端包时，必须同时加进 `inject` 与契约测试清单；只加一半会让测试失败——这是有意的摩擦，因为这条边错了只会表现为「某个服务偶发未就绪」。
 - **ADR-0022** 中「加进 `dsh.client.inject`（浏览器半依赖哪些 platform seed 包）」的括注由此澄清：决策（加 inject、不加 `peerDependencies`）不变，只是「seed 包」这个说法改为「客户端包」。ADR-0022 正文未改写，已加前向注记指向本条。
 - 若 dsh 将来把 `ui-primitives` 这类包也做成 graph row（给它加上 `dsh.client` 声明），本决策仍然成立：那时它已经是「包」而不是 seed，插件是否加边取决于是否真的需要它的工厂先到，而不是取决于它曾经是 seed。
+
+> 2026-12-29 注：DSH 官方要求客户端插件不导入任何 Harness Client 包（`@deepseek-ai/*`），插件已改为本地 UI 实现，`build.mjs` 不再把 `@deepseek-ai/*` 保持 external（client external 只剩 React 四项）。本 ADR 的第 2 条「由 `build.mjs` 把整个 `@deepseek-ai/*` 作用域保持 external」按此更新；「平台 seed 不由插件声明、seed 表由 shell 独占」的原则与其余决策不变。client 侧 `@deepseek-ai/*` 导入禁令见 `AGENTS.md` 与 `test/compat/dsh-typecheck.mjs` / `test/unit/architecture.test.mjs` 的源码门禁。
