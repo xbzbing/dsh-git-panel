@@ -95,6 +95,10 @@ const out = await page.evaluate(async ({ snap, diff }) => {
   const sm = document.querySelector('.gp-modal--sm')
   result.smShown = sm !== null
   if (sm) {
+    // The modal fades/scales in over 180ms (gp-modal-in); a fixed sleep can
+    // race the animation on a loaded CI runner and measure the translated box.
+    // Wait for the element's own animations to finish before measuring it.
+    await Promise.all(sm.getAnimations().map((animation) => animation.finished.catch(() => {})))
     const rect = sm.getBoundingClientRect()
     result.smHeight = Math.round(rect.height)
     // Content-sized: comfortably under half the viewport (it used to be 90vh).
@@ -119,6 +123,7 @@ const out = await page.evaluate(async ({ snap, diff }) => {
   const modal = document.querySelector('.gp-modal:not(.gp-modal--sm)')
   result.diffModalShown = modal !== null
   if (modal) {
+    await Promise.all(modal.getAnimations().map((animation) => animation.finished.catch(() => {})))
     const rect = modal.getBoundingClientRect()
     result.diffTopGap = Math.round(rect.top)
     result.diffBottomGap = Math.round(window.innerHeight - rect.bottom)
