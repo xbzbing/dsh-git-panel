@@ -7,6 +7,8 @@
 
 文件编辑（ADR-0024）需要一个编辑器。dsh 平台原语里没有：`primitives.d.ts` 只有高亮、Markdown、菜单、分段控件；官方 `workspaceFiles` 服务的注释写明 "this service exposes no mutations"。所以必须引入依赖或自研。
 
+> 2026-12-29 注：文中 `primitives.d.ts` 已删除——DSH 官方要求客户端不导入任何 Harness Client 包，Markdown、高亮与控件都改为本地实现（见 `AGENTS.md`「依赖与构建」）。平台原语里没有编辑器这一事实与选用 CodeMirror 的决策不变。
+
 备选方案：
 
 - 原生 `textarea`：零依赖。但它没有行号和高亮，查找要另写，2 MiB 的文本整块进 DOM，手机上输入会卡。

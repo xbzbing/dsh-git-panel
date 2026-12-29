@@ -80,6 +80,8 @@ pill 读的是**模块级**的 `effective`（`placement-state.ts`），不是 Re
 
 > 2026-11-13 注：括注里的「platform seed 包」说法已由 **ADR-0032** 澄清——`dsh.client.inject` 声明的是客户端**包**的到达顺序边，平台 seed 由 shell 的模块表提供、不在其中声明。本段决策（加 inject、不加 `peerDependencies`）不变，正文按约定不改写。
 
+> 2026-12-29 注：DSH 官方要求客户端插件不导入任何 Harness Client 包，`primitives.d.ts` 本地类型 shim 已随客户端 UI 自研一起删除。本段决策（加 inject、不加 `peerDependencies`）不变；「与 `primitives.d.ts` 同策略」现指不导入客户端包的约束（见 `AGENTS.md`「依赖与构建」）。
+
 ## Consequences
 
 - 插件在「仅侧边栏」时不再占用对话区标签栏的一个位置；「都显示」是默认，行为与此前一致。
