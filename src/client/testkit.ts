@@ -107,3 +107,4 @@ export { editorLanguageFor, isJsoncName, isCodeWorkspacePath, checkedLanguageFor
 export { announceDraftSaved, subscribeDraftSaved, takeDraftSaved, registerEditMount, hasUnsavedEdit, hasStashedUnsavedEdit, discardUnsavedEdit, stashDraft, takeStashedDraft, restoreStashedDraft, resetEditStore } from './edit-store.js'
 export { validateYaml } from './yaml-check.js'
 export { placeTooltip } from './ui/tooltip-placement.js'
+export { classifyFileType } from './file-type.js'

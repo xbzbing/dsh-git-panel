@@ -29,15 +29,13 @@ export function svg(
   }, path)
 }
 
-/** The two outlines of a plain file. Shared with the file tree's FileTypeIcon
- * so the tree and the file lists can never drift into drawing different
- * documents; the marker attribute stays with each caller. */
+/** The two outlines of a plain file, used by the standalone FileIcon. */
 export const FILE_GLYPH_PATHS: JSX.Element[] = [
   h('path', { key: 'a', d: 'M4 2h5l3 3v9H4z' }),
   h('path', { key: 'b', d: 'M9 2v3h3' }),
 ]
 
-/** The closed-folder outline, shared the same way. */
+/** The closed-folder outline, shared with the file tree's FileTypeIcon. */
 export const FOLDER_CLOSED_GLYPH_PATHS: JSX.Element[] = [
   h('path', { key: 'folder', d: 'M2 4.6h4l1.4 1.9H14v5.9H2z' }),
 ]
