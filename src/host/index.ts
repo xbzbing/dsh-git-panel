@@ -54,8 +54,9 @@ const MARKER_POSITION_LABELS: Readonly<Record<MarkerPosition, string>> = {
   above: '输入框上方（独立的信息行，不与输入栏控件争宽度）',
 }
 const MARKER_CONTENT_LABELS: Readonly<Record<MarkerContent, string>> = {
-  full: '仓库 + 分支',
+  full: '目录 + 分支',
   branch: '仅分支',
+  repo: '仅目录',
 }
 export { FLOW_KINDS } from './types.js'
 export { normalizeConfig, DEFAULT_CONFIG, snapshotForSession, resolveWorkspace, listSessionRepos, parseFetchRemotes, parsePrimaryRemote, readSuggestLanguage, readPlacement } from './core.js'
@@ -154,9 +155,9 @@ export class GitPanelService extends TypertRemoteService {
     markerStyle: Schema.union(MARKER_STYLES.map((style) => Schema.const(style).description(MARKER_STYLE_LABELS[style])))
       .volatile().description('输入框分支标记的外观（未设置时沿用旧开关）'),
     markerPosition: Schema.union(MARKER_POSITIONS.map((position) => Schema.const(position).description(MARKER_POSITION_LABELS[position])))
-      .default(DEFAULT_CONFIG.markerPosition).volatile().description('输入框分支标记的位置：输入栏内，或输入框上方的一行（上方使用次级信息样式，不套用胶囊外观）'),
+      .default(DEFAULT_CONFIG.markerPosition).volatile().description('输入框分支标记的位置：输入栏内，或输入框上方的一行（上方为输入卡片延伸的圆角灰色背景，内为透明按钮）'),
     markerContent: Schema.union(MARKER_CONTENTS.map((content) => Schema.const(content).description(MARKER_CONTENT_LABELS[content])))
-      .default(DEFAULT_CONFIG.markerContent).volatile().description('输入框分支标记的内容：仓库名 + 分支名，或仅分支名（linked worktree 保留 (worktree) 标注）'),
+      .default(DEFAULT_CONFIG.markerContent).volatile().description('输入框分支标记的内容：目录 + 分支、仅分支或仅目录（linked worktree 的仅分支保留 (worktree) 标注）'),
     flowEnabled: Schema.boolean().default(true).volatile().description('显示 Git Flow 入口（关闭后分支列表不再显示 Git Flow 按钮，其它功能不受影响；可在「什么是 Git Flow」里关闭，也可在这里重新开启）'),
     placement: Schema.union([
       Schema.const('all').description('标签页和侧边栏都显示'),

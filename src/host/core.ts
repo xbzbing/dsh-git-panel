@@ -64,8 +64,9 @@ export interface GitPanelConfig {
    * above the composer card. Client presentation only (the client reads it
    * from the settings mirror); the host keeps the default and validation. */
   readonly markerPosition: MarkerPosition
-  /** What the marker names: the repository and branch, or only the branch.
-   * Client presentation only, same path as `markerPosition`. */
+  /** What the marker names: the repository and branch, only the branch, or
+   * only the checkout directory. Client presentation only, same path as
+   * `markerPosition`. */
   readonly markerContent: MarkerContent
   /** Whether the Git Flow entries show in the branch list. The actions stay
    * available to the host either way; this only hides the entry (see the About

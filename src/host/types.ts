@@ -86,10 +86,11 @@ export function isMarkerPosition(value: unknown): value is MarkerPosition {
 
 /**
  * What the marker names: both halves (`full`, the original `<repo> (<branch>)`
- * reading) or only the branch (`branch`). A linked worktree already names the
- * checkout by its branch, so its `(worktree)` kind suffix stays in both modes.
+ * reading), only the branch (`branch`), or only the checkout directory
+ * (`repo`). A linked worktree already names the checkout by its branch, so its
+ * `(worktree)` kind suffix stays in the full and branch modes.
  */
-export const MARKER_CONTENTS = ['full', 'branch'] as const
+export const MARKER_CONTENTS = ['full', 'branch', 'repo'] as const
 export type MarkerContent = (typeof MARKER_CONTENTS)[number]
 
 const MARKER_CONTENT_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_CONTENTS)
