@@ -69,7 +69,7 @@ async function runLane({ name, version }) {
     const services = harness.slice(harness.indexOf('  window.createGitPanelSlotsMock'), harness.indexOf('  var LOADED = null;'))
     assert.ok(services.includes('window.__sessionsStub') && !services.includes('var MOD'))
     writeFileSync(join(temporary, 'services.js'), services)
-    writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>DSH release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div>')
+    writeFileSync(join(temporary, 'index.html'), '<!doctype html><meta charset="utf-8"><title>DSH release fixture</title><div id="panel"></div><div id="second"></div><div id="pill" style="position:fixed;bottom:12px;left:12px"></div><div id="dock" style="width:600px"></div>')
     browser = await chromium.launch({ headless: true })
     const errors = []
     const external = []
@@ -207,8 +207,38 @@ async function runLane({ name, version }) {
         const slots = window.createGitPanelSlotsMock()
         const dictionaries = {}
         const disposers = []
+        // The marker's layout preferences ride the settings mirror. Only the
+        // main fixture seeds them, so the dock-slot check below can flip the
+        // position like the detail-page form does; the other modes keep the
+        // no-mirror default (inline).
+        const markerSettings = { markerStyle: 'pill', markerPosition: 'inline', markerContent: 'full', placement: 'all' }
+        const markerListeners = new Set()
+        const markerMirror = {
+          getSnapshot: () => ({ status: 'ready', view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, markerPosition: {}, markerContent: {}, placement: {} } }, value: markerSettings }] } }),
+          subscribe: (listener) => { markerListeners.add(listener); return () => { markerListeners.delete(listener) } },
+          ensure: async () => {},
+        }
+        const markerForms = {
+          describe: () => markerMirror,
+          get: () => ({
+            getSnapshot: () => ({ status: 'ready', value: markerSettings, revision: 0, writable: true }),
+            subscribe: () => () => {},
+            set: async (field, next) => {
+              markerSettings[field] = next
+              for (const listener of [...markerListeners]) listener()
+              return true
+            },
+          }),
+        }
+        window.__markerDisplay = {
+          setPosition: (position) => {
+            markerSettings.markerPosition = position
+            for (const listener of [...markerListeners]) listener()
+          },
+          settings: markerSettings,
+        }
         const ctx = {
-          get: (key) => ({ connection: mock.connection, ...(mode === 'notice' ? {} : { sessions: window.__sessionsStub, contextMenus: window.__contextMenusStub }) })[key],
+          get: (key) => ({ connection: mock.connection, ...(mode === 'main' ? { configForms: markerForms } : {}), ...(mode === 'notice' ? {} : { sessions: window.__sessionsStub, contextMenus: window.__contextMenusStub }) })[key],
           effect: (callback) => { const release = callback(); if (typeof release === 'function') disposers.push(release); return release },
           on: () => () => {}, inject: (deps, callback) => deps.every((key) => ctx.get(key) !== undefined) ? callback(ctx) : () => {}, slots: slots.slots,
           locale: { register: (ns, dict) => { dictionaries[ns] = dict }, bind: (ns) => (key, params) => (dictionaries[ns]?.en?.[key] ?? key).replace(/\{(\w+)\}/g, (match, key) => params?.[key] ?? match) },
@@ -219,7 +249,11 @@ async function runLane({ name, version }) {
         window.roots.forEach((root) => root.render(window.React.createElement(component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub })))
         window.pillRoot = window.ReactDOM.createRoot(document.getElementById('pill'))
         window.pillRoot.render(window.React.createElement(slots.entries['conversation.input.left'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
-        window.disposeFixture = () => { window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
+        if (mode === 'main') {
+          window.dockRoot = window.ReactDOM.createRoot(document.getElementById('dock'))
+          window.dockRoot.render(window.React.createElement(slots.entries['conversation.input.dock'].component, { sessionId: 'release-fixture', useContextMenu: window.__useContextMenuStub }))
+        }
+        window.disposeFixture = () => { window.dockRoot?.unmount(); window.pillRoot.unmount(); window.roots.forEach((root) => root.unmount()); disposers.reverse().forEach((dispose) => dispose()) }
       }, { pollMs: mode === 'main' ? PROOF_POLL_MS : 600000, mode, version })
     }
     await mountFixture(page)
@@ -283,6 +317,33 @@ async function runLane({ name, version }) {
     assert.deepEqual(external, [], 'no external network requests')
     if (process.env.DSH_RELEASE_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.DSH_RELEASE_UI_SCREENSHOT), fullPage: true })
     }
+    // The above-composer marker lives in the platform's conversation.input.dock
+    // slot: moving the preference there mounts the single grey-strip marker, and
+    // moving it back restores the toolbar pill without a duplicate.
+    await page.evaluate(() => window.__markerDisplay.setPosition('above'))
+    await page.waitForFunction(() => document.querySelector('#dock .gp-marker') !== null)
+    const dockOut = await page.evaluate(() => {
+      const marker = document.querySelector('#dock .gp-marker')
+      return {
+        markers: document.querySelectorAll('.gp-marker').length,
+        pills: document.querySelectorAll('#pill .gp-pill').length,
+        tag: marker?.tagName ?? null,
+        aria: marker?.getAttribute('aria-label') ?? null,
+        isPillClass: marker?.classList.contains('gp-pill') ?? false,
+        innerWidth: Math.round(document.querySelector('#dock .gp-marker-line__inner')?.getBoundingClientRect().width ?? 0),
+      }
+    })
+    assert.deepEqual({
+      markers: dockOut.markers, pills: dockOut.pills, tag: dockOut.tag,
+      isPillClass: dockOut.isPillClass, innerWidth: dockOut.innerWidth,
+    }, {
+      markers: 1, pills: 0, tag: 'BUTTON', isPillClass: false, innerWidth: 568,
+    }, 'published dock slot renders the single grey-strip marker when position is above')
+    assert.match(dockOut.aria ?? '', /^(site|fixture-only) \(main\)$/, 'the above marker keeps the full accessible name')
+    await page.evaluate(() => window.__markerDisplay.setPosition('inline'))
+    await page.waitForFunction(() => document.querySelector('#pill .gp-pill') !== null)
+    await page.waitForFunction(() => document.querySelector('#dock .gp-marker') === null)
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#dock .gp-marker').length), 0, 'switching back to inline removes the dock marker')
     if (proofFault === 'block-refresh') await page.evaluate(() => {
       document.addEventListener('click', (event) => {
         if (event.target instanceof Element && event.target.closest('#panel .gp-changes__refresh')) event.stopImmediatePropagation()

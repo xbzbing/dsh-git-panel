@@ -1,5 +1,8 @@
 /**
- * inputBar Git marker, zsh-theme style: `<repo> (<branch>)`.
+ * inputBar Git marker, zsh-theme style: `<repo> (<branch>)`; the same marker
+ * can instead render as a full-width rounded grey strip extending the composer
+ * card upward with the compact marker button inside it
+ * (`position: 'above'`), with the repository or branch part optionally hidden.
  * repo = cyan, (branch) = green when synced / orange when dirty.
  * Hover shows a rounded tooltip panel with the full repository path; click
  * toggles the Git panel — jumps to it (changes tab when dirty, overview when
@@ -9,7 +12,7 @@
  * click collapses the column. */
 import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { controllerFor, useGitView } from './registry.js'
 import { InfoTip } from './info-tip.js'
 import { useSessionCheckouts } from './use-session-checkouts.js'
@@ -25,10 +28,11 @@ import { closeSidebarIfOnlyGit, openSidebarTab, sidebarController, sidebarOnlyGi
 import { usePillMenu, type PillSample } from './use-pill-menu.js'
 import { useMenuActive } from './use-menu-active.js'
 import { contextMenusOf } from './menu-register.js'
-import { pillLabel } from './pill-label.js'
+import { pillLabel, pillParts } from './pill-label.js'
 import type { ClientCtx } from './rpc.js'
 import type { GitKey } from './locales.js'
 import type { UseContextMenu } from './menu-types.js'
+import type { MarkerContent, MarkerPosition } from './types.js'
 
 interface PillProps {
   readonly ctx: ClientCtx
@@ -38,6 +42,10 @@ interface PillProps {
    * context-menu package, where the pill keeps its native menu only. */
   readonly useContextMenu?: UseContextMenu
   readonly useProjection?: UseProjection
+  /** Where this instance is mounted; the slot gate renders only the active surface. */
+  readonly position: MarkerPosition
+  /** Which parts of the full label stay visible (`full`, `branch` or `repo`). */
+  readonly content: MarkerContent
 }
 
 /** The shell phase of the conversation around `from`; `hero` is the blank,
@@ -155,10 +163,16 @@ function useCompactMarker(anchor: HTMLElement | null): boolean {
   return compact
 }
 
-/** Workspace width (px) below which the marker collapses to a status dot. */
+/** Workspace width (px) below which the marker enters its compact form. */
 const COMPACT_WIDTH = 620
 
-export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: PillProps): JSX.Element | null {
+/** The full-width strip that carries the above-composer marker. */
+function aboveRow(children: ReactNode, rowRef?: (el: HTMLDivElement | null) => void): JSX.Element {
+  return h('div', { className: 'gp-marker-line', ref: rowRef },
+    h('div', { className: 'gp-marker-line__inner' }, children))
+}
+
+export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection, position, content }: PillProps): JSX.Element | null {
   const view = useGitView(sessionId)
   const pageVisible = usePageVisibility()
   // Page-level, like this pill's own snapshot polling: the platform gives the
@@ -177,6 +191,9 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   useEffect(() => { if (menuActive || !pageVisible) hideNotice() }, [menuActive, pageVisible, hideNotice])
   const infoSuppressed = menuActive || !pageVisible || tip.active
   const [wrap, setWrap] = useState<HTMLElement | null>(null)
+  // Both mounts follow the conversation region width: below COMPACT_WIDTH the
+  // marker enters its compact form (the above row keeps its icon and status
+  // dot), and expands back when it widens.
   const compact = useCompactMarker(wrap)
   // Stable owner token for this pill instance (multi-pane shells run several).
   const dotOwner = useRef(Symbol('gp-tab-dot'))
@@ -241,6 +258,13 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
     // so the label also shows in `off` — the behaviour it had before the
     // appearance setting existed, kept on purpose (ADR-0044 Consequences).
     if (view.error.code === 'not-a-git-repo' || view.error.code === 'git-unavailable') return null
+    if (position === 'above') {
+      return aboveRow(h(InfoTip, {
+        disabled: infoSuppressed,
+        content: view.error.detail ?? t('pill.unavailable'),
+        children: h('span', { className: 'gp-marker gp-marker--degraded' }, t('pill.unavailable')),
+      }))
+    }
     const degradedText = isTextMarker(appearance) ? ' gp-pill--text' : ''
     return h(InfoTip, {
       disabled: infoSuppressed,
@@ -254,15 +278,20 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
   // A primary checkout is named by its directory, a linked worktree by its
   // branch (its directory is usually named after that branch already).
   const marker = pillLabel(snap.root, snap.branch, snap.checkoutRole, t('pill.detached'), t('pill.worktree'))
+  // The visible label may drop the repository name; the accessible name and
+  // the hover lines below keep naming the full checkout.
+  const parts = pillParts(marker, content)
   // The branch group's floor: its two parens plus the branch text, in `ch`.
   // The pill is monospace, so a character is one `ch`; capping at the longest
   // branch this pill ever shows (6ch) keeps a squeezed group from collapsing to
   // `()` while a short branch (dev, v1) does not reserve width it cannot use.
-  const branchGroupCh = Math.min(6, 2 + marker.suffix.length)
+  const branchGroupCh = parts.suffix === null ? 0 : Math.min(6, 2 + parts.suffix.length)
   const dirty = snap.dirty
   const gitClass = dirty ? 'gp-pill--dirty' : 'gp-pill--synced'
+  const aboveClass = dirty ? 'gp-marker--dirty' : 'gp-marker--synced'
   const textMarker = isTextMarker(appearance)
   const MarkerGlyph = panelTab === 'files' ? RepoIcon : BranchIcon
+  const above = position === 'above'
 
   // Toggle: a click opens the Git panel; a click while the Git tab is already
   // active returns to the conversation view. When the panel is mounted in the
@@ -309,8 +338,66 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
     return lines
   }
 
-  return h('span', { className: 'gp-pill-wrap', ref: setWrap }, [
-    h(InfoTip, {
+  // Above the composer the marker is the compact button inside a slim
+  // full-width rounded grey strip extending the input card upward (issue
+  // #222). The button is transparent by default and shows a darker grey fill
+  // on hover, the icon is plain, the branch name is primary text, the kind
+  // suffix stays tertiary, and the status is a dot with no label. A linked
+  // worktree's kind suffix stays fixed so it can never be truncated. In the
+  // compact state CSS hides the text, leaving the icon and status dot.
+  const aboveChildren: Array<JSX.Element | null> = [
+    h('span', { key: 'ic', className: 'gp-marker__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })),
+    h('span', { key: 'name', className: 'gp-marker__head' }, parts.head),
+    parts.suffix === null
+      ? null
+      : h('span', {
+        key: 'suffix',
+        className: `gp-marker__suffix${marker.linked ? ' gp-marker__suffix--fixed' : ''}`,
+        // Same floor as the inline pill: a branch group may shrink its text
+        // (ellipsis) but never collapse to a bare or missing parenthesis.
+        style: marker.linked ? undefined : { minWidth: `${branchGroupCh}ch` },
+      }, [
+        '(',
+        h('span', { key: 'b', className: 'gp-marker__suffix-text' }, parts.suffix),
+        ')',
+      ]),
+    h('span', { key: 'dot', className: 'gp-marker__dot', 'aria-hidden': 'true' }),
+  ]
+
+  // Branch-only primary checkouts keep the branch's status colour; every other
+  // head (full, linked, or directory-only) uses the repository colour.
+  const inlineHead = parts.suffix === null && content !== 'repo'
+    ? h('span', { key: 'git', className: 'gp-pill__git gp-pill__git--solo' },
+      h('span', { key: 'b', className: 'gp-pill__branch' }, parts.head))
+    : h('span', { key: 'repo', className: 'gp-pill__repo' }, parts.head)
+  const inlineSuffix = parts.suffix === null
+    ? null
+    : h('span', {
+      key: 'git',
+      className: `gp-pill__git${marker.linked ? ' gp-pill__git--fixed' : ''}`,
+      style: { minWidth: `${branchGroupCh}ch` },
+    }, [
+      '(',
+      h('span', { key: 'b', className: 'gp-pill__branch' }, parts.suffix),
+      ')',
+    ])
+  const inlineChildren: Array<JSX.Element | null> = [
+    h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
+    textMarker ? h('span', { key: 'ic', className: 'gp-pill__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })) : null,
+    inlineHead,
+    inlineSuffix,
+  ]
+  const markerChildren = above ? aboveChildren : inlineChildren
+
+  // The visible label may be shorter than the full checkout name. Keep the
+  // accessible name a superset of the visible text: in directory-only mode a
+  // linked worktree's directory name is the visible head, so it must appear
+  // alongside the branch and kind.
+  const accessibleLabel = content === 'repo' && marker.dir !== marker.head
+    ? `${marker.dir} (${marker.head} · ${marker.suffix})`
+    : `${marker.head} (${marker.suffix})`
+
+  const info = h(InfoTip, {
       key: 'info',
       disabled: infoSuppressed,
       content: () => tipLines.current().join('\n'),
@@ -318,28 +405,16 @@ export function GitPill({ ctx, sessionId, t, useContextMenu, useProjection }: Pi
         key: 'btn', type: 'button',
         // The appearance is a class, not a branch in the markup: every mode keeps
         // one button, so click / tooltip / context menu never diverge.
-        className: `gp-pill ${gitClass}${textMarker ? ` gp-pill--text gp-pill--${appearance}` : ''}${compact ? ' gp-pill--compact' : ''}`,
-        // The visible pair is two spans; spelling the same text out here gives the
-        // collapsed (dot-only) marker an accessible name.
-        'aria-label': `${marker.head} (${marker.suffix})`,
+        className: above
+          ? `gp-marker ${aboveClass}${compact ? ' gp-marker--compact' : ''}`
+          : `gp-pill ${gitClass}${textMarker ? ` gp-pill--text gp-pill--${appearance}` : ''}${compact ? ' gp-pill--compact' : ''}`,
+        'aria-label': accessibleLabel,
         onClick,
         ref: tip.bind.ref,
         ...menuProps,
-      }, [
-        h('span', { key: 'dot', className: 'gp-pill__dot', 'aria-hidden': 'true' }),
-        textMarker ? h('span', { key: 'ic', className: 'gp-pill__ic', 'aria-hidden': 'true', 'data-glyph': panelTab === 'files' ? 'repo' : 'branch' }, h(MarkerGlyph, { size: 13 })) : null,
-        h('span', { key: 'repo', className: 'gp-pill__repo' }, marker.head),
-        h('span', {
-          key: 'git',
-          className: `gp-pill__git${marker.linked ? ' gp-pill__git--fixed' : ''}`,
-          style: { minWidth: `${branchGroupCh}ch` },
-        }, [
-          '(',
-          h('span', { key: 'b', className: 'gp-pill__branch' }, marker.suffix),
-          ')',
-        ]),
-      ]),
-    }),
-    tip.render(),
-  ])
+      }, markerChildren),
+    })
+  return above
+    ? aboveRow([info, tip.render()], setWrap)
+    : h('span', { className: 'gp-pill-wrap', ref: setWrap }, [info, tip.render()])
 }

@@ -135,6 +135,10 @@ const RUNNERS = [
   // capsule chrome, keep or drop the status hues as chosen, follow the panel's
   // page with their leading glyph, and collapse to that glyph when narrow.
   'marker-style',
+  // The marker's position and content (issue #222): a quiet row above the
+  // composer card instead of the capsule row, and a branch-only label; both
+  // stay one button and one mounted marker across live preference changes.
+  'marker-position',
   // The pick survives a reload of the page (and so a hot reload of the bundle):
   // the first sample is already tagged, and only a definitive refusal deletes
   // the tab's record (ADR-0038).

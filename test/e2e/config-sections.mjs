@@ -53,8 +53,8 @@ try {
     // A current host's mirror: the appearance is a four-state value, not the
     // pre-#165 boolean. Seeding it with `plain` (not the capsule default) makes
     // the selection below prove the mirror is read, not merely defaulted.
-    const value = { markerStyle: 'plain', placement: 'all', codeWorkspace: 'off' }
-    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, placement: {} } }, value }] }, status: 'ready' }
+    const value = { markerStyle: 'plain', markerPosition: 'inline', markerContent: 'full', placement: 'all', codeWorkspace: 'off' }
+    const settings = { view: { namespaces: [{ ns: 'dbGitPanel', schema: { dict: { markerStyle: {}, markerPosition: {}, markerContent: {}, placement: {} } }, value }] }, status: 'ready' }
     const configForms = {
       describe: () => ({ getSnapshot: () => settings, subscribe: () => () => {}, ensure: async () => {} }),
       get: () => ({
@@ -155,7 +155,7 @@ try {
   const titled = m.filter((s) => s.fieldTitle !== null)
   assert.ok(titled.length >= 2)
   for (const s of titled) assert.deepEqual(s.fieldTitle, { size: 14, weight: 500 }, 'field titles are 14px/500, below the section title')
-  assert.deepEqual(m.map((s) => s.fieldCount), [4, 5, 7, 6], 'field groups per section (basic carries the Git Flow switch, repositories the session-follow, workspace-file and list-ceiling rows)')
+  assert.deepEqual(m.map((s) => s.fieldCount), [6, 5, 7, 6], 'field groups per section (basic carries the Git Flow switch and the two marker-layout rows, repositories the session-follow, workspace-file and list-ceiling rows)')
 
   // The package-folding row is a real setting, not just a count. This harness
   // binds the locale to the raw key on purpose (the CSS assertions below must
@@ -234,6 +234,57 @@ try {
   const markerWrite = await page.evaluate(() => (window.__cfgWrites ?? []).filter(([name]) => name === 'markerStyle').at(-1)?.[1] ?? null)
   assert.equal(markerWrite, 'color', 'picking colour text writes markerStyle: color')
 
+  // Issue #222: the marker's position and content are their own two-state
+  // rows, wired to the fields the host declares.
+  const markerDisplayBoot = await page.evaluate(() => {
+    const read = (title) => {
+      const heading = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === title)
+      const field = heading?.closest('.gp-cfg__field')
+      if (!field) return null
+      return {
+        buttons: [...field.querySelectorAll('.gp-seg__btn')].map((el) => el.textContent),
+        pressed: [...field.querySelectorAll('.gp-seg__btn')]
+          .filter((el) => el.getAttribute('aria-pressed') === 'true')
+          .map((el) => el.textContent),
+        hint: (field.querySelector('.gp-cfg__hint')?.textContent ?? '').trim(),
+      }
+    }
+    return {
+      position: read('cfg.markerPositionTitle'),
+      content: read('cfg.markerContentTitle'),
+    }
+  })
+  assert.deepEqual(markerDisplayBoot, {
+    position: {
+      buttons: ['cfg.markerPositionInline', 'cfg.markerPositionAbove'],
+      pressed: ['cfg.markerPositionInline'],
+      hint: 'cfg.markerPositionHint',
+    },
+    content: {
+    buttons: ['cfg.markerContentFull', 'cfg.markerContentBranch', 'cfg.markerContentRepo'],
+      pressed: ['cfg.markerContentFull'],
+      hint: 'cfg.markerContentHint',
+    },
+  }, 'the marker position and content rows select the mirrored values')
+  await page.evaluate(() => {
+    for (const [title, label] of [
+      ['cfg.markerPositionTitle', 'cfg.markerPositionAbove'],
+      ['cfg.markerContentTitle', 'cfg.markerContentBranch'],
+    ]) {
+      const heading = [...document.querySelectorAll('.gp-cfg__title')].find((el) => el.textContent === title)
+      const field = heading?.closest('.gp-cfg__field')
+      const button = [...(field?.querySelectorAll('.gp-seg__btn') ?? [])].find((el) => el.textContent === label)
+      button?.click()
+    }
+  })
+  await page.waitForTimeout(160)
+  const markerDisplayWrites = await page.evaluate(() => (window.__cfgWrites ?? [])
+    .filter(([name]) => name === 'markerPosition' || name === 'markerContent'))
+  assert.deepEqual(markerDisplayWrites, [
+    ['markerPosition', 'above'],
+    ['markerContent', 'branch'],
+  ], 'picking each marker display option writes its own field')
+
   // A host from before #165 declares only the boolean: the selector must fall
   // back to the switch that host understands instead of writing a field it
   // never declared, and say why the two text appearances are missing.
@@ -291,7 +342,11 @@ try {
     const before = read()
     field?.querySelector('input[role="switch"]')?.click()
     await new Promise((r) => setTimeout(r, 150))
-    return { before, writes: writes.slice(), after: read() }
+    return {
+      before, writes: writes.slice(), after: read(),
+      layoutTitles: [...host.querySelectorAll('.gp-cfg__title')].map((el) => el.textContent)
+        .filter((text) => text === 'cfg.markerPositionTitle' || text === 'cfg.markerContentTitle'),
+    }
   })
   assert.deepEqual(legacyMarker.before, {
     switch: true,
@@ -302,6 +357,7 @@ try {
   }, 'a pre-#165 host gets the switch it can write, with a reason for the missing text styles')
   assert.deepEqual(legacyMarker.writes, [['showInputPill', true]], 'the legacy switch writes the field that host declares')
   assert.equal(legacyMarker.after.checked, true)
+  assert.deepEqual(legacyMarker.layoutTitles, [], 'a host without the layout fields gets none of the new rows')
 
   // A migrated profile has no `markerStyle` in the mirror: the host derives off
   // from the old boolean and never writes the field. The capsule shown is a
@@ -353,6 +409,8 @@ try {
       segButtons: seg.length,
       selected: seg.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
       hints: [...(field?.querySelectorAll('.gp-cfg__hint') ?? [])].map((p) => p.textContent.trim()),
+      layoutTitles: [...host.querySelectorAll('.gp-cfg__title')].map((el) => el.textContent)
+        .filter((text) => text === 'cfg.markerPositionTitle' || text === 'cfg.markerContentTitle'),
     }
     seg.find((b) => b.textContent === 'cfg.markerPill')?.click()
     await new Promise((r) => setTimeout(r, 150))
@@ -361,6 +419,7 @@ try {
   assert.equal(migratedMarker.before.segButtons, 4, 'a migrated profile still gets the four-state selector')
   assert.deepEqual(migratedMarker.before.selected, ['cfg.markerPill'], 'the capsule is the fallback shown before a choice')
   assert.ok(migratedMarker.before.hints.includes('cfg.markerMigratedHint'), 'the form explains that the old switch still decides')
+  assert.deepEqual(migratedMarker.before.layoutTitles, [], 'a host that has markerStyle but not the layout fields gets none of the new rows')
   assert.deepEqual(migratedMarker.writes, [['markerStyle', 'pill']], 'picking the displayed capsule still writes it, so an off profile can leave off')
 
   // The session-follow switch (ADR-0041) lives in the repositories section: on

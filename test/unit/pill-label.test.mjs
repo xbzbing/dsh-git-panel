@@ -18,35 +18,35 @@ const WORKTREE = 'worktree'
 test('a primary checkout is named by its directory and branch', () => {
   assert.deepEqual(
     pillLabel('/Users/x/workspace/dsh-git-panel', 'feat/pill', 'main', DETACHED, WORKTREE),
-    { head: 'dsh-git-panel', suffix: 'feat/pill', linked: false },
+    { head: 'dsh-git-panel', suffix: 'feat/pill', linked: false, dir: 'dsh-git-panel' },
   )
 })
 
 test('a detached primary checkout keeps the detached copy inside the parentheses', () => {
   assert.deepEqual(
     pillLabel('/Users/x/workspace/dsh-git-panel', null, 'main', DETACHED, WORKTREE),
-    { head: 'dsh-git-panel', suffix: DETACHED, linked: false },
+    { head: 'dsh-git-panel', suffix: DETACHED, linked: false, dir: 'dsh-git-panel' },
   )
 })
 
 test('a host without the role field keeps the primary form', () => {
   assert.deepEqual(
     pillLabel('/Users/x/workspace/dsh-git-panel', 'main', undefined, DETACHED, WORKTREE),
-    { head: 'dsh-git-panel', suffix: 'main', linked: false },
+    { head: 'dsh-git-panel', suffix: 'main', linked: false, dir: 'dsh-git-panel' },
   )
 })
 
 test('a linked worktree is named by its branch, with the kind in the parentheses', () => {
   assert.deepEqual(
     pillLabel('/Users/x/workspace/dsh-git-panel/.agents/worktrees/fix-pill', 'feat/pill-worktree-label', 'linked', DETACHED, WORKTREE),
-    { head: 'feat/pill-worktree-label', suffix: WORKTREE, linked: true },
+    { head: 'feat/pill-worktree-label', suffix: WORKTREE, linked: true, dir: 'fix-pill' },
   )
 })
 
 test('a detached linked worktree falls back to its directory name', () => {
   assert.deepEqual(
     pillLabel('/Users/x/workspace/dsh-git-panel/.agents/worktrees/fix-pill', null, 'linked', DETACHED, WORKTREE),
-    { head: 'fix-pill', suffix: WORKTREE, linked: true },
+    { head: 'fix-pill', suffix: WORKTREE, linked: true, dir: 'fix-pill' },
   )
 })
 

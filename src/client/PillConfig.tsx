@@ -20,9 +20,10 @@ import { effortForModel, modelForProvider } from './model-route.js'
 import { selectTrigger } from './select-trigger.js'
 import { gitPanelRemoteOf, queryAs, SESSION_PLACEHOLDER } from './rpc.js'
 import type { ClientCtx, ConfigFormsFace } from './rpc.js'
-import type { ChangesViewMode, FontDelta, GitPanelPlacement, GraphStyle, MarkerStyle, ModelCatalogGroup, SuggestLanguage } from './types.js'
+import type { ChangesViewMode, FontDelta, GitPanelPlacement, GraphStyle, MarkerContent, MarkerPosition, MarkerStyle, ModelCatalogGroup, SuggestLanguage } from './types.js'
 import { readMarkerStyle } from './marker-style.js'
-import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_STYLES, REPO_LIMITS, SUGGEST_LANGUAGES, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LIMITS } from './types.js'
+import { readMarkerContent, readMarkerPosition } from './marker-display.js'
+import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_CONTENTS, MARKER_POSITIONS, MARKER_STYLES, REPO_LIMITS, SUGGEST_LANGUAGES, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LIMITS } from './types.js'
 import type { GitKey } from './locales.js'
 
 interface PillConfigProps {
@@ -70,6 +71,17 @@ const MARKER_LABEL_KEYS: Readonly<Record<MarkerStyle, GitKey>> = {
   color: 'cfg.markerColor',
   plain: 'cfg.markerPlain',
 }
+/** Button labels for the two marker positions. */
+const MARKER_POSITION_LABEL_KEYS: Readonly<Record<MarkerPosition, GitKey>> = {
+  inline: 'cfg.markerPositionInline',
+  above: 'cfg.markerPositionAbove',
+}
+/** Button labels for the three marker content modes. */
+const MARKER_CONTENT_LABEL_KEYS: Readonly<Record<MarkerContent, GitKey>> = {
+  full: 'cfg.markerContentFull',
+  branch: 'cfg.markerContentBranch',
+  repo: 'cfg.markerContentRepo',
+}
 
 /** Clamp a display value into its range, mirroring the host-side enforcement
  * (normalizeConfig floors, so the form floors too — same rounding everywhere). */
@@ -90,6 +102,8 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [pendingMarker, setPendingMarker] = useState<MarkerStyle | null>(null)
+  const [pendingMarkerPosition, setPendingMarkerPosition] = useState<MarkerPosition | null>(null)
+  const [pendingMarkerContent, setPendingMarkerContent] = useState<MarkerContent | null>(null)
   const [pendingLegacy, setPendingLegacy] = useState<boolean | null>(null)
   const [pendingPlacement, setPendingPlacement] = useState<GitPanelPlacement | null>(null)
   const [pendingComposer, setPendingComposer] = useState<boolean | null>(null)
@@ -174,6 +188,11 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // (AGENTS「工作约定」), so this window is real, not hypothetical.
   const nsSchema = view?.namespaces.find((row) => row.ns === ns)?.schema
   const canPickAppearance = nsSchema !== undefined && namespaceDeclares(nsSchema, 'markerStyle')
+  // Both layout fields shipped together with issue #222; a host that does not
+  // declare both keeps the rows out instead of offering a write it cannot store.
+  const canPickMarkerDisplay = nsSchema !== undefined
+    && namespaceDeclares(nsSchema, 'markerPosition')
+    && namespaceDeclares(nsSchema, 'markerContent')
   const canToggleLegacy = nsSchema !== undefined && namespaceDeclares(nsSchema, 'showInputPill')
   // A host from before issue #171 declares no `hideComposer`: the row stays
   // hidden rather than writing a field that host cannot store.
@@ -186,6 +205,8 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // compensates: a choice has to be writable even when it equals what the
   // fallback displays, or such a profile could never leave `off`.
   const markerStyle: MarkerStyle = pendingMarker ?? readMarkerStyle(snap?.value?.markerStyle, snap?.value?.showInputPill)
+  const markerPosition: MarkerPosition = pendingMarkerPosition ?? readMarkerPosition(snap?.value?.markerPosition)
+  const markerContent: MarkerContent = pendingMarkerContent ?? readMarkerContent(snap?.value?.markerContent)
   // Legacy two-state fallback: bound to the field that host actually declares,
   // so the choice is not silently dropped. Text appearances need the matching
   // host, and the hint below says so instead of offering a dead option.
@@ -281,7 +302,9 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
   // waiting for the next poll; `clearPending` resets that field's optimistic
   // value. A snapshot already in flight when the write lands wins the first
   // resync with pre-write values, so a second re-pull bounds that race.
-  const commitField = async (field: string, next: unknown, clearPending: () => void): Promise<void> => {
+  // Presentation-only fields that no snapshot carries (`resync: false`) are
+  // already followed through the settings mirror and need no repo re-poll.
+  const commitField = async (field: string, next: unknown, clearPending: () => void, resync = true): Promise<void> => {
     if (form === undefined) return
     setFailed(false)
     setBusy(true)
@@ -289,7 +312,7 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
       const ok = await form.set(field, next)
       clearPending()
       if (!ok) setFailed(true)
-      else resyncAfterWrite()
+      else if (resync) resyncAfterWrite()
     } catch {
       clearPending()
       setFailed(true)
@@ -306,6 +329,18 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
     if (next === markerStyle && snap?.value?.markerStyle !== undefined) return Promise.resolve()
     setPendingMarker(next)
     return commitField('markerStyle', next, () => setPendingMarker(null))
+  }
+
+  const setMarkerPosition = (next: MarkerPosition): Promise<void> => {
+    if (next === markerPosition) return Promise.resolve()
+    setPendingMarkerPosition(next)
+    return commitField('markerPosition', next, () => setPendingMarkerPosition(null), false)
+  }
+
+  const setMarkerContent = (next: MarkerContent): Promise<void> => {
+    if (next === markerContent) return Promise.resolve()
+    setPendingMarkerContent(next)
+    return commitField('markerContent', next, () => setPendingMarkerContent(null), false)
   }
 
   const setLegacyShown = (next: boolean): Promise<void> => {
@@ -740,6 +775,28 @@ export function PillConfig({ ctx, t }: PillConfigProps): JSX.Element {
       h('p', { key: 'hint', className: 'gp-cfg__hint' },
         t(canPickAppearance || !canToggleLegacy ? 'cfg.hint' : 'cfg.markerLegacyHint')),
     ]),
+    canPickMarkerDisplay
+      ? field('markerpos', [
+        h('h3', { key: 'markerpostitle', className: 'gp-cfg__title' }, t('cfg.markerPositionTitle')),
+        h('div', {
+          key: 'markerposseg', className: 'gp-seg gp-cfg__seg', role: 'group',
+          'aria-label': t('cfg.markerPositionTitle'),
+        }, segButtons<MarkerPosition>([...MARKER_POSITIONS], markerPosition, (v) => { void setMarkerPosition(v) },
+          (v) => t(MARKER_POSITION_LABEL_KEYS[v]), busy || snap?.writable === false)),
+        h('p', { key: 'markerposhint', className: 'gp-cfg__hint' }, t('cfg.markerPositionHint')),
+      ])
+      : null,
+    canPickMarkerDisplay
+      ? field('markercontent', [
+        h('h3', { key: 'markercontenttitle', className: 'gp-cfg__title' }, t('cfg.markerContentTitle')),
+        h('div', {
+          key: 'markercontentseg', className: 'gp-seg gp-cfg__seg', role: 'group',
+          'aria-label': t('cfg.markerContentTitle'),
+        }, segButtons<MarkerContent>([...MARKER_CONTENTS], markerContent, (v) => { void setMarkerContent(v) },
+          (v) => t(MARKER_CONTENT_LABEL_KEYS[v]), busy || snap?.writable === false)),
+        h('p', { key: 'markercontenthint', className: 'gp-cfg__hint' }, t('cfg.markerContentHint')),
+      ])
+      : null,
     field('edit', [
       h('h3', { key: 'edittitle', className: 'gp-cfg__title' }, t('cfg.fileEditTitle')),
       h('label', { key: 'editrow', className: 'gp-cfg__row' }, [

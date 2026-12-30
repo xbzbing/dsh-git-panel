@@ -1,9 +1,10 @@
 /**
  * dsh-git-panel client half — Cordis apply.
  *
- * Registers three slots:
+ * Registers four slots:
  *   conversation.view (order 30)   → the Git panel (Overview / Changes tabs)
  *   conversation.input.left        → the zsh-style Git branch marker pill
+ *   conversation.input.dock        → the same marker on its quiet row above the composer
  *   plugins.bundle.config          → the detail-page config form (markerStyle)
  * Dictionaries for every DSH language are registered under the `dbGitPanel`
  * namespace (English is the fallback for any other locale); the
@@ -21,7 +22,8 @@ import { DICTIONARIES } from './locale-dicts.js'
 import { bindContext, disposeAll, refreshCheckoutLists, resyncAll } from './registry.js'
 import { watchWorkspaceEnvironment } from './workspace-env-watch.js'
 import { Panel } from './Panel.js'
-import { GitPill } from './GitPill.js'
+import { MarkerSlot } from './marker-slot.js'
+import { readMarkerDisplayFromConfig, resetMarkerDisplay, setMarkerDisplay, watchMarkerDisplay } from './marker-display.js'
 import { PillConfig } from './PillConfig.js'
 import { registerSidebarTab, sidebarRegistry } from './sidebar.js'
 import { mountGitMenus } from './menu-mount.js'
@@ -34,6 +36,7 @@ import type { ClientCtx } from './rpc.js'
 import type { GitKey } from './locales.js'
 import type { UseContextMenu } from './menu-types.js'
 import type { UseProjection } from './follow-checkout.js'
+import type { MarkerPosition } from './types.js'
 
 /**
  * `plugins.bundle.config` keys: the bundle identity is the install dep key —
@@ -67,6 +70,11 @@ function apply(ctx: ClientCtx): void {
   const doc = typeof document === 'undefined' ? undefined : document
   applyHideComposerFlag(doc, readHideComposerFromConfig(ctx))
   const stopWatchingComposer = watchHideComposer(ctx, (hidden) => { applyHideComposerFlag(doc, hidden) })
+  // The marker's position and content are client presentation preferences,
+  // read from the same mirror. The two slot surfaces share this store: only
+  // the one matching the current position mounts a GitPill.
+  setMarkerDisplay(readMarkerDisplayFromConfig(ctx))
+  const stopWatchingMarkerDisplay = watchMarkerDisplay(ctx, setMarkerDisplay)
 
   ctx.effect(() => ctx.locale.register(NS, DICTIONARIES) ?? undefined, 'dsh-git-panel: dictionaries')
   const t = ctx.locale.bind(NS) as (key: GitKey, params?: Record<string, string | number>) => string
@@ -158,12 +166,23 @@ function apply(ctx: ClientCtx): void {
     resyncAll()
   })
 
-  // inputBar zsh-style git marker.
+  // Input-bar zsh-style git marker, with an alternative quiet row above the
+  // composer card (issue #222). Both registrations exist on every supported
+  // DSH version; the shared preference store picks which one renders, so a
+  // position change moves the single pill rather than mounting a second one.
+  const markerComponent = (surface: MarkerPosition) =>
+    (props: { sessionId?: string; useContextMenu?: UseContextMenu; useProjection?: UseProjection }) =>
+      h(MarkerSlot, {
+        surface, ctx, t,
+        sessionId: props.sessionId, useContextMenu: props.useContextMenu, useProjection: props.useProjection,
+      })
   track(ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
     { name: 'conversation.input.left', id: 'git-panel-pill', order: 100, locale: NS },
-    (props: { sessionId?: string; useContextMenu?: UseContextMenu; useProjection?: UseProjection }) => h(GitPill, {
-      ctx, sessionId: props.sessionId, t, useContextMenu: props.useContextMenu, useProjection: props.useProjection,
-    }),
+    markerComponent('inline'),
+  )))
+  track(ctx.slots.inject('conversation.input.dock', () => ctx.slots.register(
+    { name: 'conversation.input.dock', id: 'git-panel-pill', order: 30, locale: NS },
+    markerComponent('above'),
   )))
 
   // Plugin detail page config form (the openviking-manager pattern): only an
@@ -190,10 +209,15 @@ function apply(ctx: ClientCtx): void {
       if (typeof off === 'function') off()
       stopWatching()
       stopWatchingComposer()
+      stopWatchingMarkerDisplay()
       applyHideComposerFlag(doc, false)
       unmountTab()
       unmountSidebar()
       for (const d of disposers.splice(0)) { try { d() } catch { /* ignore */ } }
+      // Reset only after the slot registrations are released, so a still
+      // mounted MarkerSlot cannot briefly render the default inline marker
+      // during teardown.
+      resetMarkerDisplay()
       disposeAll()
       disposeMenuOwners()
     }

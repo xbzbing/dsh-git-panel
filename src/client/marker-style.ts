@@ -1,8 +1,8 @@
 /**
  * The input-bar marker's appearance (issue #165): `off` hides it, `pill` is the
  * bordered capsule, `color` keeps the status colours but drops the chrome, and
- * `plain` shows neutral text. Only the two text appearances render the leading
- * icon.
+ * `plain` shows neutral text. In the inline marker only the two text appearances
+ * render the leading icon; the above-composer row always shows it.
  *
  * The host is the single source of the preference, but three callers read it
  * from different shapes — the snapshot (`markerStyle`), the settings form, and

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 export function assertPanelResults(out, realInput, errors) {
   assert.equal(out.error, undefined, out.error)
-  assert.deepEqual(out.slots.sort(), ['conversation.input.left', 'conversation.view', 'plugins.bundle.config'])
+  assert.deepEqual(out.slots.sort(), ['conversation.input.dock', 'conversation.input.left', 'conversation.view', 'plugins.bundle.config'])
   assert.equal(out.pillHasDirty, true, 'dirty pill shows the orange git class')
   assert.equal(out.viewOrder, 30, 'panel is ordered after Chat/Trajectory')
   assert.equal(out.tabCount, 3, 'three sub-tabs')

@@ -1,8 +1,9 @@
 /**
  * This plugin's volatile config projection, read from the settings mirror.
  *
- * Client presentation preferences — where the panel is mounted (`placement`)
- * and whether the Git tab hides the composer (`hideComposer`) — are
+ * Client presentation preferences — where the panel is mounted (`placement`),
+ * whether the Git tab hides the composer (`hideComposer`), and the marker's
+ * position/content (`markerPosition` / `markerContent`) — are
  * not session state: they must resolve before a session exists and stay live
  * when the profile is edited from another window. The settings host resolves
  * this namespace's schema defaults into the mirror, so a host that has already
@@ -66,7 +67,7 @@ export function readConfigValue(ctx: ClientCtx): Record<string, unknown> | undef
  *   first answer or when the plugin namespace is absent).
  * @returns a function that stops following.
  */
-export function watchConfigValue(
+function watchConfigValue(
   ctx: ClientCtx,
   onChange: (value: Record<string, unknown> | undefined) => void,
 ): () => void {
@@ -100,5 +101,35 @@ export function watchConfigValue(
   return () => {
     stopped = true
     try { unsubscribe?.() } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Follow one derived preference decoded from the plugin's config value.
+ *
+ * `decode` must be total (missing or unknown fields fall back to defaults) and
+ * `same` compares two decoded values, so an unrelated config change never
+ * reports. The current value is read once up front; a caller that also needs
+ * the initial value published elsewhere (the marker's shared store) seeds it
+ * with `readConfigValue` before watching.
+ */
+export function watchDerivedConfig<T>(
+  ctx: ClientCtx,
+  decode: (value: Record<string, unknown> | undefined) => T,
+  same: (a: T, b: T) => boolean,
+  onChange: (next: T) => void,
+): () => void {
+  let current = decode(readConfigValue(ctx))
+  let stopped = false
+  const stop = watchConfigValue(ctx, (value) => {
+    if (stopped) return
+    const next = decode(value)
+    if (same(next, current)) return
+    current = next
+    onChange(next)
+  })
+  return () => {
+    stopped = true
+    stop()
   }
 }

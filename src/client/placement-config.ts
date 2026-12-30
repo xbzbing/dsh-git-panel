@@ -8,7 +8,7 @@
  * value, and the caller keeps the default until the answer arrives.
  */
 import { normalizePlacement } from './placement.js'
-import { readConfigValue, watchConfigValue } from './settings-mirror.js'
+import { readConfigValue, watchDerivedConfig } from './settings-mirror.js'
 import type { ClientCtx } from './rpc.js'
 import type { GitPanelPlacement } from './types.js'
 
@@ -36,17 +36,5 @@ export function readPlacementFromConfig(ctx: ClientCtx): GitPanelPlacement {
  * @returns a function that stops following.
  */
 export function watchPlacement(ctx: ClientCtx, onChange: (next: GitPanelPlacement) => void): () => void {
-  let current = readPlacementFromConfig(ctx)
-  let stopped = false
-  const stop = watchConfigValue(ctx, (value) => {
-    if (stopped) return
-    const next = placementOf(value)
-    if (next === current) return
-    current = next
-    onChange(next)
-  })
-  return () => {
-    stopped = true
-    stop()
-  }
+  return watchDerivedConfig(ctx, placementOf, (a, b) => a === b, onChange)
 }

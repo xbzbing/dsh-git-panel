@@ -59,7 +59,8 @@ export const MARKER_STYLES = ['off', 'pill', 'color', 'plain'] as const
  * Input-bar marker appearance (issue #165): `off` hides it (the Git tab keeps
  * its status dot), `pill` is the bordered capsule, `color` drops the capsule
  * chrome but keeps the repo/branch colours, `plain` drops the colours too.
- * Only `color` / `plain` render the leading context icon.
+ * In the inline marker only `color` / `plain` render the leading context icon;
+ * the above-composer row always shows it.
  */
 export type MarkerStyle = (typeof MARKER_STYLES)[number]
 
@@ -67,6 +68,34 @@ export type MarkerStyle = (typeof MARKER_STYLES)[number]
 const MARKER_STYLE_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_STYLES)
 export function isMarkerStyle(value: unknown): value is MarkerStyle {
   return MARKER_STYLE_SET.has(value)
+}
+
+/**
+ * Where the input marker renders: inside the composer toolbar (`inline`, the
+ * original position) or on its own quiet row above the composer card
+ * (`above`). The value list is shared by both halves so the schema, the
+ * settings form and the wire-free client store cannot drift apart.
+ */
+export const MARKER_POSITIONS = ['inline', 'above'] as const
+export type MarkerPosition = (typeof MARKER_POSITIONS)[number]
+
+const MARKER_POSITION_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_POSITIONS)
+export function isMarkerPosition(value: unknown): value is MarkerPosition {
+  return MARKER_POSITION_SET.has(value)
+}
+
+/**
+ * What the marker names: both halves (`full`, the original `<repo> (<branch>)`
+ * reading), only the branch (`branch`), or only the checkout directory
+ * (`repo`). A linked worktree already names the checkout by its branch, so its
+ * `(worktree)` kind suffix stays in the full and branch modes.
+ */
+export const MARKER_CONTENTS = ['full', 'branch', 'repo'] as const
+export type MarkerContent = (typeof MARKER_CONTENTS)[number]
+
+const MARKER_CONTENT_SET: ReadonlySet<unknown> = new Set<unknown>(MARKER_CONTENTS)
+export function isMarkerContent(value: unknown): value is MarkerContent {
+  return MARKER_CONTENT_SET.has(value)
 }
 
 /**

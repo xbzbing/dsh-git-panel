@@ -59,7 +59,7 @@
 | [ADR-0041](0041-follow-session-worktree.md) | 跟随会话的实时工作目录，只在同一仓库的检出之间切换 | 数据流 |
 | [ADR-0042](0042-unified-change-blocks.md) | 统一差异按连续变更块先删后增，增删底色覆盖整块 | UI |
 | [ADR-0043](0043-word-emphasis-heuristic.md) | 词级强调采用保守的 60% 启发式 | UI |
-| [ADR-0044](0044-marker-appearances.md) | 输入框标记四档外观，外观只分 CSS 类，旧配置靠 schema 无默认值迁移 | UI |
+| [ADR-0044](0044-marker-appearances.md) | 输入框标记四档外观与位置/内容偏好，外观只分 CSS 类，旧配置靠 schema 无默认值迁移 | UI |
 | [ADR-0045](0045-files-git-status-decoration.md) | 文件浏览的 Git 状态装饰只读共享快照，不新增状态查询 | UI |
 | [ADR-0046](0046-file-source-line-changes.md) | 文件源码行旁只读标记相对 HEAD 的净变更 | 数据流 |
 | [ADR-0047](0047-explicit-single-tag-push.md) | 从标签行显式推送单个标签，不依赖分支状态 | 安全 |
