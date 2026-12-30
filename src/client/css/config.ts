@@ -102,6 +102,9 @@ export const CSS = `
  * the linked worktree suffix stays fixed. Click, tooltip and context menu are
  * unchanged. */
 .gp-marker-line{box-sizing:border-box;display:flex;align-items:center;width:100%;padding:0 var(--dsh-composer-side-clearance,16px);margin-bottom:calc(0px - var(--dsh-composer-stack-gap,6px) - var(--dsw-radius-panel,20px))}
+/* The hero composer overrides the stack gap to 8px without changing the
+ * variable, so cancel the real gap there to keep the visible strip at 32px. */
+[data-content-phase="hero"] .gp-marker-line{margin-bottom:calc(0px - 8px - var(--dsw-radius-panel,20px))}
 .gp-marker-line__inner{box-sizing:border-box;display:flex;align-items:center;width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto;min-width:0;padding:4px 8px calc(4px + var(--dsw-radius-panel,20px)) 12px;border-radius:var(--dsw-radius-panel,20px) var(--dsw-radius-panel,20px) 0 0;background:color-mix(in srgb,var(--dsw-alias-bg-module-platform) 80%,transparent);backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%))}
 .gp-marker-line .gp-info-tip-anchor{display:flex;flex:0 1 auto;min-width:0;max-width:100%}
 .gp-marker{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;height:24px;overflow:hidden;padding:0 8px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);font-weight:400;line-height:calc(18px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;text-align:left;cursor:pointer}
