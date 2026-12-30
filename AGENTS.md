@@ -59,6 +59,7 @@
 
 - 仓库行以检出自身命名（linked worktree 用分支名，`folders[].name` 优先）；灰行是 host 选择器的完整相对路径（工作区自身 checkout 为空，禁用行换成原因）；当前行的分支取快照，并在行名、折叠头、搜索三处同源，不能等下一次扫描。
 - 输入栏标记按检出类型命名，依据快照的 `checkoutRole`：主检出 `<仓库名> (<分支>)`（游离 HEAD 用 `pill.detached`），linked worktree `<分支> (worktree)`（分支缺失回落到目录名，游离时提示里补 `pill.detached`）；旧 host 缺该字段按主检出显示。长名两半都可省略，括号内不得为空：分支组的下限是「括号 + 分支文本」，按文本长度算且封顶 6ch，不得给分支单独加更大下限（短分支会在括号里多出留白）。
+- 标记的位置与内容（ADR-0044 补充）：`markerPosition` / `markerContent` 是客户端表现偏好，与 `placement` / `hideComposer` 一样从设置镜像读取，不进快照；host schema 声明 volatile 字段，旧 host 缺字段时回退 `inline` / `full`、设置页隐藏。两个插槽都注册，但共享 store 只挂载与位置匹配的一个 `GitPill`（切换位置是一次卸载+挂载，不常驻双份订阅，可能多一次 `repo-list` 重扫）；`above` 渲染在 `conversation.input.dock`，用独立的 DSH 次级信息样式（透明按钮、`--dsw-radius-sm`、平台次级字号减 1px 即默认 12px、基础色 label-tertiary、悬停时底色 hover 且主文本提到 label-secondary、图标与后缀保持 tertiary、状态用圆点），不复用胶囊也不折叠成圆点，始终显示跟随面板当前页的图标；外层按 `--dsh-composer-side-clearance` 内距、内层按 `--dsh-composer-card-max-width` 对齐输入卡片（embedded 变体也成立）；胶囊 / 彩色文本 / 纯文本只作用于 `inline`，`off` 在两个位置都隐藏标记；`branch` 对主检出去掉仓库名和括号、保留括号内分支，linked worktree 保留不可压缩的 `(worktree)`；`above` 主检出的括号在截断文本之外并沿用分支组下限（括号 + 分支文本，封顶 6ch），括号内不得为空；可访问名保留完整标签，悬停提示保留完整仓库路径与状态，右键菜单提供复制根路径/分支名。
 - 使用 dsh 主题变量，不硬编码颜色；布局判定、断点和三档规则以 ADR-0023 与 `panel-fit.ts` 为准。手机判定必须同时满足 `(pointer: coarse)`；只有 `isCramped` 才隐藏内容。
 - `repoSwitching` 时不要自动夹取页签或回落到 files-only；选中页签同时加入 `visited`。带 `aria-controls` 的控件必须渲染对应 `role="tabpanel"`。
 - 弹窗统一复用 `ops-modals.tsx` 和 `dialog-focus.ts`；每个浮层声明 `data-gp-overlay`，在途操作禁用 Escape / backdrop。

@@ -8,7 +8,8 @@
  *  - client: the bundle is a window.__ModuleLoader__.load({ id, factory })
  *    registration whose factory returns { apply, inject }, inject declares
  *    only the services apply() uses, and apply() registers both the
- *    conversation.view panel and the conversation.input.left marker.
+ *    conversation.view panel and the marker's two slots (conversation.input.left
+ *    and conversation.input.dock).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -48,6 +49,20 @@ test('hideComposer is declared volatile with an off default', () => {
   assert.ok(field !== undefined, 'the config schema declares hideComposer')
   assert.equal(field.meta.volatile, true, 'the settings host only projects volatile fields')
   assert.equal(field.meta.default, false, 'the switch is off unless the profile opts in')
+})
+
+test('markerPosition and markerContent are declared volatile with the toolbar defaults', () => {
+  // The settings mirror projects only volatile fields: dropping `.volatile()`
+  // (or renaming a key) would hide the rows and the live preference with every
+  // other test still green. The defaults keep the original toolbar marker.
+  const position = host.default.Config.dict.markerPosition
+  const content = host.default.Config.dict.markerContent
+  assert.ok(position !== undefined, 'the config schema declares markerPosition')
+  assert.ok(content !== undefined, 'the config schema declares markerContent')
+  assert.equal(position.meta.volatile, true, 'markerPosition is projected into the settings mirror')
+  assert.equal(content.meta.volatile, true, 'markerContent is projected into the settings mirror')
+  assert.equal(position.meta.default, 'inline', 'the default position stays in the input bar')
+  assert.equal(content.meta.default, 'full', 'the default content stays repository + branch')
 })
 
 // The host publishes its endpoints through typert's SRC reflection: the Gateway
@@ -206,7 +221,7 @@ test('client factory returns a plugin with apply + inject', () => {
   assert.deepEqual([...plugin.inject].sort(), ['connection', 'locale', 'slots'])
 })
 
-test('apply registers the conversation.view panel and input.left marker', () => {
+test('apply registers the conversation.view panel and both marker slots', () => {
   const handoff = loadClient()
   const plugin = handoff.factory(sandboxRequire())
   const registered = []
@@ -225,6 +240,7 @@ test('apply registers the conversation.view panel and input.left marker', () => 
   plugin.apply(ctx)
   assert.ok(registered.includes('conversation.view'), 'panel slot registered')
   assert.ok(registered.includes('conversation.input.left'), 'marker slot registered')
+  assert.ok(registered.includes('conversation.input.dock'), 'above-composer marker slot registered')
   // The two halves meet on one name: the client registers its dictionaries
   // (and prefixes every RPC endpoint) with the host's service key.
   assert.deepEqual([...new Set(namespaces)], [host.SERVICE_KEY], 'client namespace equals the host service key')

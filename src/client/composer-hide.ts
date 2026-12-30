@@ -14,7 +14,7 @@
  * (approval / user question / plan review): those are the only way to answer a
  * waiting agent, so they must never be hidden.
  */
-import { readConfigValue, watchConfigValue } from './settings-mirror.js'
+import { readConfigValue, watchDerivedConfig } from './settings-mirror.js'
 import type { ClientCtx } from './rpc.js'
 
 /** Plugin config field; absent on hosts that predate issue #171. */
@@ -35,19 +35,7 @@ export function readHideComposerFromConfig(ctx: ClientCtx): boolean {
 
 /** Follow the preference; the first answer and every later change arrive here. */
 export function watchHideComposer(ctx: ClientCtx, onChange: (hidden: boolean) => void): () => void {
-  let current = readHideComposerFromConfig(ctx)
-  let stopped = false
-  const stop = watchConfigValue(ctx, (value) => {
-    if (stopped) return
-    const next = hideComposerFromValue(value?.[HIDE_COMPOSER_FIELD])
-    if (next === current) return
-    current = next
-    onChange(next)
-  })
-  return () => {
-    stopped = true
-    stop()
-  }
+  return watchDerivedConfig(ctx, (value) => hideComposerFromValue(value?.[HIDE_COMPOSER_FIELD]), (a, b) => a === b, onChange)
 }
 
 /**

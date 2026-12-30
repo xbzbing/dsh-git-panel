@@ -1,5 +1,5 @@
 /**
- * 输入栏 pill / 插件配置表单 / tab 状态圆点 / 悬浮提示面板。
+ * 输入栏 pill（含输入卡片上方的 quiet marker）/ 插件配置表单 / tab 状态圆点 / 悬浮提示面板。
  *
  * 层叠顺序即本文件的挂载顺序（见 styles.ts 的 CSS_PARTS）：写在后面的模块
  * 覆盖前面的，同一模块内越靠后的规则越优先。要让新规则赢过某条既有规则，
@@ -32,6 +32,9 @@ export const CSS = `
 /* A worktree's parentheses hold the fixed kind word, not a branch: shrinking
  * them would cut it (wor...), so the name takes the whole overflow instead. */
 .gp-pill__git--fixed{flex:none}
+/* Branch-only primary checkout: the single remaining span needs no parentheses
+ * floor, so a short branch never reserves empty space inside the capsule. */
+.gp-pill__git--solo{min-width:0}
 .gp-pill--synced .gp-pill__git{color:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-pill--dirty .gp-pill__git{color:var(--dsw-alias-state-warn-primary,#e0982e)}
 .gp-pill--synced .gp-pill__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
@@ -75,6 +78,37 @@ export const CSS = `
 /* Same specificity as the dot rule above (0,3,0), so this one wins purely by
  * coming later — keep the two in this order. */
 .gp-pill--plain.gp-pill--compact .gp-pill__dot{display:none}
+
+/* Above-composer marker (issue #222). Not a capsule: it takes no border, fill
+ * or full rounding and borrows the platform's quiet composer-strip language
+ * (ContextMeter trigger): a transparent trigger, 8px inset, radius-sm, the
+ * platform's secondary font size minus 1px (12px at the default scale), base
+ * label-tertiary and a soft hover fill that lifts the main text (head) to
+ * label-secondary while the icon and suffix stay tertiary.
+ * The outer row mirrors InputBar's root padding, and the inner row uses the
+ * card max-width inside that content box, so its width equals the input card
+ * in both the normal and embedded composer layouts (the percentage in
+ * --dsh-composer-card-max-width resolves against the same content box there).
+ * The 4px inner inset plus the trigger's 8px inset keeps the icon and text
+ * clear of the card edge, matching the quiet triggers' inset. The status is a
+ * small dot (text colours never carry the state here); a linked worktree's
+ * kind suffix is fixed so it can never be truncated. */
+.gp-marker-line{box-sizing:border-box;display:flex;align-items:center;width:100%;padding:0 var(--dsh-composer-side-clearance,16px)}
+.gp-marker-line__inner{box-sizing:border-box;display:flex;align-items:center;width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto;padding:0 4px}
+.gp-marker-line .gp-info-tip-anchor{flex:0 1 auto;min-width:0;max-width:100%}
+.gp-marker{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-weight:400;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;text-align:left;cursor:pointer}
+@media (hover:hover){button.gp-marker:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
+.gp-marker:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.gp-marker__ic{display:inline-flex;flex:none;align-items:center;color:var(--dsw-alias-label-tertiary)}
+.gp-marker__ic svg{display:block}
+.gp-marker__head{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-marker__suffix{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.gp-marker__suffix-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-marker__suffix--fixed{flex:none}
+.gp-marker__dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}
+.gp-marker--synced .gp-marker__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
+.gp-marker--dirty .gp-marker__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
+.gp-marker--degraded{color:var(--dsw-alias-label-tertiary);cursor:default}
 
 /* plugin detail config form (plugins.bundle.config slot body) — three tiers:
  * 16px/600 section titles, 14px/500 field titles over 14px labels, 13px hints.

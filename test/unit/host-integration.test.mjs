@@ -367,6 +367,33 @@ test('placement config normalizes and unwraps volatile refs', () => {
   assert.equal(normalizeConfig({ placement: { get: () => 'sidebar' } }).placement, 'sidebar')
 })
 
+test('marker position and content normalize without joining the snapshot', async () => {
+  // Client presentation preferences, like hideComposer: the schema validates
+  // them and the mirror carries them, but repo state must not grow fields here.
+  assert.equal(normalizeConfig({}).markerPosition, 'inline')
+  assert.equal(normalizeConfig({}).markerContent, 'full')
+  assert.equal(normalizeConfig({ markerPosition: 'above' }).markerPosition, 'above')
+  assert.equal(normalizeConfig({ markerPosition: 'inline' }).markerPosition, 'inline')
+  assert.equal(normalizeConfig({ markerPosition: 'below' }).markerPosition, 'inline')
+  assert.equal(normalizeConfig({ markerPosition: 42 }).markerPosition, 'inline')
+  assert.equal(normalizeConfig({ markerPosition: { get: () => 'above' } }).markerPosition, 'above')
+  assert.equal(normalizeConfig({ markerContent: 'branch' }).markerContent, 'branch')
+  assert.equal(normalizeConfig({ markerContent: 'full' }).markerContent, 'full')
+  assert.equal(normalizeConfig({ markerContent: 'repo' }).markerContent, 'full')
+  assert.equal(normalizeConfig({ markerContent: { get: () => 'branch' } }).markerContent, 'branch')
+  assert.equal('markerPosition' in DEFAULT_CONFIG, true)
+  assert.equal('markerContent' in DEFAULT_CONFIG, true)
+  const resolve = (raw) => plugin.Config['~standard'].validate(raw).value
+  assert.equal(normalizeConfig(resolve({ markerPosition: 'above' })).markerPosition, 'above', 'the schema resolves the volatile ref')
+  assert.equal(normalizeConfig(resolve({ markerContent: 'branch' })).markerContent, 'branch', 'the schema resolves the volatile ref')
+  assert.equal(normalizeConfig(resolve({})).markerPosition, 'inline', 'absent means the toolbar position')
+  assert.equal(normalizeConfig(resolve({})).markerContent, 'full', 'absent means the full label')
+  const snap = await snapshotForSession(deps(), { ...DEFAULT_CONFIG, markerPosition: 'above', markerContent: 'branch' }, SID)
+  assert.equal(snap.ok, true)
+  assert.equal('markerPosition' in snap.value, false, 'the position preference does not ride the snapshot')
+  assert.equal('markerContent' in snap.value, false, 'the content preference does not ride the snapshot')
+})
+
 test('maxBytes config clamps into the range shared with the shipped row', () => {
   // The cap doubles as the per-command stdout cap and the image payload cap, so
   // both ends are bounded: a huge value collects that much into the host per

@@ -16,8 +16,8 @@ import type { WorkspaceEnvironmentInfo } from './environment.js'
 import { checkoutGitDir, isOwnCheckout, parseWorktreePorcelain, worktreeCheckouts } from './worktrees.js'
 import type { WorktreeCheckout, WorktreeInfo } from './worktrees.js'
 import { FLOW_WORKTREE_POOL, MAX_BYTES_LIMITS, REPO_LIMITS, SUGGEST_LANGUAGE_DEFAULT, SUGGEST_LANGUAGES, SUGGEST_LIMITS, SUGGEST_PROMPT_MAX_BYTES, FULL_CHANGES_MAX } from './types.js'
-import type { ChangesViewMode, DiffViewMode, FontDelta, GraphStyle, GitChange, GitCommit, GitErrorCode, GitPanelPlacement, GitRemote, GitRepoEntry, GitRepoList, GitSnapshot, GitSnapshotResult, MarkerStyle, SuggestLanguage, TruncationReason, WorktreeStats } from './types.js'
-import { isMarkerStyle } from './types.js'
+import type { ChangesViewMode, DiffViewMode, FontDelta, GraphStyle, GitChange, GitCommit, GitErrorCode, GitPanelPlacement, GitRemote, GitRepoEntry, GitRepoList, GitSnapshot, GitSnapshotResult, MarkerContent, MarkerPosition, MarkerStyle, SuggestLanguage, TruncationReason, WorktreeStats } from './types.js'
+import { isMarkerContent, isMarkerPosition, isMarkerStyle } from './types.js'
 
 export interface GitPanelConfig {
   readonly timeoutMs: number
@@ -60,6 +60,13 @@ export interface GitPanelConfig {
   readonly codeWorkspace: string
   /** Appearance of the input-bar git marker (issue #165). */
   readonly markerStyle: MarkerStyle
+  /** Where the marker renders: in the composer toolbar or on its own row
+   * above the composer card. Client presentation only (the client reads it
+   * from the settings mirror); the host keeps the default and validation. */
+  readonly markerPosition: MarkerPosition
+  /** What the marker names: the repository and branch, or only the branch.
+   * Client presentation only, same path as `markerPosition`. */
+  readonly markerContent: MarkerContent
   /** Whether the Git Flow entries show in the branch list. The actions stay
    * available to the host either way; this only hides the entry (see the About
    * dialog's switch-off, which reports how to turn it back on). */
@@ -115,6 +122,8 @@ export const DEFAULT_CONFIG: GitPanelConfig = {
   filesBlame: true,
   codeWorkspace: 'off',
   markerStyle: 'pill',
+  markerPosition: 'inline',
+  markerContent: 'full',
   flowEnabled: true,
   placement: 'all',
   hideComposer: false,
@@ -186,6 +195,8 @@ export function normalizeConfig(raw: unknown): GitPanelConfig {
     markerStyle: chosenStyle === undefined
       ? (legacyShown ? 'pill' : 'off')
       : readMarkerStyle(chosenStyle, 'pill'),
+    markerPosition: readMarkerPosition(c.markerPosition, DEFAULT_CONFIG.markerPosition),
+    markerContent: readMarkerContent(c.markerContent, DEFAULT_CONFIG.markerContent),
     flowEnabled: readBool(c.flowEnabled, DEFAULT_CONFIG.flowEnabled),
     placement: readPlacement(c.placement, DEFAULT_CONFIG.placement),
     hideComposer: readBool(c.hideComposer, DEFAULT_CONFIG.hideComposer),
@@ -228,6 +239,18 @@ export function readPlacement(value: unknown, fallback: GitPanelPlacement): GitP
 export function readMarkerStyle(value: unknown, fallback: MarkerStyle): MarkerStyle {
   const raw = unwrapVolatile(value)
   return isMarkerStyle(raw) ? raw : fallback
+}
+
+/** Read the marker-position field, unwrapping a schemastery volatile ref. */
+export function readMarkerPosition(value: unknown, fallback: MarkerPosition): MarkerPosition {
+  const raw = unwrapVolatile(value)
+  return isMarkerPosition(raw) ? raw : fallback
+}
+
+/** Read the marker-content field, unwrapping a schemastery volatile ref. */
+export function readMarkerContent(value: unknown, fallback: MarkerContent): MarkerContent {
+  const raw = unwrapVolatile(value)
+  return isMarkerContent(raw) ? raw : fallback
 }
 
 /**

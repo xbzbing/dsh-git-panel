@@ -13,6 +13,7 @@
  * about, so neither derives from the other at runtime.
  */
 import { baseName } from './path-name.js'
+import type { MarkerContent } from './types.js'
 
 /** The label halves, plus whether the checkout is a linked worktree. */
 export interface PillLabel {
@@ -47,4 +48,29 @@ export function pillLabel(
   // identity left (and `git worktree add` tends to name it after the branch
   // anyway), so the kind stays the suffix.
   return { head: branch ?? name, suffix: worktree, linked: true }
+}
+
+/** The two visible halves after applying the content preference. */
+export interface PillParts {
+  /** Text before the parentheses (or the whole label when `suffix` is null). */
+  readonly head: string
+  /** Text inside the parentheses; null when the content mode has no suffix. */
+  readonly suffix: string | null
+}
+
+/**
+ * Apply `markerContent` to the full label.
+ *
+ * `full` keeps both halves. `branch` drops the repository name from a primary
+ * checkout and makes the branch (or the detached label) the whole marker; a
+ * linked worktree's `head` is its branch when one is checked out and its
+ * directory name on a detached HEAD, while its `(worktree)` suffix names the
+ * checkout kind rather than the repository, so both linked halves stay in
+ * place. The caller's accessible name still comes from the full label, not
+ * from what was shortened visibly.
+ */
+export function pillParts(label: PillLabel, content: MarkerContent): PillParts {
+  if (content === 'full') return { head: label.head, suffix: label.suffix }
+  if (label.linked) return { head: label.head, suffix: label.suffix }
+  return { head: label.suffix, suffix: null }
 }

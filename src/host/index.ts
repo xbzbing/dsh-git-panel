@@ -23,8 +23,8 @@ import { sessionModelReader } from './session-model.js'
 import type { CodeWorkspaceCacheEntry } from './code-workspace.js'
 import { workspaceEnvironmentReader } from './environment.js'
 import { checkLatestVersion, readVersionInfo } from './version.js'
-import type { GitActionRequest, GitActionResult, GitOpenFileRequest, GitOpenFileResult, GitQueryRequest, GitQueryResponse, GitSnapshotRequest, GitSnapshotResult, GitSuggestRequest, GitSuggestResult, GitVersionInfo, GitVersionRequest, GitWriteFileRequest, GitWriteFileResult, MarkerStyle } from './types.js'
-import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_STYLES } from './types.js'
+import type { GitActionRequest, GitActionResult, GitOpenFileRequest, GitOpenFileResult, GitQueryRequest, GitQueryResponse, GitSnapshotRequest, GitSnapshotResult, GitSuggestRequest, GitSuggestResult, GitVersionInfo, GitVersionRequest, GitWriteFileRequest, GitWriteFileResult, MarkerContent, MarkerPosition, MarkerStyle } from './types.js'
+import { EDITABLE_EXTENSIONS, EDITABLE_FILENAMES, MARKER_CONTENTS, MARKER_POSITIONS, MARKER_STYLES } from './types.js'
 
 export type {
   GitSnapshot, GitSnapshotResult, GitSnapshotRequest, GitFailure, GitCommit, GraphCommit, GitRef,
@@ -48,6 +48,14 @@ const MARKER_STYLE_LABELS: Readonly<Record<MarkerStyle, string>> = {
   pill: '胶囊（带描边的圆角标记）',
   color: '彩色文本（去掉胶囊描边，保留配色与图标）',
   plain: '纯文本（中性配色与图标）',
+}
+const MARKER_POSITION_LABELS: Readonly<Record<MarkerPosition, string>> = {
+  inline: '输入栏内（平台左侧控件行）',
+  above: '输入框上方（独立的信息行，不与输入栏控件争宽度）',
+}
+const MARKER_CONTENT_LABELS: Readonly<Record<MarkerContent, string>> = {
+  full: '仓库 + 分支',
+  branch: '仅分支',
 }
 export { FLOW_KINDS } from './types.js'
 export { normalizeConfig, DEFAULT_CONFIG, snapshotForSession, resolveWorkspace, listSessionRepos, parseFetchRemotes, parsePrimaryRemote, readSuggestLanguage, readPlacement } from './core.js'
@@ -122,8 +130,9 @@ export class GitPanelService extends TypertRemoteService {
   static inject = ['subprocess', 'sessions', 'sessionPersistence']
 
   /**
-   * Config schema surfaced on the plugin detail page. `markerStyle`, `hideComposer`,
-   * `defaultDiffView`, `changesView`, `graphStyle`, `detectCheckouts`, `repoLimit`,
+   * Config schema surfaced on the plugin detail page. `markerStyle`, `markerPosition`,
+   * `markerContent`, `hideComposer`, `defaultDiffView`, `changesView`, `graphStyle`,
+   * `flowEnabled`, `placement`, `detectCheckouts`, `repoLimit`,
    * `followSessionCheckout`, `filesFollowRepo`, `collapseReposOnPick`, `allowFileEdit`,
    * `compactPackages`, `filesBlame` and the suggest fields are `.volatile()`, so the settings host renders them as
    * live-editable controls; the operational limits stay profile-only and out
@@ -144,6 +153,10 @@ export class GitPanelService extends TypertRemoteService {
     showInputPill: Schema.boolean().default(true).description('（已由「输入框分支标记」的四档外观取代，仅用于迁移旧配置）'),
     markerStyle: Schema.union(MARKER_STYLES.map((style) => Schema.const(style).description(MARKER_STYLE_LABELS[style])))
       .volatile().description('输入框分支标记的外观（未设置时沿用旧开关）'),
+    markerPosition: Schema.union(MARKER_POSITIONS.map((position) => Schema.const(position).description(MARKER_POSITION_LABELS[position])))
+      .default(DEFAULT_CONFIG.markerPosition).volatile().description('输入框分支标记的位置：输入栏内，或输入框上方的一行（上方使用次级信息样式，不套用胶囊外观）'),
+    markerContent: Schema.union(MARKER_CONTENTS.map((content) => Schema.const(content).description(MARKER_CONTENT_LABELS[content])))
+      .default(DEFAULT_CONFIG.markerContent).volatile().description('输入框分支标记的内容：仓库名 + 分支名，或仅分支名（linked worktree 保留 (worktree) 标注）'),
     flowEnabled: Schema.boolean().default(true).volatile().description('显示 Git Flow 入口（关闭后分支列表不再显示 Git Flow 按钮，其它功能不受影响；可在「什么是 Git Flow」里关闭，也可在这里重新开启）'),
     placement: Schema.union([
       Schema.const('all').description('标签页和侧边栏都显示'),
