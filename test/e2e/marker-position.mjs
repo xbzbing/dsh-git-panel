@@ -232,6 +232,19 @@ try {
     stack.style.removeProperty('--dsh-composer-side-clearance')
     stack.style.removeProperty('--dsh-composer-card-max-width')
 
+    // The hero composer uses an 8px stack gap (its .composerHero class does not
+    // change the variable), so the marker must cancel the real gap there too.
+    document.body.setAttribute('data-content-phase', 'hero')
+    stack.style.gap = '8px'
+    await settle(80)
+    result.hero = {
+      gap: getComputedStyle(stack).rowGap,
+      visibleHeight: Math.round(q('#toolbar').getBoundingClientRect().top - q('#dock .gp-marker-line').getBoundingClientRect().top),
+    }
+    document.body.removeAttribute('data-content-phase')
+    stack.style.gap = ''
+    await settle(80)
+
     await change('markerContent', 'branch')
     result.aboveBranch = {
       head: q('#dock .gp-marker__head')?.textContent ?? null,
@@ -327,6 +340,7 @@ try {
     card: out.above.cardWidth,
   }, { stack: 700, outer: 700, inner: 668, card: 668 }, 'the grey strip is exactly the input card width')
   assert.ok(out.above.buttonWidth > 0 && out.above.buttonWidth < out.above.wrapperWidth, 'the dsh-git-panel button is compact inside the grey strip')
+  assert.deepEqual(out.hero, { gap: '8px', visibleHeight: 32 }, 'the hero gap is cancelled so the strip stays 32px visible')
   for (const [label, expected] of [
     ['normal', [668, 468, 700]],
     ['embedded', [668, 468, 868]],
@@ -421,6 +435,56 @@ try {
   assert.equal(hovered.head, 'rgb(15, 17, 21)', 'the branch name stays primary on hover')
   assert.equal(hovered.suffix, 'rgb(129, 133, 140)', 'the branch suffix stays tertiary on hover')
   assert.equal(hovered.icon, 'rgb(97, 102, 107)', 'the icon stays secondary on hover')
+
+  // The dock anchor still resolves the full hover tip: repository path and
+  // status, not just the shortened visible label.
+  await page.waitForFunction(() => (document.querySelector('[role="tooltip"]')?.textContent ?? '').includes('/mock/fixture-repo'))
+  const tipText = await page.evaluate(() => document.querySelector('[role="tooltip"]')?.textContent ?? '')
+  assert.match(tipText, /\/mock\/fixture-repo/, 'the above marker tooltip keeps the full repository path')
+  assert.match(tipText, /pill\.synced/, 'the above marker tooltip keeps the status line')
+
+  // Clicking the above marker resolves the shell tab row from its dock anchor
+  // and toggles the Git view, just like the input-bar marker.
+  const clickOut = await page.evaluate(async () => {
+    const mp = window.__mp
+    const pane = document.createElement('div')
+    pane.setAttribute('data-phase', 'active')
+    const tabs = document.createElement('div')
+    tabs.setAttribute('data-conversation-tabs', '')
+    const chat = document.createElement('button')
+    chat.setAttribute('role', 'tab')
+    chat.setAttribute('aria-selected', 'true')
+    chat.textContent = 'chat'
+    const git = document.createElement('button')
+    git.setAttribute('role', 'tab')
+    git.setAttribute('aria-selected', 'false')
+    git.textContent = 'panel.tab'
+    git.addEventListener('click', () => { git.setAttribute('aria-selected', 'true'); chat.setAttribute('aria-selected', 'false') })
+    chat.addEventListener('click', () => { chat.setAttribute('aria-selected', 'true'); git.setAttribute('aria-selected', 'false') })
+    tabs.append(chat, git)
+    pane.append(tabs)
+    const host = document.createElement('div')
+    host.style.cssText = 'width:700px'
+    pane.append(host)
+    document.body.append(pane)
+    const root = window.ReactDOM.createRoot(host)
+    root.render(mp.registered['conversation.input.dock']({ sessionId: 's-click' }))
+    await mp.settle(350)
+    const marker = host.querySelector('.gp-marker')
+    marker?.click()
+    await mp.settle(200)
+    const opened = { git: git.getAttribute('aria-selected'), chat: chat.getAttribute('aria-selected') }
+    marker?.click()
+    await mp.settle(200)
+    const returned = { git: git.getAttribute('aria-selected'), chat: chat.getAttribute('aria-selected') }
+    root.unmount()
+    pane.remove()
+    return { opened, returned }
+  })
+  assert.deepEqual(clickOut, {
+    opened: { git: 'true', chat: 'false' },
+    returned: { git: 'false', chat: 'true' },
+  }, 'the above marker opens the Git tab and toggles back to the conversation')
 
   // Dirty snapshots keep the same button but swap the status dot colour.
   const dirtyOut = await page.evaluate(async () => {
