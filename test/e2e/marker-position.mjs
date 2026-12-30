@@ -10,13 +10,16 @@
  * - `markerPosition: 'above'` moves the single marker out of the toolbar row
  *   into the dock, and changing the preference live moves it back without
  *   leaving a second marker behind;
- * - the above-row is a quiet secondary line (transparent trigger, no border,
- *   radius-sm, 12px proportional text, soft hover), not a capsule, and shows
- *   the status as a small dot;
+ * - the above-row is a slim full-width grey strip extending the input card
+ *   with a transparent button inside it (not a capsule) that shows a darker
+ *   grey fill only on hover, carries a status dot, and collapses to its icon
+ *   and status dot below the shared 620px workspace threshold;
  * - `markerContent: 'branch'` removes the repository name and the parentheses
  *   from a primary checkout while keeping the branch's status colour and the
  *   full accessible name; linked worktrees keep their `(worktree)` suffix and
  *   branch-only stays the same as full for them;
+ * - `markerContent: 'repo'` shows only the checkout directory name in the
+ *   above row and keeps the full accessible name;
  * - the settings form exposes both rows on a host that declares them, writes
  *   the chosen values, and the live marker follows those writes.
  */
@@ -28,8 +31,8 @@ import { chromium } from 'playwright-core'
 const E2E = dirname(fileURLToPath(import.meta.url))
 const harness = 'file://' + resolve(E2E, 'harness.html')
 
-const THEME = `:root{--dsh-composer-side-clearance:16px;--dsh-composer-card-max-width:700px;--dsw-radius-sm:8px;
-  --dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-1:#fff;--dsw-alias-border-l2:#0000001a;
+const THEME = `:root{--dsh-composer-side-clearance:16px;--dsh-composer-card-max-width:700px;--dsh-composer-dock-inset:8px;--dsw-radius-sm:8px;--dsw-radius-md:9px;--dsw-radius-lg:12px;--dsw-radius-panel:16px;--dsw-elevation-soft:0 0 0 0.5px rgba(0,0,0,0.1),0 2px 8px rgba(0,0,0,0.08);
+  --dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#f7f8fa;--dsw-alias-bg-module-platform:#f5f6f7;--dsw-menu-backdrop-filter:blur(40px) saturate(150%);--dsw-specific-input-major:#fff;--dsw-alias-border-l1:#0000000a;--dsw-alias-border-l2:#0000001a;
   --dsw-alias-interactive-bg-hover:#2631480f;--dsw-alias-label-primary:#0f1115;
   --dsw-alias-label-secondary:#61666b;--dsw-alias-label-tertiary:#81858c;
   --dsw-alias-state-business-primary:#4176e6;--dsw-alias-state-success-primary:#22c55e;
@@ -163,6 +166,7 @@ try {
       isCapsuleClass: above.classList.contains('gp-pill'),
       hasLine: aboveLine !== null,
       wrapperWidth: Math.round(aboveLine.getBoundingClientRect().width),
+      buttonWidth: Math.round(above.getBoundingClientRect().width),
       outerWidth: Math.round(q('#dock .gp-marker-line').getBoundingClientRect().width),
       cardWidth: Math.round(q('#toolbar').getBoundingClientRect().width),
       stackWidth: Math.round(stack.getBoundingClientRect().width),
@@ -170,9 +174,27 @@ try {
       head: q('#dock .gp-marker__head')?.textContent ?? null,
       suffix: q('#dock .gp-marker__suffix')?.textContent ?? null,
       glyph: q('#dock .gp-marker__ic')?.getAttribute('data-glyph') ?? null,
+      iconBg: getComputedStyle(q('#dock .gp-marker__ic')).backgroundColor,
+      iconSize: (() => {
+        const rect = q('#dock .gp-marker__ic').getBoundingClientRect()
+        return [Math.round(rect.width), Math.round(rect.height)]
+      })(),
       dotColor: getComputedStyle(q('#dock .gp-marker__dot')).backgroundColor,
+      hasStatusText: q('#dock .gp-marker__status') !== null,
+      headColor: getComputedStyle(q('#dock .gp-marker__head')).color,
+      headWeight: getComputedStyle(q('#dock .gp-marker__head')).fontWeight,
+      suffixColor: getComputedStyle(q('#dock .gp-marker__suffix')).color,
+      bar: {
+        backgroundColor: getComputedStyle(aboveLine).backgroundColor,
+        backdropFilter: getComputedStyle(aboveLine).backdropFilter,
+        borderTopLeftRadius: getComputedStyle(aboveLine).borderTopLeftRadius,
+        borderBottomLeftRadius: getComputedStyle(aboveLine).borderBottomLeftRadius,
+        padding: getComputedStyle(aboveLine).padding,
+        height: Math.round(aboveLine.getBoundingClientRect().height),
+      },
       style: {
         borderTopWidth: aboveStyle.borderTopWidth,
+        borderTopColor: aboveStyle.borderTopColor,
         backgroundColor: aboveStyle.backgroundColor,
         borderRadius: aboveStyle.borderTopLeftRadius,
         padding: aboveStyle.padding,
@@ -182,6 +204,7 @@ try {
         color: aboveStyle.color,
         fontFamily: aboveStyle.fontFamily,
       },
+      shadow: aboveStyle.boxShadow,
       boxHeight: Math.round(above.getBoundingClientRect().height),
     }
     // The same composer stack under the normal and embedded variable sets:
@@ -190,6 +213,7 @@ try {
     const measure = () => ({
       card: Math.round(q('#toolbar').getBoundingClientRect().width),
       marker: Math.round(q('#dock .gp-marker-line__inner').getBoundingClientRect().width),
+      button: Math.round(q('#dock .gp-marker').getBoundingClientRect().width),
       outer: Math.round(q('#dock .gp-marker-line').getBoundingClientRect().width),
     })
     result.widths = {}
@@ -232,6 +256,17 @@ try {
       repo: q('#left .gp-pill__repo')?.textContent ?? null,
       git: q('#left .gp-pill__git')?.textContent ?? null,
     }
+
+    await change('markerContent', 'repo')
+    const inlineRepo = q('#left .gp-pill')
+    result.inlineRepo = {
+      pill: inlineRepo !== null,
+      repo: q('#left .gp-pill__repo')?.textContent ?? null,
+      solo: q('#left .gp-pill__git--solo') !== null,
+      color: q('#left .gp-pill__repo') !== null ? getComputedStyle(q('#left .gp-pill__repo')).color : null,
+      aria: inlineRepo?.getAttribute('aria-label') ?? null,
+    }
+    await change('markerContent', 'full')
 
     // The above row ignores every appearance except off: color/plain must not
     // add the text classes or the status hues' capsule chrome, and off hides
@@ -290,7 +325,8 @@ try {
     outer: out.above.outerWidth,
     inner: out.above.wrapperWidth,
     card: out.above.cardWidth,
-  }, { stack: 700, outer: 700, inner: 668, card: 668 }, 'the row is full width, its inner box aligns to the input card')
+  }, { stack: 700, outer: 700, inner: 668, card: 668 }, 'the grey strip is exactly the input card width')
+  assert.ok(out.above.buttonWidth > 0 && out.above.buttonWidth < out.above.wrapperWidth, 'the dsh-git-panel button is compact inside the grey strip')
   for (const [label, expected] of [
     ['normal', [668, 468, 700]],
     ['embedded', [668, 468, 868]],
@@ -298,7 +334,8 @@ try {
     const rows = out.widths[label]
     assert.deepEqual(rows.map((r) => r.card), expected, `${label}: the input card width per stack width`)
     for (const row of rows) {
-      assert.equal(row.marker, row.card, `${label} ${row.width}px: the marker inner row equals the card width`)
+      assert.equal(row.marker, row.card, `${label} ${row.width}px: the grey strip equals the input card width`)
+      assert.ok(row.button > 0 && row.button < row.marker, `${label} ${row.width}px: the button stays compact inside the strip`)
       assert.equal(row.outer, row.width, `${label} ${row.width}px: the marker outer row spans the stack`)
     }
   }
@@ -307,18 +344,34 @@ try {
   assert.equal(out.above.suffix, '(main)', 'the above marker shows the branch group')
   assert.equal(out.above.glyph, 'branch', 'the above marker opens on the branch glyph')
   assert.equal(out.above.dotColor, 'rgb(34, 197, 94)', 'the above marker shows synced status as the green dot')
+  assert.equal(out.above.hasStatusText, false, 'the above marker shows only the status dot, with no status label')
+  assert.equal(out.above.iconBg, 'rgba(0, 0, 0, 0)', 'the toolbar icon is plain, not a chip')
+  assert.deepEqual(out.above.iconSize, [13, 13], 'the above icon is 13px square')
+  assert.equal(out.above.headColor, 'rgb(15, 17, 21)', 'the branch name is primary text')
+  assert.equal(out.above.headWeight, '500', 'the branch name is medium weight')
+  assert.equal(out.above.suffixColor, 'rgb(129, 133, 140)', 'the kind suffix stays tertiary')
   assert.deepEqual(out.above.style, {
-    borderTopWidth: '0px',
+    borderTopWidth: '1px',
+    borderTopColor: 'rgba(0, 0, 0, 0)',
     backgroundColor: 'rgba(0, 0, 0, 0)',
     borderRadius: '8px',
-    padding: '1px 8px',
-    fontSize: '12px',
-    lineHeight: '20px',
+    padding: '0px 8px',
+    fontSize: '13px',
+    lineHeight: '18px',
     fontWeight: '400',
-    color: 'rgb(129, 133, 140)',
+    color: 'rgb(97, 102, 107)',
     fontFamily: '"Fixture Sans", sans-serif',
-  }, 'above follows the platform secondary-strip style rather than the capsule')
-  assert.equal(out.above.boxHeight, 22, 'above uses the secondary strip’s 20px line box plus its 1px top/bottom inset')
+  }, 'the dsh-git-panel button is transparent by default and melts into the grey strip')
+  assert.deepEqual(out.above.bar, {
+    backgroundColor: 'color(srgb 0.960784 0.964706 0.968627 / 0.8)',
+    backdropFilter: 'blur(40px) saturate(1.5)',
+    borderTopLeftRadius: '16px',
+    borderBottomLeftRadius: '0px',
+    padding: '4px 8px 20px 12px',
+    height: 48,
+  }, 'the slim full-width grey strip extends the input card upward with the card hiding its bottom corners')
+  assert.equal(out.above.shadow, 'none', 'the button itself has no elevation')
+  assert.equal(out.above.boxHeight, 24, 'the dsh-git-panel button is 24px high inside the grey strip')
   assert.deepEqual(out.aboveBranch, {
     head: 'main', suffix: null, aria: 'fixture-repo (main)',
   }, 'branch-only above drops the repository visibly but keeps the accessible name')
@@ -330,26 +383,31 @@ try {
   }, 'branch-only inline keeps one capsule without the repo span and its parentheses')
   assert.equal(out.inlineBranch.color, 'rgb(34, 197, 94)', 'the solo branch keeps the synced branch colour')
   assert.deepEqual(out.inlineFull, { repo: 'fixture-repo', git: '(main)' }, 'full mode restores both halves')
+  assert.deepEqual(out.inlineRepo, {
+    pill: true, repo: 'fixture-repo', solo: false,
+    color: 'rgb(65, 118, 230)', aria: 'fixture-repo (main)',
+  }, 'directory-only inline uses the repository colour and keeps the accessible name')
   for (const style of ['pill', 'color', 'plain']) {
     assert.deepEqual(out.aboveStyles[style], {
       marker: true, pillClass: false, textClass: false, colorClass: false,
-      background: 'rgba(0, 0, 0, 0)', border: '0px', radius: '8px', color: 'rgb(129, 133, 140)',
+      background: 'rgba(0, 0, 0, 0)', border: '1px', radius: '8px', color: 'rgb(97, 102, 107)',
       pillAnywhere: false,
-    }, `above ignores the ${style} appearance and keeps its secondary style`)
+    }, `above ignores the ${style} appearance and keeps its transparent grey-strip button style`)
   }
   assert.deepEqual(out.aboveStyles.off, {
     marker: false, pillClass: false, textClass: false, colorClass: false,
     background: null, border: null, radius: null, color: null, pillAnywhere: false,
   }, 'off hides the above marker')
 
-  // Hover paints the platform's soft hover fill, and only for hover-capable
-  // pointers (the media query is the same one the platform chips use).
+  // Hover only darkens the button surface (hover-capable pointers only, like
+  // the platform chips); the transparent border and text colours stay unchanged.
   await page.hover('.gp-marker')
   const hovered = await page.evaluate(() => {
     const el = document.querySelector('.gp-marker')
     return {
       hovered: el.matches(':hover'),
       background: getComputedStyle(el).backgroundColor,
+      borderColor: getComputedStyle(el).borderTopColor,
       color: getComputedStyle(el).color,
       head: getComputedStyle(el.querySelector('.gp-marker__head')).color,
       suffix: getComputedStyle(el.querySelector('.gp-marker__suffix')).color,
@@ -357,11 +415,36 @@ try {
     }
   })
   assert.equal(hovered.hovered, true, 'the above marker is hoverable')
-  assert.notEqual(hovered.background, 'rgba(0, 0, 0, 0)', 'the above marker paints the soft hover fill')
-  assert.equal(hovered.color, 'rgb(97, 102, 107)', 'hover lifts the button text to label-secondary, like the platform trigger')
-  assert.equal(hovered.head, 'rgb(97, 102, 107)', 'hover lifts the main text (head)')
+  assert.equal(hovered.background, 'rgba(38, 49, 72, 0.06)', 'hover darkens the grey tab surface instead of showing a white chip')
+  assert.equal(hovered.borderColor, 'rgba(0, 0, 0, 0)', 'hover adds no border to the transparent button')
+  assert.equal(hovered.color, 'rgb(97, 102, 107)', 'the button text stays label-secondary on hover')
+  assert.equal(hovered.head, 'rgb(15, 17, 21)', 'the branch name stays primary on hover')
   assert.equal(hovered.suffix, 'rgb(129, 133, 140)', 'the branch suffix stays tertiary on hover')
-  assert.equal(hovered.icon, 'rgb(129, 133, 140)', 'the icon stays tertiary on hover, like the platform trigger')
+  assert.equal(hovered.icon, 'rgb(97, 102, 107)', 'the icon stays secondary on hover')
+
+  // Dirty snapshots keep the same button but swap the status dot colour.
+  const dirtyOut = await page.evaluate(async () => {
+    const mp = window.__mp
+    mp.setSnap({ dirty: true })
+    const host = document.createElement('div')
+    host.style.cssText = 'width:700px;margin:16px'
+    const dockHost = document.createElement('div')
+    host.append(dockHost)
+    document.body.append(host)
+    const root = window.ReactDOM.createRoot(dockHost)
+    root.render(mp.registered['conversation.input.dock']({ sessionId: 's-dirty' }))
+    await mp.settle(350)
+    const out = {
+      dotColor: getComputedStyle(host.querySelector('.gp-marker__dot')).backgroundColor,
+      hasStatusText: host.querySelector('.gp-marker__status') !== null,
+    }
+    root.unmount()
+    host.remove()
+    mp.setSnap({ dirty: false })
+    return out
+  })
+  assert.equal(dirtyOut.dotColor, 'rgb(245, 158, 11)', 'the dirty status keeps the warn dot')
+  assert.equal(dirtyOut.hasStatusText, false, 'the dirty state still shows only the dot, no label')
 
   // ── settings form: both new rows appear only on a host that declares them ─
   const formOut = await page.evaluate(async () => {
@@ -405,6 +488,15 @@ try {
       markerInDock: mp.dock.querySelector('.gp-marker') !== null,
       dockHead: mp.dock.querySelector('.gp-marker__head')?.textContent ?? null,
     }
+    click('cfg.markerContentTitle', 'cfg.markerContentRepo')
+    await mp.settle()
+    result.repoLive = {
+      head: mp.dock.querySelector('.gp-marker__head')?.textContent ?? null,
+      suffix: mp.dock.querySelector('.gp-marker__suffix') === null,
+      aria: mp.dock.querySelector('.gp-marker')?.getAttribute('aria-label') ?? null,
+    }
+    await mp.form.set('markerContent', 'full')
+    await mp.settle()
     return result
   })
 
@@ -414,10 +506,10 @@ try {
     hint: 'cfg.markerPositionHint',
   }, 'the position row offers the two positions and selects the mirrored value')
   assert.deepEqual(formOut.content, {
-    buttons: ['cfg.markerContentFull', 'cfg.markerContentBranch'],
+    buttons: ['cfg.markerContentFull', 'cfg.markerContentBranch', 'cfg.markerContentRepo'],
     pressed: ['cfg.markerContentFull'],
     hint: 'cfg.markerContentHint',
-  }, 'the content row offers the two content modes and selects the mirrored value')
+  }, 'the content row offers the three content modes and selects the mirrored value')
   assert.deepEqual(formOut.writes, [
     ['markerPosition', 'above'],
     ['markerContent', 'branch'],
@@ -427,10 +519,14 @@ try {
     markerInDock: true,
     dockHead: 'main',
   }, 'the settings writes reach the live marker and the branch-only above label')
+  assert.deepEqual(formOut.repoLive, {
+    head: 'fixture-repo', suffix: true, aria: 'fixture-repo (main)',
+  }, 'directory-only shows the checkout directory without the branch group but keeps the accessible name')
 
-  // Linked worktrees keep the kind suffix at any width: above renders it fixed
-  // (flex:none), the branch name takes the ellipsis, and the row never
-  // collapses to the toolbar's status-dot mode.
+  // Linked worktrees keep the kind suffix fixed (flex:none) and let the branch
+  // name take the ellipsis. The host is narrow (240px) but the workspace region
+  // is wide, so the row stays expanded and this exercises the non-compact
+  // layout; the compact layout is covered by the 620px workspace test below.
   const linkedOut = await page.evaluate(async () => {
     const mp = window.__mp
     mp.setSnap({
@@ -438,11 +534,15 @@ try {
       branch: 'feat/very-long-linked-branch-name',
       checkoutRole: 'linked',
     })
+    const region = document.createElement('div')
+    region.setAttribute('data-conversation-region', '')
+    region.style.width = '1000px'
+    document.body.append(region)
     const stack = document.createElement('div')
     stack.id = 'linked-stack'
     stack.style.cssText = 'display:flex;flex-direction:column;gap:6px;width:240px;margin:16px'
     stack.innerHTML = '<div id="linked-dock"></div>'
-    document.body.append(stack)
+    region.append(stack)
     const root = window.ReactDOM.createRoot(document.getElementById('linked-dock'))
     root.render(mp.registered['conversation.input.dock']({ sessionId: 's-linked' }))
     await mp.settle(350)
@@ -460,8 +560,11 @@ try {
       groupFlexShrink: suffix !== null ? getComputedStyle(suffix).flexShrink : null,
       headTruncated: head !== null ? head.scrollWidth > head.clientWidth + 1 : false,
       aria: marker?.getAttribute('aria-label') ?? null,
-      compactClass: marker?.classList.contains('gp-pill--compact') ?? false,
+      compactClass: marker?.classList.contains('gp-marker--compact') ?? false,
       markerHeight: marker !== null ? Math.round(marker.getBoundingClientRect().height) : 0,
+      barHeight: stack.querySelector('.gp-marker-line__inner') !== null
+        ? Math.round(stack.querySelector('.gp-marker-line__inner').getBoundingClientRect().height)
+        : 0,
       markers: stack.querySelectorAll('.gp-marker').length,
     }
   })
@@ -474,9 +577,46 @@ try {
   assert.equal(linkedOut.groupFlexShrink, '0', 'the kind suffix group is fixed and cannot shrink')
   assert.equal(linkedOut.headTruncated, true, 'the branch name takes the ellipsis instead')
   assert.equal(linkedOut.aria, 'feat/very-long-linked-branch-name (pill.worktree)', 'the accessible name keeps both halves')
-  assert.equal(linkedOut.compactClass, false, 'the above row never collapses to the toolbar status dot')
-  assert.equal(linkedOut.markerHeight, 22, 'the above row keeps its quiet 22px height at narrow width')
+  assert.equal(linkedOut.compactClass, false, 'a wide workspace keeps the above row expanded even when its host is narrow')
+  assert.equal(linkedOut.markerHeight, 24, 'the dsh-git-panel button stays 24px high at narrow width')
+  assert.equal(linkedOut.barHeight, 48, 'the grey strip keeps its 48px box (32px visible) at narrow width')
   assert.equal(linkedOut.markers, 1, 'the narrow linked mount renders one marker')
+
+  // Directory-only linked worktree: the visible label is the directory name,
+  // so the accessible name must include it alongside the branch and kind.
+  const linkedRepo = await page.evaluate(async () => {
+    const mp = window.__mp
+    mp.setSnap({
+      root: '/mock/main/.agents/worktrees/fix-pill',
+      branch: 'feat/pill-worktree-label',
+      checkoutRole: 'linked',
+    })
+    await mp.form.set('markerContent', 'repo')
+    await mp.settle(350)
+    const region = document.createElement('div')
+    region.setAttribute('data-conversation-region', '')
+    region.style.width = '1000px'
+    document.body.append(region)
+    const host = document.createElement('div')
+    host.style.cssText = 'width:700px;margin:16px'
+    region.append(host)
+    const root = window.ReactDOM.createRoot(host)
+    root.render(mp.registered['conversation.input.dock']({ sessionId: 's-linked-repo' }))
+    await mp.settle(350)
+    const out = {
+      head: host.querySelector('.gp-marker__head')?.textContent ?? null,
+      suffix: host.querySelector('.gp-marker__suffix') !== null,
+      aria: host.querySelector('.gp-marker')?.getAttribute('aria-label') ?? null,
+    }
+    root.unmount()
+    region.remove()
+    await mp.form.set('markerContent', 'full')
+    await mp.settle(350)
+    return out
+  })
+  assert.deepEqual(linkedRepo, {
+    head: 'fix-pill', suffix: false, aria: 'fix-pill (feat/pill-worktree-label · pill.worktree)',
+  }, 'directory-only linked worktree keeps its visible directory in the accessible name')
 
   // Primary checkout, full content, long branch at narrow width: the branch
   // group keeps its parentheses and floor like the inline pill, and the branch
@@ -525,8 +665,70 @@ try {
     markers: 1,
   }, 'the narrow primary full row keeps both parentheses and truncates only the branch text')
 
+  // Narrow workspace: the above marker follows the same 620px rule as the
+  // input-bar pill and collapses to its icon and status dot; widening the
+  // region expands it again.
+  const compactOut = await page.evaluate(async () => {
+    const mp = window.__mp
+    mp.setSnap({ root: '/mock/fixture-repo', branch: 'main', checkoutRole: 'main', dirty: false })
+    const region = document.createElement('div')
+    region.setAttribute('data-conversation-region', '')
+    region.style.width = '400px'
+    document.body.append(region)
+    const host = document.createElement('div')
+    host.style.cssText = 'display:flex;flex-direction:column;gap:6px;width:400px'
+    region.append(host)
+    const dockHost = document.createElement('div')
+    host.append(dockHost)
+    const root = window.ReactDOM.createRoot(dockHost)
+    root.render(mp.registered['conversation.input.dock']({ sessionId: 's-compact' }))
+    await mp.settle(350)
+    const read = () => {
+      const marker = host.querySelector('.gp-marker')
+      const dot = host.querySelector('.gp-marker__dot')
+      const head = host.querySelector('.gp-marker__head')
+      const suffix = host.querySelector('.gp-marker__suffix')
+      const icon = host.querySelector('.gp-marker__ic')
+      const box = marker?.getBoundingClientRect()
+      return {
+        compact: marker?.classList.contains('gp-marker--compact') ?? false,
+        width: box ? Math.round(box.width) : 0,
+        height: box ? Math.round(box.height) : 0,
+        radius: marker ? getComputedStyle(marker).borderTopLeftRadius : null,
+        gap: marker ? getComputedStyle(marker).columnGap : null,
+        padding: marker ? getComputedStyle(marker).padding : null,
+        dotShown: dot ? getComputedStyle(dot).display !== 'none' : false,
+        dotColor: dot ? getComputedStyle(dot).backgroundColor : null,
+        headHidden: head ? getComputedStyle(head).display === 'none' : false,
+        suffixHidden: suffix ? getComputedStyle(suffix).display === 'none' : false,
+        iconHidden: icon ? getComputedStyle(icon).display === 'none' : false,
+        iconSize: icon ? [Math.round(icon.getBoundingClientRect().width), Math.round(icon.getBoundingClientRect().height)] : null,
+        aria: marker?.getAttribute('aria-label') ?? null,
+      }
+    }
+    const narrow = read()
+    region.style.width = '1000px'
+    host.style.width = '1000px'
+    await mp.settle(350)
+    const wide = read()
+    root.unmount()
+    region.remove()
+    return { narrow, wide }
+  })
+  assert.deepEqual(compactOut.narrow, {
+    compact: true, width: 37, height: 24, radius: '8px', gap: '4px', padding: '0px 6px',
+    dotShown: true, dotColor: 'rgb(34, 197, 94)', headHidden: true, suffixHidden: true, iconHidden: false,
+    iconSize: [13, 13], aria: 'fixture-repo (main)',
+  }, 'a narrow workspace collapses the above marker to its icon and status dot')
+  assert.equal(compactOut.wide.compact, false, 'widening the workspace expands the above marker again')
+  assert.equal(compactOut.wide.headHidden, false, 'the expanded above marker shows its label again')
+  assert.equal(compactOut.wide.suffixHidden, false, 'the expanded above marker shows its branch group again')
+  assert.equal(compactOut.wide.iconHidden, false, 'the expanded above marker shows its icon again')
+  assert.equal(compactOut.wide.dotShown, true, 'the expanded above marker keeps its status dot')
+  assert.equal(compactOut.wide.aria, 'fixture-repo (main)', 'the expanded above marker keeps the full accessible name')
+
   // invalid-repo / timeout keep the degraded label; above renders it as the
-  // same quiet row with an unclickable span (never the capsule's text class).
+  // same grey extension with an unclickable span (never the capsule's text class).
   const degradedOut = await page.evaluate(async () => {
     const mp = window.__mp
     mp.setSnapshotError({ code: 'invalid-repo', cwd: '/mock' })
@@ -546,6 +748,8 @@ try {
       label: label?.textContent ?? null,
       tag: label?.tagName ?? null,
       capsuleClass: label?.classList.contains('gp-pill') ?? false,
+      background: label !== null ? getComputedStyle(label).backgroundColor : null,
+      borderColor: label !== null ? getComputedStyle(label).borderTopColor : null,
       markers: host.querySelectorAll('.gp-marker:not(.gp-marker--degraded)').length,
     }
     root.unmount()
@@ -554,8 +758,9 @@ try {
     return out
   })
   assert.deepEqual(degradedOut, {
-    line: true, inner: true, label: 'pill.unavailable', tag: 'SPAN', capsuleClass: false, markers: 0,
-  }, 'above renders the degraded failure label inside the quiet row as a plain span')
+    line: true, inner: true, label: 'pill.unavailable', tag: 'SPAN', capsuleClass: false,
+    background: 'rgba(0, 0, 0, 0)', borderColor: 'rgba(0, 0, 0, 0)', markers: 0,
+  }, 'above renders the degraded failure label inside the grey strip as a plain, unfilled span')
 
   assert.deepEqual(errors, [], 'the page stays error-free through hover, form writes and narrow/degraded mounts')
   console.log('marker-position: all assertions passed')

@@ -261,7 +261,7 @@ try {
       hint: 'cfg.markerPositionHint',
     },
     content: {
-      buttons: ['cfg.markerContentFull', 'cfg.markerContentBranch'],
+    buttons: ['cfg.markerContentFull', 'cfg.markerContentBranch', 'cfg.markerContentRepo'],
       pressed: ['cfg.markerContentFull'],
       hint: 'cfg.markerContentHint',
     },

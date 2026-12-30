@@ -318,7 +318,7 @@ async function runLane({ name, version }) {
     if (process.env.DSH_RELEASE_UI_SCREENSHOT) await page.screenshot({ path: resolve(process.env.DSH_RELEASE_UI_SCREENSHOT), fullPage: true })
     }
     // The above-composer marker lives in the platform's conversation.input.dock
-    // slot: moving the preference there mounts the single quiet marker, and
+    // slot: moving the preference there mounts the single grey-strip marker, and
     // moving it back restores the toolbar pill without a duplicate.
     await page.evaluate(() => window.__markerDisplay.setPosition('above'))
     await page.waitForFunction(() => document.querySelector('#dock .gp-marker') !== null)
@@ -338,7 +338,7 @@ async function runLane({ name, version }) {
       isPillClass: dockOut.isPillClass, innerWidth: dockOut.innerWidth,
     }, {
       markers: 1, pills: 0, tag: 'BUTTON', isPillClass: false, innerWidth: 568,
-    }, 'published dock slot renders the single quiet marker when position is above')
+    }, 'published dock slot renders the single grey-strip marker when position is above')
     assert.match(dockOut.aria ?? '', /^(site|fixture-only) \(main\)$/, 'the above marker keeps the full accessible name')
     await page.evaluate(() => window.__markerDisplay.setPosition('inline'))
     await page.waitForFunction(() => document.querySelector('#pill .gp-pill') !== null)
