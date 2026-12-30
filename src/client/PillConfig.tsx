@@ -76,10 +76,11 @@ const MARKER_POSITION_LABEL_KEYS: Readonly<Record<MarkerPosition, GitKey>> = {
   inline: 'cfg.markerPositionInline',
   above: 'cfg.markerPositionAbove',
 }
-/** Button labels for the two marker content modes. */
+/** Button labels for the three marker content modes. */
 const MARKER_CONTENT_LABEL_KEYS: Readonly<Record<MarkerContent, GitKey>> = {
   full: 'cfg.markerContentFull',
   branch: 'cfg.markerContentBranch',
+  repo: 'cfg.markerContentRepo',
 }
 
 /** Clamp a display value into its range, mirroring the host-side enforcement

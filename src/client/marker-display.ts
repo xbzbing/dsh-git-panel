@@ -1,7 +1,8 @@
 /**
  * The input marker's position and content (issue #222): `markerPosition`
  * chooses the composer toolbar or a quiet row above the composer card, and
- * `markerContent` chooses the repository + branch or only the branch.
+ * `markerContent` chooses the directory + branch, only the branch, or only the
+ * directory.
  *
  * Both are client presentation preferences like `placement` and `hideComposer`:
  * the host declares and validates them in its Config schema, and the client

@@ -22,6 +22,8 @@ export interface PillLabel {
   /** Text inside the parentheses: the branch, or the worktree kind. */
   readonly suffix: string
   readonly linked: boolean
+  /** The checkout's own directory name (the basename of its root). */
+  readonly dir: string
 }
 
 /**
@@ -43,11 +45,11 @@ export function pillLabel(
   // The host hands over realpaths, but a trailing separator still reaches this
   // function through tests and hand-written fixtures.
   const name = baseName(root.replace(/[/\\]+$/, '')) || root
-  if (role !== 'linked') return { head: name, suffix: branch ?? detached, linked: false }
+  if (role !== 'linked') return { head: name, suffix: branch ?? detached, linked: false, dir: name }
   // A detached worktree has no branch to name it; its directory is the only
   // identity left (and `git worktree add` tends to name it after the branch
   // anyway), so the kind stays the suffix.
-  return { head: branch ?? name, suffix: worktree, linked: true }
+  return { head: branch ?? name, suffix: worktree, linked: true, dir: name }
 }
 
 /** The two visible halves after applying the content preference. */
@@ -66,11 +68,14 @@ export interface PillParts {
  * linked worktree's `head` is its branch when one is checked out and its
  * directory name on a detached HEAD, while its `(worktree)` suffix names the
  * checkout kind rather than the repository, so both linked halves stay in
- * place. The caller's accessible name still comes from the full label, not
- * from what was shortened visibly.
+ * place. `repo` keeps only the checkout's directory name (`dir`), for both
+ * checkout kinds and without the branch or the `(worktree)` suffix. The
+ * caller's accessible name still comes from the full label, not from what was
+ * shortened visibly.
  */
 export function pillParts(label: PillLabel, content: MarkerContent): PillParts {
   if (content === 'full') return { head: label.head, suffix: label.suffix }
+  if (content === 'repo') return { head: label.dir, suffix: null }
   if (label.linked) return { head: label.head, suffix: label.suffix }
   return { head: label.suffix, suffix: null }
 }

@@ -1,5 +1,5 @@
 /**
- * 输入栏 pill（含输入卡片上方的 quiet marker）/ 插件配置表单 / tab 状态圆点 / 悬浮提示面板。
+ * 输入栏 pill（含输入卡片上方的灰色延伸背景标记）/ 插件配置表单 / tab 状态圆点 / 悬浮提示面板。
  *
  * 层叠顺序即本文件的挂载顺序（见 styles.ts 的 CSS_PARTS）：写在后面的模块
  * 覆盖前面的，同一模块内越靠后的规则越优先。要让新规则赢过某条既有规则，
@@ -79,36 +79,46 @@ export const CSS = `
  * coming later — keep the two in this order. */
 .gp-pill--plain.gp-pill--compact .gp-pill__dot{display:none}
 
-/* Above-composer marker (issue #222). Not a capsule: it takes no border, fill
- * or full rounding and borrows the platform's quiet composer-strip language
- * (ContextMeter trigger): a transparent trigger, 8px inset, radius-sm, the
- * platform's secondary font size minus 1px (12px at the default scale), base
- * label-tertiary and a soft hover fill that lifts the main text (head) to
- * label-secondary while the icon and suffix stay tertiary.
- * The outer row mirrors InputBar's root padding, and the inner row uses the
- * card max-width inside that content box, so its width equals the input card
- * in both the normal and embedded composer layouts (the percentage in
- * --dsh-composer-card-max-width resolves against the same content box there).
- * The 4px inner inset plus the trigger's 8px inset keeps the icon and text
- * clear of the card edge, matching the quiet triggers' inset. The status is a
- * small dot (text colours never carry the state here); a linked worktree's
- * kind suffix is fixed so it can never be truncated. */
-.gp-marker-line{box-sizing:border-box;display:flex;align-items:center;width:100%;padding:0 var(--dsh-composer-side-clearance,16px)}
-.gp-marker-line__inner{box-sizing:border-box;display:flex;align-items:center;width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto;padding:0 4px}
-.gp-marker-line .gp-info-tip-anchor{flex:0 1 auto;min-width:0;max-width:100%}
-.gp-marker{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-weight:400;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;text-align:left;cursor:pointer}
-@media (hover:hover){button.gp-marker:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
+/* Above-composer marker (issue #222). The grey background is a slim strip
+ * extending the input card upward: the outer row mirrors InputBar's padding
+ * and the inner strip matches the card width, so both stay aligned in normal
+ * and embedded layouts. It keeps the card's top corner radius
+ * (--dsw-radius-panel) and is tucked under the card by the same radius, so the
+ * square bottom corners are hidden behind the card. The visible strip is 32px
+ * high (4px padding + 24px button + 4px padding); the extra radius of bottom
+ * padding sits under the card. The left padding is 12px (right 8px) so the
+ * button keeps a little air from the strip's left edge. The fill is
+ * --dsw-alias-bg-module-platform mixed with transparent, the neutral that
+ * actually reads grey in the light theme (bg-layer-* resolves to white there),
+ * with the platform's --dsw-menu-backdrop-filter blur so the strip reads as a
+ * translucent DSH surface instead of a solid block. The dsh-git-panel button
+ * is transparent by default (it
+ * melts into the strip) and only on hover shows a darker grey fill
+ * (--dsw-alias-interactive-bg-hover); it keeps a transparent 1px border so
+ * the geometry never shifts. It carries a plain 13px icon, primary branch
+ * text, a tertiary suffix, and a 6px status dot with no label. Below the
+ * shared 620px workspace threshold the button hides the text and keeps its
+ * icon and status dot (the same width rule the input-bar pill follows), and
+ * the linked worktree suffix stays fixed. Click, tooltip and context menu are
+ * unchanged. */
+.gp-marker-line{box-sizing:border-box;display:flex;align-items:center;width:100%;padding:0 var(--dsh-composer-side-clearance,16px);margin-bottom:calc(0px - var(--dsh-composer-stack-gap,6px) - var(--dsw-radius-panel,20px))}
+.gp-marker-line__inner{box-sizing:border-box;display:flex;align-items:center;width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto;min-width:0;padding:4px 8px calc(4px + var(--dsw-radius-panel,20px)) 12px;border-radius:var(--dsw-radius-panel,20px) var(--dsw-radius-panel,20px) 0 0;background:color-mix(in srgb,var(--dsw-alias-bg-module-platform) 80%,transparent);backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%))}
+.gp-marker-line .gp-info-tip-anchor{display:flex;flex:0 1 auto;min-width:0;max-width:100%}
+.gp-marker{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;height:24px;overflow:hidden;padding:0 8px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);font-weight:400;line-height:calc(18px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;text-align:left;cursor:pointer}
+@media (hover:hover){button.gp-marker:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .gp-marker:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.gp-marker__ic{display:inline-flex;flex:none;align-items:center;color:var(--dsw-alias-label-tertiary)}
+.gp-marker__ic{display:inline-flex;flex:none;align-items:center;color:var(--dsw-alias-label-secondary)}
 .gp-marker__ic svg{display:block}
-.gp-marker__head{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-marker__head{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);font-weight:500}
 .gp-marker__suffix{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .gp-marker__suffix-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-marker__suffix--fixed{flex:none}
 .gp-marker__dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}
 .gp-marker--synced .gp-marker__dot{background:var(--dsw-alias-state-success-primary,#3fb950)}
 .gp-marker--dirty .gp-marker__dot{background:var(--dsw-alias-state-warn-primary,#e0982e)}
-.gp-marker--degraded{color:var(--dsw-alias-label-tertiary);cursor:default}
+.gp-marker--degraded{background:transparent;border-color:transparent;color:var(--dsw-alias-label-tertiary);cursor:default}
+.gp-marker--compact{gap:4px;padding:0 6px}
+.gp-marker--compact .gp-marker__head,.gp-marker--compact .gp-marker__suffix{display:none}
 
 /* plugin detail config form (plugins.bundle.config slot body) — three tiers:
  * 16px/600 section titles, 14px/500 field titles over 14px labels, 13px hints.
