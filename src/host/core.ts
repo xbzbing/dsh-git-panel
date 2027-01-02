@@ -1,7 +1,7 @@
 /**
  * Workspace resolution + snapshot orchestration (framework-neutral).
  */
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { sep } from 'node:path'
 import type { GitRunResult, GitRunner } from './git.js'
 import type { AgentDefaultModelFace, LlmFace, SessionModelSelection } from './llm-face.js'
 import { commitFromFields, parseStatus, sumNumstat } from './parser.js'
@@ -10,6 +10,16 @@ import { snapshotFingerprint } from './snapshot-fingerprint.js'
 import { resolveWorktreePathAliases } from './worktree-path-aliases.js'
 import { isSafeBranchName, isSafePath, isSafeRemoteName } from './validate.js'
 import { isMissingPathError, isOutwardSelector, isWithin, repoDirCertified, repoDirEnvironment, repoDirExternal, repoDirFor, scanRepos, samePath, type RepoFs } from './repos.js'
+import {
+  basenameWorkspacePath as basename,
+  dirnameWorkspacePath as dirname,
+  gitReportedPath,
+  isAbsoluteWorkspacePath as isAbsolute,
+  joinWorkspacePath as join,
+  relativeWorkspacePath as relative,
+  resolveWorkspacePath as resolve,
+  workspacePathKey,
+} from './workspace-paths.js'
 import { listWorkspaceFiles, scanCodeWorkspace } from './code-workspace.js'
 import type { CodeWorkspaceCacheEntry, CodeWorkspaceScan } from './code-workspace.js'
 import type { WorkspaceEnvironmentInfo } from './environment.js'
@@ -709,7 +719,7 @@ async function probeToplevel(deps: SnapshotDeps, dir: string): Promise<string | 
   if ('failure' in probe) return null
   if (probe.run.cancelled || probe.run.timedOut) return null
   const out = probe.run.exitCode === 0 ? probe.run.stdout.trim() : ''
-  if (out !== '') return out
+  if (out !== '') return gitReportedPath(dir, out)
   // Only git's own "not a repository" answer is definitive. Permission errors,
   // dubious ownership and an unreadable .git are unanswered, not absence.
   return /not a git repository/i.test(probe.run.stderr) ? false : null
@@ -1130,7 +1140,7 @@ function rootCacheKey(cwd: string, repo: string): string {
  * selectors reach the same directory only through the same key: Windows
  * compares case-insensitively, POSIX does not. */
 function rootKey(path: string): string {
-  return process.platform === 'win32' ? path.toLowerCase() : path
+  return workspacePathKey(path)
 }
 
 function isSignalAborted(signal: AbortSignal | undefined): boolean {
@@ -1296,9 +1306,9 @@ export async function resolveWorkspace(
     if (!outward) deps.rootNegCache?.set(key, Date.now() + NEG_CACHE_MS)
     return { ok: false, failure: { ok: false, error: rel === '' ? { code: 'not-a-git-repo', cwd } : { code: 'invalid-repo', cwd } } }
   }
-  let root = out
+  let root = gitReportedPath(start, out)
   try {
-    root = await deps.fs.realpath(out)
+    root = await deps.fs.realpath(root)
   } catch {
     // realpath failed (e.g. permissions) — keep the raw path already in root.
   }
@@ -1370,7 +1380,7 @@ export async function primaryCheckout(deps: SnapshotDeps, root: string): Promise
   }
   const run = await runCommand(deps.run, ['git', 'rev-parse', '--show-toplevel'], common, 'primary-checkout', deps.signal)
   if ('failure' in run || run.run.cancelled || run.run.timedOut || run.run.exitCode !== 0) return null
-  const top = run.run.stdout.trim()
+  const top = gitReportedPath(common, run.run.stdout.trim())
   return top === '' ? null : await deps.fs.realpath(top).catch(() => null)
 }
 
@@ -1513,7 +1523,11 @@ async function readWorktreeAnswer(deps: SnapshotDeps, root: string): Promise<Wor
       return /not a git repository/i.test(run.run.stderr) ? { kind: 'not-a-repo' } : { kind: 'unknown' }
     }
   }
-  return { kind: 'ok', infos: parseWorktreePorcelain(run.run.stdout) }
+  const infos = parseWorktreePorcelain(run.run.stdout).map((info) => ({
+    ...info,
+    path: gitReportedPath(root, info.path),
+  }))
+  return { kind: 'ok', infos }
 }
 
 /** The common git dir of the repository the cwd belongs to, as a realpath;
@@ -1526,7 +1540,7 @@ export async function gitCommonDir(deps: SnapshotDeps, cwd: string): Promise<str
   const out = run.run.stdout.trim()
   if (out === '') return null
   // git prints it relative to the cwd it ran in (`.git`, `../other/.git`).
-  const absolute = isAbsolute(out) ? out : resolve(cwd, out)
+  const absolute = resolve(cwd, out)
   return await deps.fs.realpath(absolute).catch(() => null)
 }
 

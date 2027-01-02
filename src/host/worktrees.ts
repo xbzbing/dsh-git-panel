@@ -22,8 +22,16 @@
  * instead, and one this repository does not certify keeps
  * `disabled: 'uncertified'`: it is listed, but the door will refuse it.
  */
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { sep } from 'node:path'
 import { isWithin, relativeRepoPath, samePath, type RepoFs } from './repos.js'
+import {
+  basenameWorkspacePath as basename,
+  dirnameWorkspacePath as dirname,
+  gitReportedPath,
+  isAbsoluteWorkspacePath,
+  joinWorkspacePath as join,
+  relativeWorkspacePath as relative,
+} from './workspace-paths.js'
 
 /** One record of `git worktree list --porcelain`. */
 export interface WorktreeInfo {
@@ -143,7 +151,7 @@ export async function checkoutGitDir(fs: CheckoutGitFace, root: string): Promise
   const match = /^\uFEFF?gitdir:[ \t]*(.+?)[ \t]*$/m.exec(Buffer.from(raw).toString('utf8'))
   if (match === null) return null
   const target = match[1]!
-  const absolute = isAbsolute(target) ? target : resolve(root, target)
+  const absolute = gitReportedPath(root, target)
   return await fs.realpath(absolute).catch(() => null)
 }
 
@@ -242,7 +250,7 @@ export async function worktreeCheckouts(
         role,
         branch: info.branch,
         locked: info.locked,
-        ...(isAbsolute(lexical) ? { disabled: 'outside' as const } : admitted ? {} : { disabled: 'uncertified' as const }),
+        ...(isAbsoluteWorkspacePath(lexical) ? { disabled: 'outside' as const } : admitted ? {} : { disabled: 'uncertified' as const }),
       })
       continue
     }
