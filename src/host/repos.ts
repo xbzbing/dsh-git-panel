@@ -13,9 +13,18 @@
  * realpath'd cwd before git runs in it, so an absolute path, a `..` escape or a
  * symlink pointing outside the cwd can never become a repository root.
  */
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, sep } from 'node:path'
 import { REPO_LIMITS } from './types.js'
 import { isSafePath } from './validate.js'
+import {
+  basenameWorkspacePath as basename,
+  isAbsoluteWorkspacePath,
+  isWithinWorkspacePath,
+  joinWorkspacePath as join,
+  relativeWorkspacePath as relative,
+  resolveWorkspacePath as resolve,
+  sameWorkspacePath,
+} from './workspace-paths.js'
 
 /** Directories the scanner descends into, cwd-relative depth. Deep enough for
  * the common group/project layout, shallow enough that one scan stays cheap. */
@@ -52,24 +61,20 @@ export function isMissingPathError(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
-/** Windows path comparison is case-insensitive; POSIX is not. */
+/** Local Windows paths are case-insensitive; POSIX and ssh:// remote paths are not. */
 export function samePath(a: string, b: string): boolean {
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  return sameWorkspacePath(a, b)
 }
 
 /** True when `target` is `root` or sits inside it. */
 export function isWithin(root: string, target: string): boolean {
-  if (samePath(root, target)) return true
-  const prefix = root.endsWith(sep) ? root : root + sep
-  return process.platform === 'win32'
-    ? target.toLowerCase().startsWith(prefix.toLowerCase())
-    : target.startsWith(prefix)
+  return isWithinWorkspacePath(root, target)
 }
 
 /** cwd-relative POSIX path of `target`, or null when it escapes `root`. */
 export function relativeRepoPath(root: string, target: string): string | null {
   const rel = relative(root, target)
-  if (rel === '' || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep) || rel.startsWith('../')) return null
+  if (rel === '' || isAbsoluteWorkspacePath(rel) || rel === '..' || rel.startsWith('..' + sep) || rel.startsWith('../')) return null
   return rel.split(sep).join('/')
 }
 
