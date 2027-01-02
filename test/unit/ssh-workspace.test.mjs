@@ -8,7 +8,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fsPromises from 'node:fs/promises'
 import './_tmp-ceiling.mjs'
+import { createFsDeps } from '../../lib/host/fs-deps.js'
 import { listSessionRepos } from '../../lib/host/index.js'
 
 const SID = 'ssh-session'
@@ -143,6 +145,21 @@ function depsFor(fs, run) {
     environmentCache: new Map(),
   }
 }
+
+test('filesystem deps resolve bridge helpers installed after the module loaded', async () => {
+  const fs = createFsDeps()
+  const originalRealpath = fsPromises.realpath
+  const originalStat = fsPromises.stat
+  try {
+    fsPromises.realpath = async (path) => path === MAIN ? `${REMOTE}/bridged` : originalRealpath(path)
+    fsPromises.stat = async (path) => path === MAIN ? { bridged: true } : originalStat(path)
+    assert.equal(await fs.realpath(MAIN), `${REMOTE}/bridged`, 'realpath follows the live bridge, even when the factory ran earlier')
+    assert.deepEqual(await fs.stat(MAIN), { bridged: true }, 'stat follows the live bridge after a late install')
+  } finally {
+    fsPromises.realpath = originalRealpath
+    fsPromises.stat = originalStat
+  }
+})
 
 test('ssh:// worktrees Git reports as bare remote paths are live, not stale', async () => {
   const listed = await listSessionRepos(depsFor(remoteFs(), oldRemoteGit()), SID, true, undefined, 'off')
